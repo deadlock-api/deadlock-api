@@ -31,7 +31,7 @@ use valveprotos::deadlock::{
 
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
-use crate::routes::v1::matches::salts::{self, fetch_match_salts};
+use crate::routes::v1::matches::salts::{self, SteamFallback, fetch_match_salts};
 use crate::services::ch_cost::TrackedQuery as _;
 use crate::services::feature_flags::METADATA_PACKS_READ;
 use crate::services::rate_limiter::extractor::RateLimitKey;
@@ -196,7 +196,7 @@ async fn fetch_match_metadata_raw(
     file_cache: Option<&LocalFileSystem>,
     match_id: u64,
     is_custom: bool,
-    disable_steam: bool,
+    steam: SteamFallback,
 ) -> APIResult<Bytes> {
     if is_cached(&METADATA_FETCH_FAILURES, match_id) {
         return Err(APIError::status_msg(
@@ -249,7 +249,7 @@ async fn fetch_match_metadata_raw(
     }
 
     // If not in S3, fetch from Steam
-    let salts = fetch_match_salts(state, rate_limit_key, match_id, is_custom, disable_steam)
+    let salts = fetch_match_salts(state, rate_limit_key, match_id, is_custom, steam)
         .await?
         .salts;
     match state
@@ -358,6 +358,7 @@ pub(super) async fn metadata_raw(
         disable_steam,
     }): Query<MetadataQuery>,
     rate_limit_key: RateLimitKey,
+    steam: SteamFallback,
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     async fn fetch_from_s3_stream<T: Into<S3Path>>(
@@ -384,7 +385,7 @@ pub(super) async fn metadata_raw(
         None, // Skip cache
         match_id,
         is_custom.unwrap_or_default(),
-        disable_steam.unwrap_or_default(),
+        steam.or_disabled(disable_steam.unwrap_or_default()),
     )
     .await
     .map(Body::from)
@@ -447,6 +448,7 @@ pub(super) async fn metadata(
         disable_steam,
     }): Query<MetadataQuery>,
     rate_limit_key: RateLimitKey,
+    steam: SteamFallback,
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     let raw_data = fetch_match_metadata_raw(
@@ -456,7 +458,7 @@ pub(super) async fn metadata(
         state.file_cache.as_ref(),
         match_id,
         is_custom.unwrap_or_default(),
-        disable_steam.unwrap_or_default(),
+        steam.or_disabled(disable_steam.unwrap_or_default()),
     )
     .await?;
     let (metadata, demo_rows) = tokio::join!(parse_match_metadata_raw(&raw_data), async {

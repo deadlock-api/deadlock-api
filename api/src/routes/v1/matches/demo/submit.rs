@@ -15,7 +15,7 @@ use super::worker::QueryJob;
 use super::{OutputFormat, job_id};
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
-use crate::routes::v1::matches::salts::fetch_match_salts;
+use crate::routes::v1::matches::salts::{SteamFallback, fetch_match_salts};
 use crate::services::rate_limiter::extractor::RateLimitKey;
 use crate::services::rate_limiter::{Quota, RateLimit, Scope, describe};
 use crate::utils::valve_replay::replay_file_url;
@@ -88,6 +88,7 @@ hero id or pawn entity index rather than through `m_hPawn`.
 )]
 pub(super) async fn submit(
     rate_limit_key: RateLimitKey,
+    steam: SteamFallback,
     State(state): State<AppState>,
     payload: Result<Json<DemoQueryRequest>, JsonRejection>,
 ) -> APIResult<impl IntoResponse> {
@@ -120,7 +121,7 @@ pub(super) async fn submit(
     }
 
     // Resolve salts here, while we hold the rate-limit key; the background worker cannot.
-    let salts = fetch_match_salts(&state, &rate_limit_key, req.match_id, false, false)
+    let salts = fetch_match_salts(&state, &rate_limit_key, req.match_id, false, steam)
         .await?
         .salts;
     let (Some(cluster_id), Some(replay_salt)) = (salts.replay_group_id, salts.replay_salt) else {

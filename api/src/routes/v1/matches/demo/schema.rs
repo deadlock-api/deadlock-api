@@ -15,7 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
 use crate::routes::v1::matches::demo::download::http_client;
-use crate::routes::v1::matches::salts::fetch_match_salts;
+use crate::routes::v1::matches::salts::{SteamFallback, fetch_match_salts};
 use crate::services::ch_cost::TrackedQuery as _;
 use crate::services::rate_limiter::extractor::RateLimitKey;
 use crate::utils::valve_replay::ZSTD_MAGIC;
@@ -112,10 +112,11 @@ they are fetched from Steam (rate limited, see `/{match_id}/salts`).
 pub(super) async fn schema(
     Query(SchemaQuery { match_id }): Query<SchemaQuery>,
     rate_limit_key: RateLimitKey,
+    steam: SteamFallback,
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     let (match_id, cluster_id, replay_salt) = if let Some(match_id) = match_id {
-        let salts = fetch_match_salts(&state, &rate_limit_key, match_id, false, false)
+        let salts = fetch_match_salts(&state, &rate_limit_key, match_id, false, steam)
             .await?
             .salts;
         (match_id, salts.replay_group_id, salts.replay_salt)

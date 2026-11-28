@@ -1,9 +1,12 @@
+use core::convert::Infallible;
+use core::future::ready;
 use core::time::Duration;
 use std::collections::HashSet;
 
 use axum::Json;
-use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
+use axum::extract::{FromRequestParts, Path, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::IntoResponse;
 use axum_extra::extract::Query;
 use cached::macros::cached;
@@ -13,6 +16,7 @@ use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 use steam_proxy::{SteamProxyError, SteamProxyOptions, SteamProxyReply};
 use tracing::{debug, warn};
+use url::Url;
 use utoipa::{IntoParams, ToSchema};
 use valveprotos::deadlock::c_msg_client_to_gc_get_match_meta_data_response::EResult;
 use valveprotos::deadlock::{
@@ -27,6 +31,7 @@ use crate::services::feature_flags::STEAM_SALTS_FALLBACK;
 use crate::services::pending_matches::{queue_requested_match, resolve_invalid_match};
 use crate::services::rate_limiter::extractor::RateLimitKey;
 use crate::services::rate_limiter::{DOCUMENTED_DEFAULT, Quota, RateLimit, Scope, describe};
+use crate::utils::request::header_str;
 use crate::utils::sql::POINT_LOOKUP_MAX_THREADS;
 use crate::utils::types::MatchIdQuery;
 use crate::utils::valve_replay::replay_file_url;
@@ -46,6 +51,77 @@ const SALTS_JOB_COOLDOWN: Duration = Duration::from_secs(24 * 60 * 60 / 50);
 
 /// `Cache-Control` of a response whose salts can no longer change: one week, as for metadata.
 const SETTLED_CACHE_CONTROL: &str = "public, max-age=604800";
+
+/// Sites whose visitors may not make the API fetch salts from Steam. On 2026-11-26..28
+/// locktv.org's pages made ~15k `GetMatchMetaData` calls in 48 h, 40% of the bots' budget,
+/// each for a different 2024 match.
+const STEAM_BLOCKED_SITES: [&str; 1] = ["locktv.org"];
+
+/// Whether a request may fetch salts missing from `ClickHouse` from Steam.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SteamFallback {
+    Allowed,
+    /// The caller asked for no Steam call (`disable_steam=true`): a match without metadata is
+    /// queued for the to-fetch workers instead.
+    Disabled,
+    /// The request came from a site in [`STEAM_BLOCKED_SITES`]: stored salts only, no Steam
+    /// call and no queueing.
+    Blocked,
+}
+
+impl SteamFallback {
+    /// Blocked when `Origin` or `Referer` names a blocked site or one of its subdomains.
+    /// Browsers send `Origin` on every cross-origin `fetch`, so a page can't drop it the way
+    /// it can drop `Referer`.
+    fn from_headers(headers: &HeaderMap) -> Self {
+        let blocked = [header::ORIGIN, header::REFERER]
+            .into_iter()
+            .filter_map(|name| header_str(headers, name))
+            .any(is_steam_blocked_site);
+        if blocked {
+            Self::Blocked
+        } else {
+            Self::Allowed
+        }
+    }
+
+    /// Applies the caller's `disable_steam` query parameter, which can't lift a block.
+    pub(super) const fn or_disabled(self, disable_steam: bool) -> Self {
+        match self {
+            Self::Allowed if disable_steam => Self::Disabled,
+            other => other,
+        }
+    }
+}
+
+fn is_steam_blocked_site(url: &str) -> bool {
+    let Some(host) = Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+    else {
+        return false;
+    };
+    STEAM_BLOCKED_SITES.iter().any(|site| {
+        host == *site
+            || host
+                .strip_suffix(site)
+                .is_some_and(|rest| rest.ends_with('.'))
+    })
+}
+
+impl<S> FromRequestParts<S> for SteamFallback
+where
+    S: Send + Sync,
+{
+    type Rejection = Infallible;
+
+    fn from_request_parts(
+        parts: &mut Parts,
+        _state: &S,
+    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+        ready(Ok(Self::from_headers(&parts.headers)))
+    }
+}
 
 /// `match_salts.username` prefix of salts this route fetched from Steam.
 const API_FETCH_USERNAME_PREFIX: &str = "api-fetch:";
@@ -273,13 +349,53 @@ fn not_found(match_id: u64) -> APIError {
     )
 }
 
+/// The match's stored salts, else (as `steam` allows) its salts fetched from Steam.
+pub(super) async fn fetch_match_salts(
+    state: &AppState,
+    rate_limit_key: &RateLimitKey,
+    match_id: u64,
+    is_custom: bool,
+    steam: SteamFallback,
+) -> Result<MatchSalts, APIError> {
+    match steam {
+        SteamFallback::Allowed | SteamFallback::Disabled => {
+            fetch_match_salts_cached(
+                state,
+                rate_limit_key,
+                match_id,
+                is_custom,
+                steam == SteamFallback::Disabled,
+            )
+            .await
+        }
+        // Not through the cache, which is keyed by match id alone: this refusal must not reach
+        // other callers.
+        SteamFallback::Blocked => state
+            .batchers
+            .match_salts_read
+            .load(match_id)
+            .await
+            .map(Into::into)
+            .map_err(|e| {
+                debug!("No stored salts for a request blocked from Steam: {e:?}");
+                APIError::status_msg(
+                    StatusCode::FORBIDDEN,
+                    format!(
+                        "Match salts for match {match_id} are not stored, and requests from this \
+                         site may not fetch them from Steam"
+                    ),
+                )
+            }),
+    }
+}
+
 #[cached(
     max_size = 10_000,
     ttl_secs = 60,
     convert = "{ match_id }",
     key = "u64"
 )]
-pub(super) async fn fetch_match_salts(
+async fn fetch_match_salts_cached(
     state: &AppState,
     rate_limit_key: &RateLimitKey,
     match_id: u64,
@@ -431,6 +547,7 @@ pub(super) async fn salts(
     Path(MatchIdQuery { match_id }): Path<MatchIdQuery>,
     Query(SaltsQuery { disable_steam }): Query<SaltsQuery>,
     rate_limit_key: RateLimitKey,
+    steam: SteamFallback,
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     fetch_match_salts(
@@ -438,7 +555,7 @@ pub(super) async fn salts(
         &rate_limit_key,
         match_id,
         false,
-        disable_steam.unwrap_or_default(),
+        steam.or_disabled(disable_steam.unwrap_or_default()),
     )
     .await
     .map(|salts| {
@@ -497,4 +614,58 @@ pub(super) async fn stored_salts(
             .filter(|id| stored.contains(id))
             .collect(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case(Some("https://locktv.org"), None, SteamFallback::Blocked)]
+    #[case(
+        None,
+        Some("https://locktv.org/match/17431585"),
+        SteamFallback::Blocked
+    )]
+    #[case(Some("https://www.locktv.org"), None, SteamFallback::Blocked)]
+    #[case(
+        Some("https://deadlock-api.com"),
+        Some("https://locktv.org/"),
+        SteamFallback::Blocked
+    )]
+    #[case(Some("https://notlocktv.org"), None, SteamFallback::Allowed)]
+    #[case(Some("https://locktv.org.example.com"), None, SteamFallback::Allowed)]
+    #[case(Some("https://deadlock-api.com"), None, SteamFallback::Allowed)]
+    #[case(Some("null"), Some("not a url"), SteamFallback::Allowed)]
+    #[case(None, None, SteamFallback::Allowed)]
+    fn test_steam_fallback_from_headers(
+        #[case] origin: Option<&'static str>,
+        #[case] referer: Option<&'static str>,
+        #[case] expected: SteamFallback,
+    ) {
+        let mut headers = HeaderMap::new();
+        if let Some(origin) = origin {
+            headers.insert(header::ORIGIN, HeaderValue::from_static(origin));
+        }
+        if let Some(referer) = referer {
+            headers.insert(header::REFERER, HeaderValue::from_static(referer));
+        }
+        assert_eq!(SteamFallback::from_headers(&headers), expected);
+    }
+
+    #[rstest]
+    #[case(SteamFallback::Allowed, false, SteamFallback::Allowed)]
+    #[case(SteamFallback::Allowed, true, SteamFallback::Disabled)]
+    #[case(SteamFallback::Blocked, false, SteamFallback::Blocked)]
+    #[case(SteamFallback::Blocked, true, SteamFallback::Blocked)]
+    fn test_or_disabled(
+        #[case] steam: SteamFallback,
+        #[case] disable_steam: bool,
+        #[case] expected: SteamFallback,
+    ) {
+        assert_eq!(steam.or_disabled(disable_steam), expected);
+    }
 }
