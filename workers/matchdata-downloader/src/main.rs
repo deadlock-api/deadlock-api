@@ -291,8 +291,6 @@ async fn main() -> Result<(), Error> {
     let ch_client = db_clients::get_ch_client()?;
     let store: Arc<dyn ObjectStore> = Arc::new(db_clients::get_store()?);
     let cache_store: Arc<dyn ObjectStore> = Arc::new(db_clients::get_cache_store()?);
-    let archive_store: Option<Arc<dyn ObjectStore>> =
-        db_clients::get_archive_store()?.map(|s| -> Arc<dyn ObjectStore> { Arc::new(s) });
     // A match in a pack counts as downloaded: its loose copy may be gone.
     let index = match db_clients::get_pg_client().await {
         Ok(pg) => Some(metadata_packs::Index::new(pg)),
@@ -303,7 +301,6 @@ async fn main() -> Result<(), Error> {
     };
     let stores = Stores {
         main: store,
-        archive: archive_store,
         cache: cache_store,
         index,
     };
@@ -350,9 +347,6 @@ async fn main() -> Result<(), Error> {
 struct Stores {
     /// Gets every upload (`ingest/`) and, from the ingest worker, `processed/`.
     main: Arc<dyn ObjectStore>,
-    /// The previous main bucket (see [`db_clients::get_archive_store`]): its `processed/` still
-    /// counts as downloaded, nothing is written to it.
-    archive: Option<Arc<dyn ObjectStore>>,
     cache: Arc<dyn ObjectStore>,
     /// The metadata pack index: a packed match counts as downloaded.
     index: Option<metadata_packs::Index>,
@@ -365,7 +359,6 @@ impl Stores {
     ) -> Vec<(u64, Result<Option<MatchSalts>, DownloadError>)> {
         process_batch(
             self.main.as_ref(),
-            self.archive.as_deref(),
             self.cache.as_ref(),
             self.index.as_ref(),
             salts,
@@ -573,7 +566,6 @@ async fn collect_garbage(ch_client: &Client) -> Result<(), Error> {
 /// by position.
 async fn process_batch<B, C>(
     bucket: &B,
-    archive: Option<&B>,
     cache_bucket: &C,
     index: Option<&metadata_packs::Index>,
     salts: &[MatchCandidates],
@@ -588,7 +580,7 @@ where
     futures::stream::iter(salts.iter())
         .take_until(shutdown.cancelled())
         .map(|s| async move {
-            let r = download_match(bucket, archive, cache_bucket, index, s).await;
+            let r = download_match(bucket, cache_bucket, index, s).await;
             match &r {
                 Ok(_) => gauge!("matchdata_downloader.matches_to_download").decrement(1),
                 Err(e) => error!(
@@ -780,10 +772,9 @@ impl State {
 
 /// Returns the candidate that produced the file, or `None` when the metadata was already in
 /// the bucket and no candidate was exercised.
-#[instrument(skip(bucket, archive, cache_bucket, index))]
+#[instrument(skip(bucket, cache_bucket, index))]
 async fn download_match<B, C>(
     bucket: &B,
-    archive: Option<&B>,
     cache_bucket: &C,
     index: Option<&metadata_packs::Index>,
     salts: &MatchCandidates,
@@ -809,20 +800,15 @@ where
         }
     }
 
-    // The ingest worker moves the file to `processed/`, so `ingest/` alone misses every match
-    // that was ingested before a restart emptied [`State::uploaded`].
-    let (in_ingest, in_processed, in_archive) = tokio::try_join!(
+    // The ingest worker moves the file to `processed/` (staging until it is packed), so
+    // `ingest/` alone misses every match that was ingested before a restart emptied
+    // [`State::uploaded`].
+    let (in_ingest, in_processed) = tokio::try_join!(
         key_exists(bucket, &main_key),
         key_exists(bucket, &processed_key),
-        async {
-            match archive {
-                Some(archive) => key_exists(archive, &processed_key).await,
-                None => Ok(false),
-            }
-        },
     )
     .map_err(DownloadError::CheckExisting)?;
-    if in_ingest || in_processed || in_archive {
+    if in_ingest || in_processed {
         return Ok(None);
     }
 
@@ -1095,23 +1081,7 @@ mod tests {
             .await
             .unwrap();
 
-        let result = download_match(&bucket, None, &cache_bucket, None, &salts(1)).await;
-
-        assert_matches!(result, Ok(None));
-    }
-
-    /// Matches ingested before the bucket switch are only in the archive's `processed/`.
-    #[tokio::test]
-    async fn a_match_in_the_archive_is_not_downloaded_again() {
-        let bucket = object_store::memory::InMemory::new();
-        let archive = object_store::memory::InMemory::new();
-        let cache_bucket = object_store::memory::InMemory::new();
-        archive
-            .put(&processed_metadata_key(1), PutPayload::from_static(b"meta"))
-            .await
-            .unwrap();
-
-        let result = download_match(&bucket, Some(&archive), &cache_bucket, None, &salts(1)).await;
+        let result = download_match(&bucket, &cache_bucket, None, &salts(1)).await;
 
         assert_matches!(result, Ok(None));
     }

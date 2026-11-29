@@ -310,8 +310,9 @@ pub async fn run() -> Result<(), WorkerError> {
     let store = Arc::new(db_clients::get_store()?);
 
     if let Some(ref file_path) = cli.reingest_file {
+        // The packs live in the archive bucket (S3_ARCHIVE_*), the files not packed yet in
+        // `store`'s processed/ and failed/.
         let archive = db_clients::get_archive_store()?;
-        // Packed files live in the archive bucket; their loose copies may be gone.
         let packs = match (&archive, db_clients::get_pg_client().await) {
             (Some(archive), Ok(pg)) => {
                 let pack_store: Arc<dyn ObjectStore> = Arc::new(archive.clone());
@@ -330,7 +331,6 @@ pub async fn run() -> Result<(), WorkerError> {
         reingest_from_file(
             ReingestSources {
                 store: &*store,
-                archive: archive.as_ref(),
                 packs: packs.as_ref(),
             },
             &ch_client,
@@ -602,11 +602,9 @@ const FAILED_PREFIX: &str = "failed/metadata";
 /// Concurrency for S3 moves after a successful batch flush.
 const POST_FLUSH_MOVE_CONCURRENCY: usize = 16;
 
-/// `archive` is searched after `store`, see [`db_clients::get_archive_store`].
-/// Where a re-ingest looks for a match's file: the packs, then `store`, then `archive`.
+/// Where a re-ingest looks for a match's file: the packs, then `store` (files not packed yet).
 struct ReingestSources<'a, S> {
     store: &'a S,
-    archive: Option<&'a S>,
     packs: Option<&'a metadata_packs::PackReader>,
 }
 
@@ -709,7 +707,7 @@ async fn fetch_and_parse_match<S: ObjectStore>(
     let data = match fetch_packed(sources.packs, match_id).await {
         Some(data) => data,
         None => {
-            find_match_object(sources.store, sources.archive, match_id)
+            find_match_object(sources.store, match_id)
                 .await?
                 .bytes()
                 .await?
@@ -786,20 +784,17 @@ async fn fetch_packed(
 }
 
 /// Try to find a match file in processed/ first, then failed/, across all known extensions, in
-/// `store` and then in `archive`.
+/// `store`. Older files are in the packs (see [`fetch_packed`]).
 async fn find_match_object<S: ObjectStore>(
     store: &S,
-    archive: Option<&S>,
     match_id: &str,
 ) -> Result<GetResult, IngestError> {
-    for bucket in core::iter::once(store).chain(archive) {
-        for folder in [PROCESSED_PREFIX, FAILED_PREFIX] {
-            for ext in MATCH_EXTENSIONS {
-                let path = Path::from(format!("{folder}/{match_id}{ext}"));
-                if let Ok(result) = bucket.get(&path).await {
-                    debug!("Found match {match_id} at {path}");
-                    return Ok(result);
-                }
+    for folder in [PROCESSED_PREFIX, FAILED_PREFIX] {
+        for ext in MATCH_EXTENSIONS {
+            let path = Path::from(format!("{folder}/{match_id}{ext}"));
+            if let Ok(result) = store.get(&path).await {
+                debug!("Found match {match_id} at {path}");
+                return Ok(result);
             }
         }
     }

@@ -234,16 +234,6 @@ async fn fetch_match_metadata_raw(
     {
         return Ok(data);
     }
-    // Matches ingested before the switch to `s3` are only in the archive bucket.
-    if let Some(archive) = &state.s3_archive_client
-        && let Some(data) =
-            fetch_salt_or_hltv(match_id, "processed/metadata/", "hetzner-archive", |key| {
-                fetch_from_s3(archive, key)
-            })
-            .await
-    {
-        return Ok(data);
-    }
     if !packs_first && let Some(data) = fetch_from_packs(state, match_id).await {
         return Ok(data);
     }

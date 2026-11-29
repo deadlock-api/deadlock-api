@@ -63,13 +63,11 @@ pub fn get_store() -> Result<object_store::aws::AmazonS3, ClientError> {
     )
 }
 
-/// The bucket filled before [`get_store`]'s, read as a fallback and never written.
+/// The bucket the match metadata packs live in (`metadata_packs`), next to [`get_store`]'s,
+/// where new files arrive and wait to be packed.
 ///
-/// A Hetzner bucket holds at most 50M objects, so a full one is kept for its `processed/`
-/// metadata while new files go to the next. Late uploads of old matches go to the new bucket too,
-/// so a match can be in either and readers try [`get_store`]'s first. `None` when
-/// `S3_ARCHIVE_BUCKET_NAME` is unset; `S3_ARCHIVE_ENDPOINT_URL` and `S3_ARCHIVE_REGION` default to
-/// the main bucket's, the credentials are always its.
+/// `None` when `S3_ARCHIVE_BUCKET_NAME` is unset; `S3_ARCHIVE_ENDPOINT_URL` and `S3_ARCHIVE_REGION`
+/// default to the main bucket's, the credentials are always its.
 pub fn get_archive_store() -> Result<Option<object_store::aws::AmazonS3>, ClientError> {
     let Ok(bucket) = env::var("S3_ARCHIVE_BUCKET_NAME") else {
         return Ok(None);

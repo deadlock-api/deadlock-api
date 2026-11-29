@@ -69,8 +69,6 @@ pub(crate) struct AppStateInner {
     /// different deadline override it per request with `RequestBuilder::timeout`.
     pub(crate) http_client: reqwest::Client,
     pub(crate) s3_client: AmazonS3,
-    /// Read after `s3_client`, see `S3Config::archive_bucket`.
-    pub(crate) s3_archive_client: Option<AmazonS3>,
     /// Match metadata files packed into the archive bucket, read before the loose objects.
     pub(crate) metadata_packs: Option<metadata_packs::PackReader>,
     pub(crate) file_cache: Option<LocalFileSystem>,
@@ -342,7 +340,6 @@ impl AppState {
             config,
             http_client,
             s3_client,
-            s3_archive_client,
             metadata_packs,
             file_cache,
             r2_client,

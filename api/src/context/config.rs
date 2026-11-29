@@ -45,10 +45,8 @@ pub(super) struct S3Config {
     pub(super) access_key_id: String,
     pub(super) secret_access_key: String,
     pub(super) endpoint: String,
-    /// The previous metadata bucket (`S3_ARCHIVE_BUCKET`), read after `bucket` with the same
-    /// credentials: a Hetzner bucket holds at most 50M objects, so a full one keeps its
-    /// `processed/` files while new ones go to `bucket`. Late uploads of old matches go to
-    /// `bucket` too, so any match can be in either.
+    /// The bucket of the match metadata packs (`S3_ARCHIVE_BUCKET`), same credentials as
+    /// `bucket`, which holds the files not packed yet.
     #[serde(default)]
     pub(super) archive_bucket: Option<String>,
     /// Defaults to `endpoint`.
