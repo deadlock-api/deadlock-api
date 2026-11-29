@@ -1,6 +1,5 @@
 //! Ingests match metadata files from the bucket into `ClickHouse` (`match_player` and
-//! `player_match_history`). The binary calls [`run`]; [`damage_matrix_backfill`] serves the
-//! metadata-packer's backfill of the damage matrix columns.
+//! `player_match_history`). The binary calls [`run`].
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -53,7 +52,6 @@ use crate::models::clickhouse_match_metadata::{
 };
 use crate::models::clickhouse_player_match_history::PlayerMatchHistoryEntry;
 
-pub mod damage_matrix_backfill;
 mod live_feed;
 mod models;
 
