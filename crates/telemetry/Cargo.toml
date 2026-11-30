@@ -17,6 +17,8 @@ opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 opentelemetry-appender-tracing = { workspace = true, features = ["experimental_span_attributes"] }
+# Only for its `prefer-post-quantum` feature, see the workspace Cargo.toml.
+rustls = { workspace = true }
 thiserror = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["time"] }
 tracing = { workspace = true }
