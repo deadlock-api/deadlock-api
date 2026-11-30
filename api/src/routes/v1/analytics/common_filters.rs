@@ -449,7 +449,8 @@ pub(super) struct LaneDuoFilterSql {
     /// ` AND ...` restricting the scanned players, applied before the per-lane `GROUP BY`.
     pub hero_prefilter: String,
     /// Heroes every surviving matchup must contain, for the match-level prefilter in
-    /// [`super::lane_common::LaneScanFilters`]. Empty when the player prefilter is active.
+    /// [`super::lane_common::LaneScanFilters`]. Empty when the player or account prefilter is
+    /// active.
     pub required_heroes: Vec<u32>,
     /// ` AND ...` on the `duo`/`enemy_duo` arrays of the per-side `ARRAY JOIN`. Deliberately not on
     /// the `hero_ids`/`enemy_hero_ids` output columns: those disappear when the caller groups them
@@ -489,7 +490,13 @@ impl LaneDuoFilters<'_> {
         // is what keeps it from aggregating every match in the window. With it the extra subquery
         // costs more than it saves (measured +27% wall time). Only lists of at most two heroes
         // pin down heroes a matchup must contain: a larger pool is satisfied by any two of them.
-        let required_heroes = if hero_scope.is_empty() {
+        //
+        // The account prefilter already narrows the scan to a few thousand matches, while the hero
+        // subquery reads every row of the hero in the window (all-time for player pages) to build
+        // its set. Skipping it cut a one-hero player curve from ~14 to ~0.8 CPU-s and 1.35 GiB to
+        // ~5 MiB, and a 5.9k-match account from ~29 to ~7 CPU-s, with identical results
+        // (2026-11-30).
+        let required_heroes = if hero_scope.is_empty() && self.accounts.is_none() {
             [self.heroes, self.enemy_heroes]
                 .into_iter()
                 .flatten()

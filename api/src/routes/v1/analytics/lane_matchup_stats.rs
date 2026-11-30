@@ -538,6 +538,19 @@ mod tests {
         assert!(!both_sides.contains("uniqExact"));
 
         assert!(!build_query(&LaneMatchupStatsQuery::default(), &stats).contains("uniqExact"));
+
+        // An account already narrows the scan to its matches; the hero subquery would read every
+        // row of the hero in the window to build its set.
+        let with_account = build_query(
+            &LaneMatchupStatsQuery {
+                hero_ids: Some(vec![81, 80]),
+                account_ids: Some(vec![18_373_975]),
+                ..Default::default()
+            },
+            &stats,
+        );
+        assert!(with_account.contains("account_id IN (18373975)"));
+        assert!(!with_account.contains("uniqExact"));
     }
 
     #[test]
