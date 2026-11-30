@@ -512,12 +512,14 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "fetches the live forum changelog feed, which answers CI runners with 403 at times"]
     async fn test_patches() {
         let patches = PatchFeeds::new().patch_notes().await.unwrap();
         assert!(patches.len() > 7);
     }
 
     #[tokio::test]
+    #[ignore = "fetches the live forum and Steam patch feeds, which answer CI runners with 403 at times"]
     async fn test_combined_patch_feed() {
         let items = PatchFeeds::new().combined().await.unwrap();
         let from_forum = items
