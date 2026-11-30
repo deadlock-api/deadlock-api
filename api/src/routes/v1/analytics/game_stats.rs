@@ -8,6 +8,7 @@ use std::sync::{Arc, LazyLock};
 use tracing::debug;
 use utoipa::{IntoParams, ToSchema};
 
+use super::ROLLUP_STATE_SETTINGS;
 use super::common_filters::{
     BucketQuery, MatchScope, PlayerFilters, account_match_prefilter, filter_protected_accounts,
     is_non_empty, join_filters, round_timestamps,
@@ -487,6 +488,7 @@ pub(crate) fn agg_select_body(since_clause: &str) -> String {
 /// the base table. Only the window's whole days come from the rollup, its partial days and the
 /// matches ingested since a day was built from `match_player` (see
 /// [`rollup_window`](super::rollup_window)). A window without a whole day uses the base table.
+/// It reads `players_state`, so the columns cache stays off ([`ROLLUP_STATE_SETTINGS`]).
 fn build_mv_query(query: &GameStatsQuery) -> Option<String> {
     let bucket_expr = query.bucket.mv_bucket_expr()?;
     let personalized = is_non_empty(query.account_ids.as_deref())
@@ -540,7 +542,7 @@ fn build_mv_query(query: &GameStatsQuery) -> Option<String> {
     GROUP BY bucket
     HAVING sum(n_rows) > 0
     ORDER BY bucket
-    SETTINGS log_comment = 'game_stats_mv', apply_patch_parts = 0, preferred_block_size_bytes = 0
+    SETTINGS log_comment = 'game_stats_mv', apply_patch_parts = 0, preferred_block_size_bytes = 0{ROLLUP_STATE_SETTINGS}
     "
     ))
 }
@@ -647,6 +649,8 @@ mod tests {
             let mv = build_mv_query(&query).expect("routes to the rollup");
             assert_valid_sql(&mv);
             assert!(mv.contains("FROM default.game_stats_agg"));
+            // It reads `players_state`, which the columns cache leaks.
+            assert!(mv.contains("use_columns_cache = 0"));
             let columns = output_columns(&mv);
             assert_eq!(columns, output_columns(&build_query(&query)));
             // Every field of `AnalyticsGameStats`.

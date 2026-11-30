@@ -12,6 +12,7 @@ use strum::Display;
 use tracing::{debug, warn};
 use utoipa::{IntoParams, ToSchema};
 
+use super::ROLLUP_STATE_SETTINGS;
 use super::common_filters::{
     CORRUPTED_ITEMS_MIN_MATCH_ID, CORRUPTED_ITEMS_MIN_UNIX_TIMESTAMP, ENHANCED_ITEMS_MIN_MATCH_ID,
     ENHANCED_ITEMS_MIN_UNIX_TIMESTAMP, MatchInfoFilters, MatchScope, PlayerFilters,
@@ -538,6 +539,7 @@ const ROLLUP_MEASURES: &str = "n_matches, n_wins, sum_buy_time, sum_buy_rel, sum
 /// equal the base query's `avg()`/`avgIf()`: the denominators (`matches`, `n_sold`) are the same
 /// counts. `players_state` is a `uniqCombined` state of `players_precision`, 14 for all but the
 /// hero-less bucket, cohort and enemy rollups (12; migration 39): merging plain uniq states was ~99% of this query's CPU.
+/// The columns cache stays off, since it leaks these states ([`ROLLUP_STATE_SETTINGS`]).
 fn rollup_query(
     source: &str,
     bucket_expr: &str,
@@ -563,7 +565,7 @@ FROM {source}
 GROUP BY item_id, bucket
 {having_clause}
 ORDER BY item_id, bucket
-SETTINGS log_comment = '{log_comment}', apply_patch_parts = 0
+SETTINGS log_comment = '{log_comment}', apply_patch_parts = 0{ROLLUP_STATE_SETTINGS}
         "
     )
 }
@@ -1956,6 +1958,14 @@ mod tests {
     use super::*;
     use crate::routes::v1::analytics::rollup_window::{BUILT_THROUGH, UNBUILT_SPLITS_DAYS};
     use crate::utils::proptest_utils::{assert_parses, assert_valid_sql};
+
+    #[test]
+    fn rollup_query_keeps_players_state_out_of_the_columns_cache() {
+        let sql = rollup_query("default.item_stats_agg_v2", "0", "", "item_stats_mv", 14);
+        assert_valid_sql(&sql);
+        assert!(sql.contains("uniqCombinedMerge(14)(players_state)"));
+        assert!(sql.contains("apply_patch_parts = 0, use_columns_cache = 0"));
+    }
 
     #[test]
     fn final_net_worth_buckets_read_the_final_net_worth_from_match_player() {

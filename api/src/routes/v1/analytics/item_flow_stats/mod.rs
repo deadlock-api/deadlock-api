@@ -18,6 +18,7 @@ use super::common_filters::{
 };
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
+use crate::routes::v1::analytics::ROLLUP_STATE_SETTINGS;
 use crate::services::ch_cost::TrackedQuery as _;
 use crate::utils::match_modes::{GameMode, MatchMode, reject_brawl_badge_filter};
 use crate::utils::parse::{comma_separated_deserialize_option, default_last_month_timestamp};
@@ -987,7 +988,8 @@ fn build_edges_agg_query(query: &ItemFlowStatsQuery, source: &str) -> String {
 }
 
 /// The totals query over the rollup source of [`agg::sources`], with `columns` stages. Without
-/// locks, the locked build path is the baseline, so `summary` repeats it.
+/// locks, the locked build path is the baseline, so `summary` repeats it. It reads `players_state`,
+/// so the columns cache stays off ([`ROLLUP_STATE_SETTINGS`]).
 fn build_totals_agg_query(source: &str, columns: u8) -> String {
     let reached = |name: &str| (0..columns).map(|c| format!("sum({name}_{c})")).join(", ");
     let reached_cols = reached("n_reached");
@@ -1020,7 +1022,7 @@ fn build_totals_agg_query(source: &str, columns: u8) -> String {
         CAST([], 'Array(UInt64)') AS loo_wins,
         CAST([], 'Array(UInt64)') AS loo_matches
     FROM {source}
-    SETTINGS log_comment = 'item_flow_stats_totals_agg', apply_patch_parts = 0
+    SETTINGS log_comment = 'item_flow_stats_totals_agg', apply_patch_parts = 0{ROLLUP_STATE_SETTINGS}
     "
     )
 }
@@ -1259,6 +1261,14 @@ pub(super) async fn item_flow_stats(
 mod tests {
     use super::*;
     use crate::utils::proptest_utils::assert_valid_sql;
+
+    #[test]
+    fn totals_agg_query_keeps_players_state_out_of_the_columns_cache() {
+        let sql = build_totals_agg_query("default.item_flow_totals_agg", 3);
+        assert_valid_sql(&sql);
+        assert!(sql.contains("uniqCombinedMerge(14)(players_state)"));
+        assert!(sql.contains("apply_patch_parts = 0, use_columns_cache = 0"));
+    }
 
     #[test]
     fn item_filters_read_upgrades_only_off_the_projection() {

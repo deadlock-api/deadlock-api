@@ -55,6 +55,21 @@ fn describe(description: &str) -> String {
     rate_limiter::describe(description, clickhouse_budget::limits())
 }
 
+/// Appended to the `SETTINGS` of every query that reads the rollups' `players_state` column, the
+/// `uniqCombined` states behind the player counts.
+///
+/// The columns cache of `ClickHouse` 26.11 leaks these states. It copies them into its entries
+/// (`ColumnsCache::setMany` -> `ColumnAggregateFunction::insertRangeFrom`) but counts only their arena,
+/// not the hash tables each state allocates on the heap: 1.9 GiB of live states against 611 MiB in
+/// `system.columns_cache`. Part of them is never freed after eviction; they are still alive after
+/// `SYSTEM DROP COLUMNS CACHE`. On 2026-11-30 this was ~55 GiB after 41 h of uptime (~1.2 KB per query,
+/// all of it 1 KiB + 128 B medium-mode states). It failed unrelated queries and inserts with a total
+/// `MEMORY_LIMIT_EXCEEDED`, and only a restart freed it. Daily image updates had hidden it since 11-25.
+///
+/// The setting turns the cache off for the whole query, so the partial days that these queries read
+/// from `match_player` go uncached too. Remove it once a `ClickHouse` release with the leak fixed is running.
+pub(crate) const ROLLUP_STATE_SETTINGS: &str = ", use_columns_cache = 0";
+
 /// Responses are cached for at least 10 minutes, and until the query results behind them expire:
 /// the endpoints cache those for an hour and answer from them until then.
 pub(crate) const CACHE_CONTROL: CacheControlLayer = CacheControlLayer::new(Duration::from_mins(10))
