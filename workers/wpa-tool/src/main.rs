@@ -8,7 +8,8 @@
 //! - `calibrate-constants`: σ (per-purchase SD of C), the day-to-day drift, the hero × item
 //!   shrinkage k and the optimal age-decay half-life, from the live counters.
 //! - `repair` / `backfill`: (re-)ingest whole days through `wpa_states`.
-//! - `run`: recalibrates the constants once a day.
+//! - `count-owned`: count the owned-item counters of the matches not counted yet (also in `run`).
+//! - `run`: counts the owned-item counters every few minutes and recalibrates the constants once a day.
 #![forbid(unsafe_code)]
 #![cfg_attr(
     test,
@@ -94,7 +95,11 @@ enum Command {
         #[arg(long)]
         part: Option<u32>,
     },
-    /// Recalibrate the constants once a day (calibrate-constants --apply with its defaults).
+    /// Count the owned-item counters (`wpa_counts_owned`) of the matches `wpa_matches` counted and
+    /// `wpa_owned_matches` not yet (the last 69 days). Insert-only; safe to re-run, not in parallel with `run`.
+    CountOwned,
+    /// Count the owned-item counters every few minutes and recalibrate the constants once a day
+    /// (calibrate-constants --apply with its defaults).
     Run,
 }
 
@@ -128,6 +133,9 @@ async fn run(cli: Cli) -> Result<(), Error> {
             parts,
             part,
         } => ingest::backfill(&ch, &from, &to, parts, part).await,
+        Command::CountOwned => ingest::count_owned(&ch)
+            .await
+            .map(|n| info!("Counted {n} matches")),
         Command::Run => run_daily(&ch).await,
     }
 }
@@ -139,23 +147,34 @@ pub(crate) async fn exec(ch: &clickhouse::Client, sql: &str) -> Result<(), Error
 }
 
 const DAY: Duration = Duration::from_hours(24);
+/// How often `run` counts the owned-item counters of new matches.
+const OWNED_EVERY: Duration = Duration::from_mins(10);
 
-#[expect(
-    clippy::infinite_loop,
-    reason = "the loop runs until run_until_shutdown drops it on a shutdown signal"
-)]
 async fn run_daily(ch: &clickhouse::Client) -> Result<(), Error> {
-    let mut interval = tokio::time::interval(DAY);
+    let mut constants = tokio::time::interval(DAY);
+    let mut owned = tokio::time::interval(OWNED_EVERY);
+    owned.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     service_utils::run_until_shutdown(async move {
         loop {
-            interval.tick().await;
-            info!("Recalibrating the WPA constants");
-            match constants::calibrate(ch, &constants::Args::daily()).await {
-                Ok(()) => info!("Recalibrated the WPA constants"),
-                Err(e) => error!(
-                    "Recalibrating the WPA constants failed: {}",
-                    service_utils::ErrorChain(&e)
-                ),
+            tokio::select! {
+                _ = constants.tick() => {
+                    info!("Recalibrating the WPA constants");
+                    match constants::calibrate(ch, &constants::Args::daily()).await {
+                        Ok(()) => info!("Recalibrated the WPA constants"),
+                        Err(e) => error!(
+                            "Recalibrating the WPA constants failed: {}",
+                            service_utils::ErrorChain(&e)
+                        ),
+                    }
+                }
+                _ = owned.tick() => match ingest::count_owned(ch).await {
+                    Ok(0) => {}
+                    Ok(n) => info!("Counted the held items of {n} matches"),
+                    Err(e) => error!(
+                        "Counting the held items failed: {}",
+                        service_utils::ErrorChain(&e)
+                    ),
+                },
             }
         }
     })

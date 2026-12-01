@@ -5,6 +5,9 @@
 //!   and not counted yet. It deletes nothing and leaves every later insert to the view, so it can run
 //!   next to the live ingest and be re-run after an interruption.
 //! - `repair` deletes a day and counts it again (after a `WPACountsMismatch` alert).
+//! - `count-owned` counts the owned-item counters (`wpa_counts_owned`) of the matches `wpa_matches`
+//!   has and `wpa_owned_matches` not yet, through `wpa_owned_batch`: off the insert path, every few
+//!   minutes in `run`, and the history on its first run.
 
 use clickhouse::Row;
 use serde::Deserialize;
@@ -40,9 +43,11 @@ fn parts_to_run(parts: u32, only: Option<u32>) -> Result<Vec<u32>, Error> {
     }
 }
 
-/// Inserts the day's matches that pass `filter` (a condition on `wpa_states` rows), part by part.
+/// Inserts the day's matches that pass `filter` (a condition on `wpa_states` rows) into `batch`
+/// (`wpa_match_batch` feeds every counter, `wpa_owned_batch` only the owned-item ones), part by part.
 async fn insert_day(
     ch: &clickhouse::Client,
+    batch: &str,
     day: &Day,
     parts: u32,
     only: Option<u32>,
@@ -52,7 +57,7 @@ async fn insert_day(
         exec(
             ch,
             &format!(
-                "INSERT INTO wpa_match_batch
+                "INSERT INTO {batch}
                  SELECT * FROM wpa_states(d_from = '{day}', d_to = '{day}', parts = {parts}, part = {part})
                  WHERE {filter}"
             ),
@@ -88,7 +93,7 @@ pub(crate) async fn repair(
         }
         let filter =
             format!("match_id NOT IN (SELECT match_id FROM wpa_matches WHERE day = '{day}')");
-        insert_day(ch, day, parts, only, &filter).await?;
+        insert_day(ch, "wpa_match_batch", day, parts, only, &filter).await?;
         let t = totals(ch, day).await?;
         if t.counted == t.purchases {
             info!("{day}: {} matches, {} purchases", t.matches, t.purchases);
@@ -127,7 +132,7 @@ pub(crate) async fn backfill(
             "created_at < {BEFORE_INGEST}
              AND match_id NOT IN (SELECT match_id FROM wpa_matches WHERE day = '{day}')"
         );
-        insert_day(ch, day, parts, only, &filter).await?;
+        insert_day(ch, "wpa_match_batch", day, parts, only, &filter).await?;
         let t = totals(ch, day).await?;
         if t.counted != t.purchases {
             return Err(Error::Invalid(format!(
@@ -138,4 +143,49 @@ pub(crate) async fn backfill(
         info!("{day}: {} matches, {} purchases", t.matches, t.purchases);
     }
     Ok(())
+}
+
+/// Days the owned-item counters keep (`OWNED_DAYS` plus a week in the generator), newest first.
+const OWNED_WINDOW_DAYS: u32 = 69;
+/// Matches per insert into `wpa_owned_batch` (bounds memory).
+const OWNED_PART_MATCHES: u64 = 30_000;
+
+#[derive(Debug, Row, Deserialize)]
+struct Pending {
+    pending_day: String,
+    matches: u64,
+}
+
+/// Counts the owned-item counters of every match of the last `OWNED_WINDOW_DAYS` days that
+/// `wpa_matches` counted (valid) and `wpa_owned_matches` not yet, newest day first. Insert-only and
+/// idempotent: a match is counted once, whenever it arrives. Not run twice at the same time.
+pub(crate) async fn count_owned(ch: &clickhouse::Client) -> Result<u64, Error> {
+    let pending: Vec<Pending> = ch
+        .query_raw(&format!(
+            "SELECT toString(day) AS pending_day, count() AS matches FROM wpa_matches
+             WHERE day >= today() - {OWNED_WINDOW_DAYS} AND valid = 1
+               AND match_id NOT IN (SELECT match_id FROM wpa_owned_matches WHERE day >= today() - {OWNED_WINDOW_DAYS})
+             GROUP BY pending_day ORDER BY pending_day DESC"
+        ))
+        .fetch_all()
+        .await?;
+    let mut counted: u64 = 0;
+    for p in pending {
+        let day = Day::parse(&p.pending_day)?;
+        let parts = u32::try_from(p.matches.div_ceil(OWNED_PART_MATCHES).max(1))
+            .map_err(|e| Error::Invalid(format!("{day}: too many parts: {e}")))?;
+        for part in 0..parts {
+            exec(
+                ch,
+                &format!(
+                    "INSERT INTO wpa_owned_batch
+                     SELECT * FROM wpa_owned_states(d_from = '{day}', d_to = '{day}', parts = {parts}, part = {part})"
+                ),
+            )
+            .await?;
+        }
+        info!("{day}: counted the held items of {} matches", p.matches);
+        counted = counted.saturating_add(p.matches);
+    }
+    Ok(counted)
 }

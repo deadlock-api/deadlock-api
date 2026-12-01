@@ -1,0 +1,33 @@
+CREATE TABLE default.wpa_owned_batch
+(
+    `match_id` UInt64,
+    `start_time` DateTime,
+    `created_at` DateTime64(3),
+    `ingested_at` DateTime64(3),
+    `duration_s` UInt32,
+    `team0_won` UInt8,
+    `badge` Nullable(Int32),
+    `unknown_items` UInt32,
+    `valid` UInt8,
+    `g_t` Array(UInt32),
+    `g_nw` Array(Int64),
+    `g_held` Array(Int64),
+    `g_obj` Array(Int32),
+    `g_dead` Array(Int32),
+    `p_account` Array(UInt32),
+    `p_hero` Array(UInt8),
+    `p_team` Array(UInt8),
+    `p_item` Array(UInt32),
+    `p_tier` Array(UInt8),
+    `p_t` Array(UInt32),
+    `p_trip` Array(UInt8),
+    `p_comp` Array(UInt8),
+    `p_held_buyer` Array(Int64),
+    `p_unspent` Array(Nullable(Int64)),
+    `p_nw` Array(Int64),
+    `p_held` Array(Int64),
+    `p_obj` Array(Int32),
+    `p_dead` Array(Int32),
+    `p_owned` Array(Array(UInt32))
+)
+ENGINE = `Null`;

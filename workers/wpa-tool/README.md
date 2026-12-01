@@ -6,7 +6,9 @@ Operates the live WPA (win probability added) item metric in ClickHouse. Its obj
 `DESIGN.md` and `docs/REALTIME_CLICKHOUSE.md`). Ingestion runs inside ClickHouse: every insert into
 `match_player` goes through `mv_wpa_ingest` into `wpa_matches`, `wpa_wp_daily` and `wpa_counts`.
 `wpa_c(...)` answers C, its interval and grade per item or hero × item for any time range, age
-decay, rank range, heroes and game minutes.
+decay, rank range, heroes and game minutes. `wpa_c_owned(..., owned)` answers the same among the
+buyers who already hold an item, from `wpa_counts_owned`, which this tool fills off the insert path
+(`count-owned`, every 10 minutes in `run`; `data-driven-wpa/docs/OWNED_ITEMS.md`).
 
 This tool computes what that SQL reads from `wpa_edges` and `wpa_params`, and re-ingests days.
 Connection: the workers' `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`,
@@ -18,7 +20,8 @@ Connection: the workers' `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWO
 | `calibrate-constants [--apply]` | σ (per-purchase SD of C), the daily drift, the hero × item shrinkage `k_hero` and the optimal age-decay half-life, from the per-day item C of the 28 days ending 14 days ago | seconds |
 | `repair --day D` | delete a day and count it again (after a `WPACountsMismatch` alert); retried when a live insert races it | a few minutes per day |
 | `backfill --from D --to D` | count the matches inserted before `mv_wpa_ingest` existed, newest day first; deletes nothing, safe to re-run | about 10 minutes per full day |
-| `run` | `calibrate-constants --apply` once a day (the `wpa-tool` compose service) | |
+| `count-owned` | count the held-item counters (`wpa_counts_owned`) of the valid matches of the last 69 days that `wpa_matches` has and `wpa_owned_matches` not yet: `wpa_owned_states` into `wpa_owned_batch`. Insert-only, safe to re-run; not in parallel with `run` | ~1 s per 1,000 matches; the first run fills 69 days (a few hours) |
+| `run` | `count-owned` every 10 minutes and `calibrate-constants --apply` once a day (the `wpa-tool` compose service) | |
 
 Until the first `calibrate-constants --apply`, `wpa_c` uses the research values (σ 0.405, k_hero 347,
 u 0.35 pp, WP k 20).
@@ -35,7 +38,8 @@ u 0.35 pp, WP k 20).
 4. `wpa-tool backfill --from <today - 120 days> --to <yesterday>`: the counters of the matches
    inserted before step 3 (the age decay weighs old days little; 30 days already answer most queries).
 5. Re-create `otel.alert_regions_mv` (its WPA conditions read the `wpa_` objects and fail without
-   them), start the `wpa-tool` service.
+   them), start the `wpa-tool` service. Its first `count-owned` fills `wpa_counts_owned` (the
+   `wpa_*owned*` objects and `mv_wpa_owned_matches`, `mv_wpa_counts_owned` must exist).
 
 Re-run `calibrate-buckets` rarely (a large economy patch): new edges re-key the win-probability
 table, which it rebuilds; the item counters keep their WP bins.
