@@ -101,7 +101,11 @@ pub(super) async fn run_and_stream(
     let pipeline = tokio::spawn(async move {
         while let Some(batch) = stream.next().await {
             let batch = batch.map_err(|e| {
-                APIError::status_msg(StatusCode::BAD_REQUEST, format!("Query failed: {e}"))
+                if is_out_of_memory(&e) {
+                    out_of_memory(&e)
+                } else {
+                    APIError::status_msg(StatusCode::BAD_REQUEST, format!("Query failed: {e}"))
+                }
             })?;
             // A closed receiver means the serializer already failed; it holds the useful
             // error, so stop pumping and let the join below surface it.
@@ -252,6 +256,7 @@ const ZSTD_LEVEL: i32 = 3;
 
 pub(super) fn map_demofusion_err(e: &demofusion::DemoError) -> APIError {
     match e {
+        demofusion::DemoError::DataFusion(df) if is_out_of_memory(df) => out_of_memory(e),
         demofusion::DemoError::DataFusion(_) | demofusion::DemoError::Schema(_) => {
             APIError::status_msg(StatusCode::BAD_REQUEST, format!("Invalid query: {e}"))
         }
@@ -262,6 +267,25 @@ pub(super) fn map_demofusion_err(e: &demofusion::DemoError) -> APIError {
         ),
         _ => APIError::internal(format!("Failed to query demo: {e}")),
     }
+}
+
+/// Whether a demo query failed because the shared demo-query memory pool had no room left.
+fn is_out_of_memory(e: &datafusion::error::DataFusionError) -> bool {
+    matches!(
+        e.find_root(),
+        datafusion::error::DataFusionError::ResourcesExhausted(_)
+    )
+}
+
+/// The memory pool is shared by every running demo query, so this is load, not a bad query: 503.
+fn out_of_memory(e: &impl core::fmt::Display) -> APIError {
+    APIError::status_msg(
+        StatusCode::SERVICE_UNAVAILABLE,
+        format!(
+            "Demo query ran out of memory (shared by all running demo queries). Retry later, or \
+             select fewer tables or columns: {e}"
+        ),
+    )
 }
 
 #[cfg(test)]

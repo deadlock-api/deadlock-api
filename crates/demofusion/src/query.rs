@@ -15,25 +15,33 @@
 //! .await?;
 //! ```
 
+use core::pin::Pin;
+use core::sync::atomic::{AtomicUsize, Ordering};
+use core::task::{Context, Poll};
+use core::time::Duration;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
+use std::time::Instant;
 
 use bytes::Bytes;
 use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::common::tree_node::{TreeNode as _, TreeNodeRecursion};
 use datafusion::datasource::MemTable;
-use datafusion::execution::SendableRecordBatchStream;
+use datafusion::error::DataFusionError;
 use datafusion::execution::context::SQLOptions;
+use datafusion::execution::memory_pool::MemoryReservation;
+use datafusion::execution::{RecordBatchStream, SendableRecordBatchStream};
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::prelude::SessionConfig;
+use futures::Stream;
 use rayon::prelude::*;
 use tracing::debug;
 
 use super::error::{DemoError, Result};
 use super::events::{EventType, event_schema};
 use super::schema::EntitySchema;
-use super::session::session_context;
+use super::session::{MEMORY_POOL_BYTES, pool_available, reservation, session_context};
 use super::table_extractor::extract_table_names;
 use super::visitor::{
     BuildStream, CollectedBatches, CollectingVisitor, SyncDemoStream, discover_schemas_from_demo,
@@ -47,6 +55,17 @@ const PARSE_THREADS: usize = 8;
 /// `DataFusion` partitions per demo query. Its operators run on the API's tokio workers, so the
 /// default (one per core) lets a single query crowd out request handling.
 const QUERY_PARTITIONS: usize = 4;
+
+/// How long a query waits for room in the shared memory pool before it fails. A parse that runs out
+/// of room is dropped and retried once its tables fit, so concurrent whole-match queries queue for
+/// memory instead of failing (a re-parse costs ~1 s; the demo download is not repeated).
+const MEMORY_WAIT: Duration = Duration::from_mins(2);
+const MEMORY_RETRY: Duration = Duration::from_millis(500);
+
+/// Pool memory a parse leaves free for the operators of queries already streaming results (a
+/// whole-match query's aggregates peak at ~0.4 GB). Without it a third parse can take the last
+/// bytes and fail a running query's aggregate, which, unlike a parse, is not retried.
+const OPERATOR_HEADROOM: usize = 1024 * 1024 * 1024;
 
 static PARSE_POOL: LazyLock<core::result::Result<rayon::ThreadPool, rayon::ThreadPoolBuildError>> =
     LazyLock::new(|| {
@@ -86,6 +105,8 @@ async fn query_stream<D: BuildStream + 'static>(
 ) -> Result<SendableRecordBatchStream> {
     let referenced: HashSet<String> = extract_table_names(query)?.into_iter().collect();
 
+    let started = Instant::now();
+
     let discovered = {
         let (demo, referenced) = (demo.clone(), referenced.clone());
         off_runtime(move || discover_schemas_from_demo::<D>(demo, &referenced)).await?
@@ -98,12 +119,51 @@ async fn query_stream<D: BuildStream + 'static>(
     let (referenced_entities, event_types) = resolve_referenced(&referenced, &entity_schemas);
     let projections =
         discover_entity_projections(query, &referenced_entities, &event_types).await?;
-    let entity_specs = build_entity_specs(&referenced_entities, &projections);
+    let entity_specs: Arc<[_]> = build_entity_specs(&referenced_entities, &projections).into();
 
-    let collected = {
-        let event_types = event_types.clone();
-        off_runtime(move || parse_and_collect::<D>(&demo, &entity_specs, &event_types)).await?
+    // What the query holds outside DataFusion's operators counts against the shared pool: the demo
+    // bytes while they are parsed, then the parsed tables while the result streams.
+    let demo_len = demo.len();
+    let mut need = demo_len;
+    let (collected, tables) = loop {
+        let tables = Arc::new(reservation("demo tables")?);
+        admit(&tables, need, started).await?;
+        let parsed = Arc::new(AtomicUsize::new(0));
+        let attempt = {
+            let (demo, specs, events) =
+                (demo.clone(), Arc::clone(&entity_specs), event_types.clone());
+            let (tables, parsed) = (Arc::clone(&tables), Arc::clone(&parsed));
+            off_runtime(move || {
+                let budget = TableBudget {
+                    tables: &tables,
+                    parsed: &parsed,
+                    demo_len,
+                };
+                parse_and_collect::<D>(&demo, &specs, &events, &budget)
+            })
+            .await
+        };
+        match attempt {
+            Ok(collected) => break (collected, tables),
+            Err(e) if is_out_of_memory(&e) && started.elapsed() < MEMORY_WAIT => {
+                // Next time wait for room for at least what this attempt reached.
+                need = need.max(parsed.load(Ordering::Relaxed).saturating_add(demo_len));
+                debug!(
+                    need,
+                    "Demo tables did not fit the memory pool, waiting to re-parse"
+                );
+                drop(tables);
+                tokio::time::sleep(MEMORY_RETRY).await;
+            }
+            Err(e) => return Err(e),
+        }
     };
+    // This was the last handle on the demo bytes (the caller moved its own in): from here on only
+    // the parsed tables are held.
+    drop(demo);
+    let table_bytes = collected.memory_size();
+    tables.try_resize(table_bytes)?;
+    debug!(table_bytes, "Demo tables collected");
 
     let ctx = session_context(SessionConfig::new().with_target_partitions(QUERY_PARTITIONS))?;
 
@@ -125,11 +185,83 @@ async fn query_stream<D: BuildStream + 'static>(
         ctx.register_table(table_name, Arc::new(table))?;
     }
 
-    Ok(ctx
+    let inner = ctx
         .sql_with_options(query, read_only_sql())
         .await?
         .execute_stream()
-        .await?)
+        .await?;
+    Ok(Box::pin(ReservedStream {
+        inner,
+        _tables: tables,
+    }))
+}
+
+/// Reserve `bytes` in `tables`, retrying until [`MEMORY_WAIT`] after `started` while other
+/// queries hold the pool. A query that could never fit fails at once.
+async fn admit(tables: &MemoryReservation, bytes: usize, started: Instant) -> Result<()> {
+    if bytes > MEMORY_POOL_BYTES.saturating_sub(OPERATOR_HEADROOM) {
+        return Err(DataFusionError::ResourcesExhausted(format!(
+            "the demo and its parsed tables need at least {} MiB, more than the {} MiB all demo \
+             queries share; select fewer tables or columns",
+            bytes >> 20,
+            MEMORY_POOL_BYTES.saturating_sub(OPERATOR_HEADROOM) >> 20
+        ))
+        .into());
+    }
+    loop {
+        match grow_leaving_headroom(tables, bytes) {
+            Ok(()) => return Ok(()),
+            Err(e) if started.elapsed() >= MEMORY_WAIT => return Err(e),
+            Err(_) => tokio::time::sleep(MEMORY_RETRY).await,
+        }
+    }
+}
+
+/// Grow `tables` by `bytes` only if the pool keeps [`OPERATOR_HEADROOM`] free afterwards.
+fn grow_leaving_headroom(tables: &MemoryReservation, bytes: usize) -> Result<()> {
+    tables.try_grow(bytes)?;
+    let available = pool_available();
+    if available < OPERATOR_HEADROOM {
+        tables.try_shrink(bytes)?;
+        return Err(DataFusionError::ResourcesExhausted(format!(
+            "demo tables need {} MiB more, but only {} MiB of the shared demo-query pool would stay \
+             free for running queries",
+            bytes >> 20,
+            available >> 20
+        ))
+        .into());
+    }
+    Ok(())
+}
+
+/// Whether `e` is the memory pool refusing a reservation.
+fn is_out_of_memory(e: &DemoError) -> bool {
+    matches!(e, DemoError::DataFusion(df) if matches!(df.find_root(), DataFusionError::ResourcesExhausted(_)))
+}
+
+/// A query's result stream, holding the reservation for the parsed tables it reads (its plan
+/// keeps them alive) until it is dropped.
+struct ReservedStream {
+    inner: SendableRecordBatchStream,
+    _tables: Arc<MemoryReservation>,
+}
+
+impl Stream for ReservedStream {
+    type Item = datafusion::error::Result<RecordBatch>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.inner.as_mut().poll_next(cx)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+}
+
+impl RecordBatchStream for ReservedStream {
+    fn schema(&self) -> SchemaRef {
+        self.inner.schema()
+    }
 }
 
 /// Runs CPU-bound haste parsing on a blocking thread, so a long demo does not stall the async
@@ -260,7 +392,14 @@ struct CollectedTables {
     events: HashMap<&'static str, Vec<RecordBatch>>,
 }
 
-/// Parse the demo and collect the projected columns of every referenced table.
+impl CollectedTables {
+    fn memory_size(&self) -> usize {
+        batches_size(self.entities.values().chain(self.events.values()).flatten())
+    }
+}
+
+/// Parse the demo and collect the projected columns of every referenced table, counting each parsed
+/// segment against `budget` so a query whose tables outgrow the pool stops parsing.
 ///
 /// The demo is split into one segment per full packet — each full packet is a complete state
 /// snapshot, so a segment can be parsed independently — and the segments are parsed in parallel on
@@ -270,6 +409,7 @@ fn parse_and_collect<D: BuildStream>(
     demo_bytes: &Bytes,
     entity_specs: &[(EntitySchema, Option<Arc<[usize]>>)],
     event_types: &[EventType],
+    budget: &TableBudget<'_>,
 ) -> Result<CollectedTables> {
     if entity_specs.is_empty() && event_types.is_empty() {
         return Ok(CollectedTables::default());
@@ -288,13 +428,14 @@ fn parse_and_collect<D: BuildStream>(
             debug!("Demo parse ended early: {e}");
         }
         let segment = parser.into_visitor().finish()?;
-        let mut tables = CollectedTables::default();
+        budget.reserve(&segment)?;
+        let mut collected = CollectedTables::default();
         for (name, batch) in segment.events {
             if batch.num_rows() > 0 {
-                tables.events.entry(name).or_default().push(batch);
+                collected.events.entry(name).or_default().push(batch);
             }
         }
-        return Ok(tables);
+        return Ok(collected);
     }
 
     let full_packets = index_full_packets::<D>(demo_bytes.clone())?;
@@ -326,7 +467,9 @@ fn parse_and_collect<D: BuildStream>(
                 if let Err(e) = parser.run_full_packet_indexed(&full_packets, ordinal) {
                     debug!("Demo segment {ordinal} parse ended early: {e}");
                 }
-                parser.into_visitor().finish()
+                let segment = parser.into_visitor().finish()?;
+                budget.reserve(&segment)?;
+                Ok(segment)
             })
             .collect::<Result<Vec<_>>>()
     })?;
@@ -348,6 +491,41 @@ fn parse_and_collect<D: BuildStream>(
     }
 
     Ok(CollectedTables { entities, events })
+}
+
+/// The pool reservation one parse grows as its segments finish.
+struct TableBudget<'a> {
+    /// Holds the demo bytes plus every table byte parsed so far (at least).
+    tables: &'a MemoryReservation,
+    /// Table bytes parsed so far, across the parallel segments.
+    parsed: &'a AtomicUsize,
+    demo_len: usize,
+}
+
+impl TableBudget<'_> {
+    /// Count one parsed segment's batches; fails once the shared pool is full. Segments finish on
+    /// several threads, so two may both grow for the same deficit; that only over-reserves until
+    /// the reservation is resized to the final table size.
+    fn reserve(&self, segment: &CollectedBatches) -> Result<()> {
+        let bytes = batches_size(segment.entities.values().chain(segment.events.values()));
+        let parsed = self
+            .parsed
+            .fetch_add(bytes, Ordering::Relaxed)
+            .saturating_add(bytes);
+        let deficit = parsed
+            .saturating_add(self.demo_len)
+            .saturating_sub(self.tables.size());
+        if deficit > 0 {
+            grow_leaving_headroom(self.tables, deficit)?;
+        }
+        Ok(())
+    }
+}
+
+fn batches_size<'a>(batches: impl Iterator<Item = &'a RecordBatch>) -> usize {
+    batches
+        .map(RecordBatch::get_array_memory_size)
+        .fold(0_usize, usize::saturating_add)
 }
 
 /// The set of columns a query needs from one entity table.

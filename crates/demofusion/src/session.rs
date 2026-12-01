@@ -1,9 +1,10 @@
 //! The `DataFusion` session every demo query is planned and run in.
 //!
 //! User SQL runs inside the API process, so a session must not be able to take the process down:
-//! all sessions share one [`RuntimeEnv`] whose memory pool caps operator memory (sorts, joins,
-//! aggregates) across every concurrent demo query, and the functions that generate data from a
-//! number alone are removed, so a query can only produce work proportional to the demo it reads.
+//! all sessions share one [`RuntimeEnv`] whose memory pool caps what every concurrent demo query
+//! holds (the demo bytes and parsed tables via [`reservation`], plus operator memory for sorts,
+//! joins and aggregates), and the functions that generate data from a number alone are removed,
+//! so a query can only produce work proportional to the demo it reads.
 
 use core::num::NonZeroUsize;
 use std::collections::HashMap;
@@ -12,17 +13,20 @@ use std::sync::{Arc, LazyLock};
 use datafusion::error::DataFusionError;
 use datafusion::execution::SessionStateBuilder;
 use datafusion::execution::disk_manager::{DiskManagerBuilder, DiskManagerMode};
-use datafusion::execution::memory_pool::{GreedyMemoryPool, TrackConsumersPool};
+use datafusion::execution::memory_pool::{
+    GreedyMemoryPool, MemoryConsumer, MemoryReservation, TrackConsumersPool,
+};
 use datafusion::execution::runtime_env::{RuntimeEnv, RuntimeEnvBuilder};
 use datafusion::prelude::{SessionConfig, SessionContext};
 
 use super::error::Result;
 
-/// Operator memory shared by all demo queries in the process. The parsed demo tables are
-/// `MemTable`s outside the pool, so this bounds only what the query itself allocates on top of
-/// them. A query that needs more fails with `Resources exhausted` instead of growing the API's
-/// memory until the replica is OOM-killed.
-const MEMORY_POOL_BYTES: usize = 8 * 1024 * 1024 * 1024;
+/// Memory shared by all demo queries in the process: each query's demo bytes and parsed tables
+/// (reserved by the query pipeline through [`reservation`]) plus its operators' memory. A query
+/// that needs more fails with `Resources exhausted` instead of growing the API's memory until
+/// the replica is OOM-killed (2026-12-01: five whole-match queries parsed ~10 GB of tables outside
+/// the old operator-only pool and took the busy replica over its 32 GB container limit).
+pub(crate) const MEMORY_POOL_BYTES: usize = 8 * 1024 * 1024 * 1024;
 
 /// Array functions that build an array of a caller-chosen length in one allocation, outside the
 /// memory pool: `SELECT range(10000000000)` asks for 80 GB in a single row. Their aliases
@@ -49,9 +53,7 @@ static RUNTIME: LazyLock<datafusion::error::Result<Arc<RuntimeEnv>>> = LazyLock:
 ///
 /// Fails only if the shared runtime could not be built.
 pub(crate) fn session_context(config: SessionConfig) -> Result<SessionContext> {
-    let runtime = RUNTIME.as_ref().map_err(|e| {
-        DataFusionError::Execution(format!("demo query runtime failed to build: {e}"))
-    })?;
+    let runtime = runtime()?;
     let state = SessionStateBuilder::new()
         .with_config(config)
         .with_runtime_env(Arc::clone(runtime))
@@ -63,6 +65,27 @@ pub(crate) fn session_context(config: SessionConfig) -> Result<SessionContext> {
         ctx.deregister_udf(name);
     }
     Ok(ctx)
+}
+
+/// An empty reservation named `name` in the shared demo-query pool, for memory a query holds
+/// outside `DataFusion`'s operators. It is released when dropped.
+///
+/// Fails only if the shared runtime could not be built.
+pub(crate) fn reservation(name: &str) -> Result<MemoryReservation> {
+    Ok(MemoryConsumer::new(name).register(&runtime()?.memory_pool))
+}
+
+/// Bytes of the shared demo-query pool not reserved by any query (0 if the runtime failed to build).
+pub(crate) fn pool_available() -> usize {
+    runtime().map_or(0, |r| {
+        MEMORY_POOL_BYTES.saturating_sub(r.memory_pool.reserved())
+    })
+}
+
+fn runtime() -> Result<&'static Arc<RuntimeEnv>> {
+    Ok(RUNTIME.as_ref().map_err(|e| {
+        DataFusionError::Execution(format!("demo query runtime failed to build: {e}"))
+    })?)
 }
 
 #[cfg(test)]

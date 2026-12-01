@@ -27,11 +27,13 @@ use crate::utils::valve_replay::is_zstd;
 /// Max jobs waiting in the channel before submits get a 429.
 const MAX_QUEUE_DEPTH: usize = 128;
 /// Concurrent jobs. Each one holds the full demo in memory (~240 MB bzip2 + ~390 MB decompressed
-/// at the median), so keep this small. Jobs are download-bound (~10 s of a ~13 s job is the
+/// at the median) and its parsed tables (~2.7 GB for a whole-match query over pawns, controllers,
+/// NPCs and events), so keep this small. Jobs are download-bound (~10 s of a ~13 s job is the
 /// download from Valve, the parse ~0.8 s) and parse on the fixed-size demo parse pool, so extra
-/// slots overlap downloads without raising peak parse CPU. Bursts already fill the host's 1 Gbit/s
-/// link with ~4 downloads at once, so more than ~6 slots would only split the bandwidth.
-pub(super) const MAX_CONCURRENT: usize = 6;
+/// slots overlap downloads without raising peak parse CPU. Bursts fill the host's 1 Gbit/s link
+/// with ~4 downloads at once. Was 6 until 2026-12-01, when five concurrent whole-match queries
+/// OOM-killed the busy replica; demofusion's memory pool now also bounds the parsed tables.
+pub(super) const MAX_CONCURRENT: usize = 4;
 /// Wall-time budget for one job, download through upload, so a pathological query cannot hold
 /// one of the [`MAX_CONCURRENT`] slots indefinitely. Real jobs finish in under 5 minutes (p99
 /// ~1 min; the slowest are a 4 min download or a 2 min query).
