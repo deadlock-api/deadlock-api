@@ -16,6 +16,7 @@ pub mod hero_synergies_stats;
 pub mod item_flow_stats;
 pub(crate) mod item_permutation_stats;
 pub mod item_stats;
+pub mod item_wpa_stats;
 mod kill_death_stats;
 mod lane_common;
 pub mod lane_matchup_stats;
@@ -94,6 +95,7 @@ pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
             .routes(routes!(hero_build_stats::hero_build_stats_by_heroes))
             .routes(routes!(hero_build_stats::hero_build_stats))
             .routes(routes!(item_stats::item_stats))
+            .routes(routes!(item_wpa_stats::item_wpa_stats))
             .routes(routes!(item_permutation_stats::item_permutation_stats))
             .routes(routes!(item_flow_stats::item_flow_stats))
             .routes(routes!(hero_counters_stats::hero_counters_stats))

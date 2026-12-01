@@ -81,10 +81,10 @@ pub(crate) async fn calibrate(ch: &clickhouse::Client, args: &Args) -> Result<()
     result
 }
 
-/// `wpa_c` over `from`..`to` without decay or filters.
-fn wpa_c(by_hero: u8, from: &Day, to: &Day) -> String {
+/// `wpa_c` over `from`..`to` without decay or filters, per item (`bucket` 0) or hero x item (1).
+fn wpa_c(bucket: u8, from: &Day, to: &Day) -> String {
     format!(
-        "wpa_c(by_hero = {by_hero}, d_from = '{from}', d_to = '{to}', half_life = 0, rank_lo = -1, rank_hi = 127,
+        "wpa_c(bucket = {bucket}, d_from = '{from}', d_to = '{to}', half_life = 0, rank_lo = -1, rank_hi = 127,
                heroes = [], min_from = 0, min_to = 65535)"
     )
 }

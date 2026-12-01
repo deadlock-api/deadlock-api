@@ -3,14 +3,15 @@ AS WITH
     f AS
     (
         SELECT
+            multiIf({bucket:UInt8} = 2, toUInt32(if(rank < 0, 0, rank * 10)), {bucket:UInt8} = 3, toUInt32(toDateTime(day, 'UTC')), {bucket:UInt8} = 4, toUInt32(toDateTime(toStartOfWeek(day), 'UTC')), {bucket:UInt8} = 5, toUInt32(toDateTime(toStartOfMonth(day), 'UTC')), toUInt32(0)) AS pb,
             tier,
             hero_id,
-            intDiv(tb5, 2) AS tb,
+            tb,
             wpbin,
             trip,
             comp,
             item_id,
-            if({half_life:Float64} > 0, exp2((-dateDiff('day', day, {d_to:Date})) / {half_life:Float64}), 1.) AS wt,
+            if(({half_life:Float64} > 0) AND ({bucket:UInt8} NOT IN (3, 4, 5)), exp2((-dateDiff('day', day, {d_to:Date})) / {half_life:Float64}), 1.) AS wt,
             n * wt AS nw,
             w * wt AS ww,
             (n * wt) * wt AS nww,
@@ -19,150 +20,19 @@ AS WITH
             m1 * wt AS m1,
             m2 * wt AS m2,
             m3 * wt AS m3
-        FROM default.wpa_counts
-        WHERE ((day >= {d_from:Date}) AND (day <= {d_to:Date})) AND ((rank >= {rank_lo:Int8}) AND (rank <= {rank_hi:Int8})) AND (empty({heroes:Array(UInt8)}) OR has({heroes:Array(UInt8)}, hero_id)) AND ((tb5 * 5) >= {min_from:UInt16}) AND ((tb5 * 5) < {min_to:UInt16})
+        FROM
+        (
+            SELECT
+                *,
+                intDiv(tb5, 2) AS tb
+            FROM default.wpa_counts
+            WHERE ((day >= {d_from:Date}) AND (day <= {d_to:Date})) AND ((rank >= {rank_lo:Int8}) AND (rank <= {rank_hi:Int8})) AND (empty({heroes:Array(UInt8)}) OR has({heroes:Array(UInt8)}, hero_id)) AND ((tb5 * 5) >= {min_from:UInt16}) AND ((tb5 * 5) < {min_to:UInt16})
+        )
     ),
-    lv0 AS
+    g AS
     (
         SELECT
-            tier,
-            hero_id,
-            tb,
-            wpbin,
-            trip,
-            comp,
-            item_id,
-            sum(nw) AS n,
-            sum(ww) AS w,
-            sum(m0) AS m
-        FROM f
-        GROUP BY
-            tier,
-            hero_id,
-            tb,
-            wpbin,
-            trip,
-            comp,
-            item_id
-        HAVING n > 0
-    ),
-    b0 AS
-    (
-        SELECT
-            tier,
-            hero_id,
-            tb,
-            wpbin,
-            trip,
-            comp,
-            item_id,
-            (sum(w) OVER c - w) / (sum(n) OVER c - n) AS b,
-            (sum(m) OVER c - m) >= 30 AS ok
-        FROM lv0
-        WINDOW c AS (PARTITION BY tier, hero_id, tb, wpbin, trip, comp)
-    ),
-    lv1 AS
-    (
-        SELECT
-            tier,
-            hero_id,
-            tb,
-            wpbin,
-            comp,
-            item_id,
-            sum(nw) AS n,
-            sum(ww) AS w,
-            sum(m1) AS m
-        FROM f
-        GROUP BY
-            tier,
-            hero_id,
-            tb,
-            wpbin,
-            comp,
-            item_id
-        HAVING n > 0
-    ),
-    b1 AS
-    (
-        SELECT
-            tier,
-            hero_id,
-            tb,
-            wpbin,
-            comp,
-            item_id,
-            (sum(w) OVER c - w) / (sum(n) OVER c - n) AS b,
-            (sum(m) OVER c - m) >= 30 AS ok
-        FROM lv1
-        WINDOW c AS (PARTITION BY tier, hero_id, tb, wpbin, comp)
-    ),
-    lv2 AS
-    (
-        SELECT
-            tier,
-            hero_id,
-            tb,
-            wpbin,
-            item_id,
-            sum(nw) AS n,
-            sum(ww) AS w,
-            sum(m2) AS m
-        FROM f
-        GROUP BY
-            tier,
-            hero_id,
-            tb,
-            wpbin,
-            item_id
-        HAVING n > 0
-    ),
-    b2 AS
-    (
-        SELECT
-            tier,
-            hero_id,
-            tb,
-            wpbin,
-            item_id,
-            (sum(w) OVER c - w) / (sum(n) OVER c - n) AS b,
-            (sum(m) OVER c - m) >= 30 AS ok
-        FROM lv2
-        WINDOW c AS (PARTITION BY tier, hero_id, tb, wpbin)
-    ),
-    lv3 AS
-    (
-        SELECT
-            tier,
-            tb,
-            wpbin,
-            item_id,
-            sum(nw) AS n,
-            sum(ww) AS w,
-            sum(m3) AS m
-        FROM f
-        GROUP BY
-            tier,
-            tb,
-            wpbin,
-            item_id
-        HAVING n > 0
-    ),
-    b3 AS
-    (
-        SELECT
-            tier,
-            tb,
-            wpbin,
-            item_id,
-            (sum(w) OVER c - w) / (sum(n) OVER c - n) AS b,
-            (sum(m) OVER c - m) >= 30 AS ok
-        FROM lv3
-        WINDOW c AS (PARTITION BY tier, tb, wpbin)
-    ),
-    x AS
-    (
-        SELECT
+            pb,
             tier,
             hero_id,
             tb,
@@ -173,9 +43,14 @@ AS WITH
             sum(nw) AS n,
             sum(ww) AS w,
             sum(nww) AS nn,
-            sum(nr) AS nr
+            sum(nr) AS nr,
+            sum(m0) AS m0,
+            sum(m1) AS m1,
+            sum(m2) AS m2,
+            sum(m3) AS m3
         FROM f
         GROUP BY
+            pb,
             tier,
             hero_id,
             tb,
@@ -188,65 +63,73 @@ AS WITH
     s AS
     (
         SELECT
-            x.hero_id AS hero_id,
-            x.item_id AS item_id,
-            x.n AS n,
-            x.w AS w,
-            x.nn AS nn,
-            x.nr AS nr,
-            multiIf(b0.ok, b0.b, b1.ok, b1.b, b2.ok, b2.b, b3.ok, b3.b, NULL) AS baseline
-        FROM x
-        LEFT JOIN b0 ON (b0.tier = x.tier) AND (b0.hero_id = x.hero_id) AND (b0.tb = x.tb) AND (b0.wpbin = x.wpbin) AND (b0.trip = x.trip) AND (b0.comp = x.comp) AND (b0.item_id = x.item_id)
-        LEFT JOIN b1 ON (b1.tier = x.tier) AND (b1.hero_id = x.hero_id) AND (b1.tb = x.tb) AND (b1.wpbin = x.wpbin) AND (b1.comp = x.comp) AND (b1.item_id = x.item_id)
-        LEFT JOIN b2 ON (b2.tier = x.tier) AND (b2.hero_id = x.hero_id) AND (b2.tb = x.tb) AND (b2.wpbin = x.wpbin) AND (b2.item_id = x.item_id)
-        LEFT JOIN b3 ON (b3.tier = x.tier) AND (b3.tb = x.tb) AND (b3.wpbin = x.wpbin) AND (b3.item_id = x.item_id)
-    ),
-    item AS
-    (
-        SELECT
+            pb,
+            hero_id,
+            tb,
+            wpbin,
             item_id,
-            sum(nr) AS purchases,
-            pow(sum(n), 2) / sum(nn) AS n_eff,
-            (100 * sum(w - (n * baseline))) / sum(n) AS C
-        FROM s
-        WHERE baseline IS NOT NULL
-        GROUP BY item_id
+            n,
+            w,
+            nn,
+            nr,
+            (sum(w) OVER c0 - sum(w) OVER i0) / (sum(n) OVER c0 - sum(n) OVER i0) AS b0,
+            (sum(m0) OVER c0 - sum(m0) OVER i0) >= 30 AS ok0,
+            (sum(w) OVER c1 - sum(w) OVER i1) / (sum(n) OVER c1 - sum(n) OVER i1) AS b1,
+            (sum(m1) OVER c1 - sum(m1) OVER i1) >= 30 AS ok1,
+            (sum(w) OVER c2 - sum(w) OVER i2) / (sum(n) OVER c2 - sum(n) OVER i2) AS b2,
+            (sum(m2) OVER c2 - sum(m2) OVER i2) >= 30 AS ok2,
+            (sum(w) OVER c3 - sum(w) OVER i3) / (sum(n) OVER c3 - sum(n) OVER i3) AS b3,
+            (sum(m3) OVER c3 - sum(m3) OVER i3) >= 30 AS ok3,
+            multiIf(ok0, b0, ok1, b1, ok2, b2, ok3, b3, NULL) AS baseline
+        FROM g
+        WINDOW
+            c0 AS (PARTITION BY pb, tier, hero_id, tb, wpbin, trip, comp),
+            i0 AS (PARTITION BY pb, tier, hero_id, tb, wpbin, trip, comp, item_id),
+            c1 AS (PARTITION BY pb, tier, hero_id, tb, wpbin, comp),
+            i1 AS (PARTITION BY pb, tier, hero_id, tb, wpbin, comp, item_id),
+            c2 AS (PARTITION BY pb, tier, hero_id, tb, wpbin),
+            i2 AS (PARTITION BY pb, tier, hero_id, tb, wpbin, item_id),
+            c3 AS (PARTITION BY pb, tier, tb, wpbin),
+            i3 AS (PARTITION BY pb, tier, tb, wpbin, item_id)
     ),
     hi AS
     (
         SELECT
-            if({by_hero:UInt8} = 1, hero_id, toUInt8(0)) AS h_id,
+            pb,
+            multiIf({bucket:UInt8} = 1, toUInt32(hero_id), {bucket:UInt8} = 6, toUInt32(tb * 10), {bucket:UInt8} = 7, toUInt32(wpbin * 10), pb) AS bucket,
             item_id,
             sum(nr) AS purchases,
-            pow(sum(n), 2) / sum(nn) AS n_eff,
-            (100 * sum(w - (n * baseline))) / sum(n) AS C_raw
+            sum(n) AS sn,
+            sum(nn) AS snn,
+            sum(w - (n * baseline)) AS sd
         FROM s
         WHERE baseline IS NOT NULL
         GROUP BY
-            h_id,
+            pb,
+            bucket,
             item_id
     )
 SELECT
-    hi.h_id AS hero_id,
-    hi.item_id AS item_id,
-    dictGet('default.upgrade_items_dict', 'name', toUInt64(hi.item_id)) AS name,
-    dictGet('default.upgrade_items_dict', 'tier', toUInt64(hi.item_id)) AS tier,
-    hi.purchases AS purchases,
-    hi.n_eff AS n_eff,
-    hi.C_raw AS C_raw,
-    item.C AS C_item,
-    {by_hero:UInt8} * dictGetOrDefault('default.wpa_params_dict', 'value', 'k_hero', toFloat64(347.)) AS k,
-    ((hi.n_eff * hi.C_raw) + (k * item.C)) / (hi.n_eff + k) AS C,
-    hi.n_eff / (hi.n_eff + k) AS own_weight,
-    (100 * dictGetOrDefault('default.wpa_params_dict', 'value', 'sigma', toFloat64(0.405))) / sqrt(hi.n_eff + k) AS se,
+    bucket,
+    item_id,
+    dictGet('default.upgrade_items_dict', 'name', toUInt64(item_id)) AS name,
+    dictGet('default.upgrade_items_dict', 'tier', toUInt64(item_id)) AS tier,
+    purchases,
+    pow(sn, 2) / snn AS n_eff,
+    (100 * sd) / sn AS C_raw,
+    (100 * sum(sd) OVER it) / sum(sn) OVER it AS C_item,
+    ({bucket:UInt8} = 1) * dictGetOrDefault('default.wpa_params_dict', 'value', 'k_hero', toFloat64(347.)) AS k,
+    ((n_eff * C_raw) + (k * C_item)) / (n_eff + k) AS C,
+    n_eff / (n_eff + k) AS own_weight,
+    (100 * dictGetOrDefault('default.wpa_params_dict', 'value', 'sigma', toFloat64(0.405))) / sqrt(n_eff + k) AS se,
     dictGetOrDefault('default.wpa_params_dict', 'value', 'u_pp', toFloat64(0.3474)) AS u,
     sqrt((u * u) + pow(1.96 * se, 2)) AS h,
     C - h AS I_lo,
     C + h AS I_hi,
     multiIf(I_lo >= u, 'clearly better', I_lo > 0, 'better', I_hi <= (-u), 'clearly worse', I_hi < 0, 'worse', 'unclear') AS grade
 FROM hi
-INNER JOIN item ON item.item_id = hi.item_id
+WINDOW it AS (PARTITION BY pb, item_id)
 ORDER BY
-    hero_id ASC,
+    bucket ASC,
     C DESC
 SETTINGS join_use_nulls = 1;
