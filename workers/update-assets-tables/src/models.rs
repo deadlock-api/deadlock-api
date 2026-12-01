@@ -57,8 +57,13 @@ pub(crate) enum ItemSkip {
 
 impl ChItem {
     /// The row of an item, its components resolved from class names to ids over `ids` (class name
-    /// to id of every item). A component whose class name is not in `ids` is left out.
-    pub(crate) fn from_item(item: &Item, ids: &HashMap<&str, u32>) -> Result<Self, ItemSkip> {
+    /// to id of every item). A component whose class name is not in `ids` is left out of the row
+    /// and pushed to `unresolved`, so the caller can report it.
+    pub(crate) fn from_item<'a>(
+        item: &'a Item,
+        ids: &HashMap<&str, u32>,
+        unresolved: &mut Vec<&'a str>,
+    ) -> Result<Self, ItemSkip> {
         match item {
             Item::Upgrade(u) if !u.shopable => Err(ItemSkip::NotShopable),
             Item::Upgrade(u) => Ok(Self {
@@ -74,7 +79,13 @@ impl ChItem {
                 components: u
                     .component_class_names()
                     .iter()
-                    .filter_map(|c| ids.get(c.as_str()).copied())
+                    .filter_map(|c| {
+                        let id = ids.get(c.as_str()).copied();
+                        if id.is_none() {
+                            unresolved.push(c.as_str());
+                        }
+                        id
+                    })
                     .collect(),
             }),
             Item::Ability(a) => Ok(Self {

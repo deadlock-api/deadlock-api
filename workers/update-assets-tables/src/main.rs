@@ -179,7 +179,17 @@ async fn update_items(
     let mut skipped_unknown_type: u32 = 0;
     let mut items: Vec<ChItem> = Vec::with_capacity(fetched);
     for i in raw_items.iter() {
-        match ChItem::from_item(i, &ids) {
+        let mut unresolved = Vec::new();
+        let row = ChItem::from_item(i, &ids, &mut unresolved);
+        // A renamed component would make the item's components silently incomplete.
+        for component in unresolved {
+            warn!(
+                "Item {} lists component {component}, which no item has as class name; left out",
+                i.class_name()
+            );
+            counter!("assets_updater.items.unresolved_components").increment(1);
+        }
+        match row {
             Ok(item) => items.push(item),
             Err(ItemSkip::NotShopable) => {
                 skipped_not_shopable = skipped_not_shopable.saturating_add(1);
