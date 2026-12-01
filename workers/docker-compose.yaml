@@ -73,6 +73,18 @@ services:
     environment:
       RUST_LOG: info
 
+  # Recalibrates the live WPA constants (sigma, k_hero, half-life) once a day; the bucket
+  # calibration and backfills are run by hand (workers/wpa-tool/README.md).
+  wpa-tool:
+    build:
+      context: ..
+      dockerfile: workers/Dockerfile
+    command: ["wpa-tool", "run"]
+    restart: always
+    env_file: .env
+    environment:
+      RUST_LOG: info
+
   demo-analyzer:
     build:
       context: ..

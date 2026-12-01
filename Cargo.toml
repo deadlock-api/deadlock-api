@@ -19,6 +19,7 @@ members = [
     "workers/salt-scraper",
     "workers/steam-profile-fetcher",
     "workers/update-assets-tables",
+    "workers/wpa-tool",
 ]
 resolver = "3"
 

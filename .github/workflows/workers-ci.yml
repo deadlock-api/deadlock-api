@@ -46,7 +46,7 @@ jobs:
       packages: >-
         active-matches-scraper builds-fetcher demo-analyzer
         history-fetcher hltv-scraper ingest-worker matchdata-downloader metadata-packer player-match-history salt-scraper
-        steam-profile-fetcher update-assets-tables
+        steam-profile-fetcher update-assets-tables wpa-tool
       paths: workers
       typos-paths: workers
       cache-key: tools-build-cache
@@ -85,7 +85,7 @@ jobs:
       COMPONENTS: >-
         active-matches-scraper builds-fetcher demo-analyzer history-fetcher hltv-scraper
         ingest-worker matchdata-downloader metadata-packer salt-scraper steam-profile-fetcher
-        update-assets-tables
+        update-assets-tables wpa-tool
       # Everything every worker builds on.
       SHARED_PATHS: >-
         crates/** .sqlx/** workers/player-match-history/**

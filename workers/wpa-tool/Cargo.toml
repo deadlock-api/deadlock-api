@@ -1,0 +1,19 @@
+[package]
+name = "wpa-tool"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+clap = { workspace = true, features = ["derive", "env"] }
+clickhouse = { workspace = true }
+db-clients = { workspace = true }
+mimalloc = { workspace = true }
+serde = { workspace = true }
+service-utils = { workspace = true }
+telemetry = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

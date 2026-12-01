@@ -247,6 +247,89 @@ AS WITH
             GROUP BY t
             HAVING v < 250000000000.
         )
+        UNION ALL
+        SELECT
+            'WPAIngestStalled' AS alert,
+            3600 AS b,
+            3600 AS mind,
+            toDateTime(t) AS t
+        FROM
+        (
+            SELECT
+                t,
+                ifNull(w, 0) AS w
+            FROM
+            (
+                SELECT
+                    toStartOfHour(created_at) AS t,
+                    count() AS s
+                FROM default.match_player
+                WHERE created_at >= (now() - toIntervalDay(30))
+                GROUP BY t
+            ) AS a
+            LEFT JOIN
+            (
+                SELECT
+                    toDateTime(toStartOfHour(ingested_at)) AS t,
+                    count() AS w
+                FROM default.wpa_matches
+                WHERE ingested_at >= (now() - toIntervalDay(30))
+                GROUP BY t
+            ) AS m USING (t)
+            WHERE (s > 5000) AND (ifNull(w, 0) < 50) AND (t >= (
+                SELECT toDateTime(toStartOfHour(ifNull(minOrNull(ingested_at), now64(3))))
+                FROM default.wpa_matches
+            ))
+        )
+        UNION ALL
+        SELECT
+            'WPAUnknownItems' AS alert,
+            3600 AS b,
+            7200 AS mind,
+            toDateTime(t) AS t
+        FROM
+        (
+            SELECT
+                toDateTime(toStartOfHour(ingested_at)) AS t,
+                countIf(unknown_items > 0) / count() AS v
+            FROM default.wpa_matches
+            WHERE (ingested_at >= (now() - toIntervalDay(30))) AND (valid = 1)
+            GROUP BY t
+            HAVING (count() > 100) AND (v > 0.005)
+        )
+        UNION ALL
+        SELECT
+            'WPACountsMismatch' AS alert,
+            86400 AS b,
+            86400 AS mind,
+            toDateTime(c.day) AS t
+        FROM
+        (
+            SELECT
+                day,
+                sum(n) AS n
+            FROM default.wpa_counts
+            WHERE day >= (today() - 2)
+            GROUP BY day
+        ) AS c
+        INNER JOIN
+        (
+            SELECT
+                day,
+                sum(purchases) AS n
+            FROM default.wpa_matches FINAL
+            WHERE (day >= (today() - 2)) AND (valid = 1)
+            GROUP BY day
+        ) AS m ON m.day = c.day
+        WHERE c.n != m.n
+        UNION ALL
+        SELECT
+            'WPAWinProbabilityTableMissing' AS alert,
+            900 AS b,
+            900 AS mind,
+            toDateTime(toStartOfFifteenMinutes(now())) AS t
+        FROM system.dictionaries
+        WHERE (database = 'default') AND (((name IN ('wpa_wp_dict', 'wpa_edges_dict', 'wpa_params_dict')) AND (last_exception != '')) OR ((name IN ('wpa_wp_dict', 'wpa_edges_dict')) AND (status = 'LOADED') AND (element_count = 0)))
     ),
     numbered AS
     (

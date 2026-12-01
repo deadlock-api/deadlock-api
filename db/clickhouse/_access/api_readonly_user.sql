@@ -24,3 +24,9 @@ GRANT SHOW TABLES, SHOW COLUMNS, SHOW DICTIONARIES, SELECT ON default.server_clu
 GRANT dictGet ON default.server_clusters_dict TO api_readonly_user;
 GRANT SELECT ON default.steam_profiles TO api_readonly_user;
 GRANT dictGet ON default.upgrade_items_dict TO api_readonly_user;
+GRANT SHOW TABLES, SHOW COLUMNS, SHOW DICTIONARIES, SELECT ON default.wpa_c TO api_readonly_user;
+GRANT SHOW TABLES, SHOW COLUMNS, SHOW DICTIONARIES, SELECT ON default.wpa_counts TO api_readonly_user;
+GRANT SHOW TABLES, SHOW COLUMNS, SHOW DICTIONARIES, SELECT ON default.wpa_edges TO api_readonly_user;
+GRANT SHOW TABLES, SHOW COLUMNS, SHOW DICTIONARIES, SELECT ON default.wpa_params TO api_readonly_user;
+GRANT dictGet ON default.wpa_params_dict TO api_readonly_user;
+GRANT SHOW TABLES, SHOW COLUMNS, SHOW DICTIONARIES, SELECT ON default.wpa_wp_daily TO api_readonly_user;
