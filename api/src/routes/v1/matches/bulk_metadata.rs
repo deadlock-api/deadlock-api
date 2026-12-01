@@ -540,6 +540,8 @@ fn build_query(
             "any(match_outcome) as match_outcome".to_owned(),
             "any(match_mode) as match_mode".to_owned(),
             "any(game_mode) as game_mode".to_owned(),
+            "any(average_badge_team0) as average_badge_team0".to_owned(),
+            "any(average_badge_team1) as average_badge_team1".to_owned(),
             "any(average_badge) as average_badge".to_owned(),
             "any(not_scored) as not_scored".to_owned(),
         ]);
