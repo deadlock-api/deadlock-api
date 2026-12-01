@@ -4,6 +4,7 @@ import { capitalize } from "~/lib/format";
 import { isPlayableHero } from "~/lib/hero-roster";
 import { isShopableItem } from "~/lib/item-roster";
 
+import { FULL_KITS_DATE } from "./roster";
 import { seededPick, seededShuffle } from "./seed";
 
 export interface TriviaQuestion {
@@ -32,13 +33,14 @@ const ABILITY_TYPES = ["Signature", "Ultimate", "Innate"] as const;
 const VALID_ABILITY_TYPES = new Set(["signature", "ultimate", "innate"]);
 
 /**
- * Shared movement abilities (`citadel_ability_*`: mantle, slide, jump, dash, parry) belong to every hero, though the
- * assets file them under one; some carry no translated name either. They make neither a question nor an answer.
+ * Shared movement abilities (innate `citadel_ability_*`: mantle, slide, jump, dash, parry) belong to every hero, though
+ * the assets file them under one; some carry no translated name either. They make neither a question nor an answer.
+ * Days before `FULL_KITS_DATE` dropped every `citadel_ability_*`, the signatures of twelve heroes with them.
  */
-export function hasDisplayName(ability: Ability): boolean {
-  return (
-    Boolean(ability.name) && !/^[a-z0-9_]+$/.test(ability.name) && !ability.class_name.startsWith("citadel_ability_")
-  );
+export function hasDisplayName(ability: Ability, date: string): boolean {
+  if (!ability.name || /^[a-z0-9_]+$/.test(ability.name)) return false;
+  if (!ability.class_name.startsWith("citadel_ability_")) return true;
+  return date >= FULL_KITS_DATE && ability.ability_type !== "innate";
 }
 
 const HERO_STAT_KEYS = [
@@ -598,7 +600,11 @@ const MAX_TYPE_REPEATS = 2;
 const QUESTION_COUNT = 10;
 
 /** Build ability-hero pairs from raw abilities and playable heroes */
-export function buildAbilitiesWithHeroes(rawAbilities: Ability[], playableHeroes: Hero[]): AbilityWithHero[] {
+export function buildAbilitiesWithHeroes(
+  rawAbilities: Ability[],
+  playableHeroes: Hero[],
+  date: string,
+): AbilityWithHero[] {
   const heroMap = new Map<number, Hero>();
   for (const hero of playableHeroes) {
     heroMap.set(hero.id, hero);
@@ -607,7 +613,7 @@ export function buildAbilitiesWithHeroes(rawAbilities: Ability[], playableHeroes
   const result: AbilityWithHero[] = [];
   for (const ability of rawAbilities) {
     if (!ability.ability_type || !VALID_ABILITY_TYPES.has(ability.ability_type)) continue;
-    if (!hasDisplayName(ability) || !ability.hero) continue;
+    if (!hasDisplayName(ability, date) || !ability.hero) continue;
     const hero = heroMap.get(ability.hero);
     if (!hero) continue;
     result.push({ ability, heroName: hero.name });

@@ -109,7 +109,7 @@ export function useHigherLowerRounds(date: string) {
     const abilities = new Map<number, { name: string; hero: number }>();
     for (const ability of rawAbilities) {
       if (ability.ability_type !== "signature" && ability.ability_type !== "ultimate") continue;
-      if (!hasDisplayName(ability) || ability.hero == null) continue;
+      if (!hasDisplayName(ability, date) || ability.hero == null) continue;
       abilities.set(ability.id, { name: ability.name, hero: ability.hero });
     }
     return buildRounds(

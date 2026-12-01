@@ -113,6 +113,15 @@ function poolOn<T extends { id: number }>(
   });
 }
 
+/**
+ * The first puzzle day with every hero's full kit. Before it, an ability whose class name starts with
+ * `citadel_ability_` was dropped as shared movement (Jump, Dash, Parry), and with them every ability of Abrams, Bebop,
+ * Dynamo, Ivy, Lash, McGinnis, Paradox, Seven, Shiv, Vindicta, Wraith and Yamato; Guess the Sound also missed the sound
+ * files named after a hero (`paradox_*`, `vindicta_*`) and the `geist` and `mokrill` folders. Earlier days keep
+ * those pools, so their answers stay what they were.
+ */
+export const FULL_KITS_DATE = "2026-12-02";
+
 /** The heroes `date`'s puzzles draw from, out of the full hero list. */
 export function heroPoolOn<T extends { id: number }>(heroes: readonly T[], date: string): T[] {
   return poolOn(heroes, HERO_IDS, HEROES_ADDED, date);

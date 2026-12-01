@@ -103,7 +103,7 @@ function Trivia() {
 
   const abilitiesWithHeroes = useMemo(() => {
     if (!rawAbilities || !heroes) return [];
-    return buildAbilitiesWithHeroes(rawAbilities, heroPoolOn(heroes, date));
+    return buildAbilitiesWithHeroes(rawAbilities, heroPoolOn(heroes, date), date);
   }, [rawAbilities, heroes, date]);
 
   const questions: TriviaQuestion[] = useMemo(() => {

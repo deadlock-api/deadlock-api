@@ -21,7 +21,7 @@ import { Slider } from "~/components/ui/slider";
 import { Stack } from "~/components/ui/stack";
 import { Text } from "~/components/ui/text";
 import { useAbilities, useHeroes, useSounds, puzzleLoadError } from "~/lib/deadlockdle/queries";
-import { heroPoolOn } from "~/lib/deadlockdle/roster";
+import { FULL_KITS_DATE, heroPoolOn } from "~/lib/deadlockdle/roster";
 import { getModeSeed, seededPick, seededRandom, validatePuzzleDateSearch } from "~/lib/deadlockdle/seed";
 import { hasDisplayName } from "~/lib/deadlockdle/trivia-questions";
 import { useDailyGame } from "~/lib/deadlockdle/use-daily-game";
@@ -66,6 +66,9 @@ function flattenUrls(obj: unknown, prefix = "", results: [string, string][] = []
 const CAST_FILE = /^(.+?)_cast(_01)?$/;
 const PARTIAL_CAST = /lyr|layer|pre_?cast|delay|global|distant|loop|_lp$/;
 
+/** Sound folders of a hero filed under another name than its codename, by the codename. */
+const FOLDER_CODENAMES: Readonly<Record<string, string>> = { geist: "ghost", mokrill: "krill" };
+
 function compact(value: string): string {
   return value.replaceAll(/[^a-z0-9]/g, "");
 }
@@ -83,17 +86,26 @@ function matchAbility(slug: string, heroAbilities: Ability[]): string | null {
 
 /**
  * Sound folders keep stale ability slots (Pocket's barrage sounds live under `a1_plasma_flux`,
- * Mirage's `a1_beetles` holds `mirage_a2_beetle_*`), so the file name is trusted over its folder.
+ * Mirage's `a1_beetles` holds `mirage_a2_beetle_*`), so the file name is trusted over its folder. A file name starts
+ * with the folder's codename (`gigawatt_storm_cloud_cast`) or, from `FULL_KITS_DATE`, also the hero's name
+ * (`paradox_time_wall_cast` in `chrono`); `heroName` is null for days before it.
  */
-function resolveAbilityName(path: string, heroCodename: string, heroAbilities: Ability[]): string | null {
+function resolveAbilityName(
+  path: string,
+  heroCodename: string,
+  heroName: string | null,
+  heroAbilities: Ability[],
+): string | null {
   const segments = path.toLowerCase().split("/");
   const fileMatch = segments.at(-1)?.match(CAST_FILE);
   if (!fileMatch) return null;
 
   const prefix = fileMatch[1];
+  const stripPrefix = (name: string) => (prefix.startsWith(`${name}_`) ? prefix.slice(name.length + 1) : undefined);
   const fileSlugs = [
     prefix.match(/(?:^|_)a\d+_(.+)$/)?.[1],
-    prefix.startsWith(`${heroCodename}_`) ? prefix.slice(heroCodename.length + 1) : undefined,
+    stripPrefix(heroCodename),
+    heroName === null ? undefined : stripPrefix(compact(heroName.toLowerCase())),
     prefix,
   ];
   for (const slug of fileSlugs) {
@@ -114,7 +126,9 @@ function extractPlayableSounds(
   soundsData: Record<string, unknown>,
   codenameMap: Map<string, { id: number; name: string }>,
   abilitiesByHero: Map<number, Ability[]>,
+  date: string,
 ): PlayableSound[] {
+  const fullKits = date >= FULL_KITS_DATE;
   const sounds: PlayableSound[] = [];
   const seen = new Set<string>();
 
@@ -123,7 +137,7 @@ function extractPlayableSounds(
 
   for (const [heroCodename, heroAbilities] of Object.entries(abilities as Record<string, unknown>)) {
     if (heroCodename === "shared") continue;
-    const heroInfo = codenameMap.get(heroCodename);
+    const heroInfo = codenameMap.get((fullKits ? FOLDER_CODENAMES[heroCodename] : undefined) ?? heroCodename);
     if (!heroInfo) continue;
 
     const heroAbilityList = abilitiesByHero.get(heroInfo.id);
@@ -136,7 +150,7 @@ function extractPlayableSounds(
       const file = path.toLowerCase().split("/").at(-1) ?? "";
       if (PARTIAL_CAST.test(file)) continue;
 
-      const abilityName = resolveAbilityName(path, heroCodename, heroAbilityList);
+      const abilityName = resolveAbilityName(path, heroCodename, fullKits ? heroInfo.name : null, heroAbilityList);
       if (!abilityName) continue;
 
       // Keyed on the hero id, not the codename: Pocket ships the same files under `pocket` and `synth`.
@@ -174,11 +188,11 @@ function buildCodenameMap(
   return map;
 }
 
-function buildAbilitiesByHero(abilities: Ability[]): Map<number, Ability[]> {
+function buildAbilitiesByHero(abilities: Ability[], date: string): Map<number, Ability[]> {
   const map = new Map<number, Ability[]>();
   for (const ability of abilities) {
     if (!ability.hero || !ability.ability_type || !VALID_ABILITY_TYPES.has(ability.ability_type)) continue;
-    if (!hasDisplayName(ability)) continue;
+    if (!hasDisplayName(ability, date)) continue;
     const list = map.get(ability.hero) ?? [];
     list.push(ability);
     map.set(ability.hero, list);
@@ -386,14 +400,14 @@ function GuessSound() {
   const codenameMap = useMemo(() => buildCodenameMap(playableHeroes), [playableHeroes]);
 
   const abilitiesByHero = useMemo(
-    () => (rawAbilities ? buildAbilitiesByHero(rawAbilities) : new Map<number, Ability[]>()),
-    [rawAbilities],
+    () => (rawAbilities ? buildAbilitiesByHero(rawAbilities, date) : new Map<number, Ability[]>()),
+    [rawAbilities, date],
   );
 
   const allSounds = useMemo(() => {
     if (!soundsData) return [];
-    return extractPlayableSounds(soundsData, codenameMap, abilitiesByHero);
-  }, [soundsData, codenameMap, abilitiesByHero]);
+    return extractPlayableSounds(soundsData, codenameMap, abilitiesByHero, date);
+  }, [soundsData, codenameMap, abilitiesByHero, date]);
 
   const dailySound = useMemo(() => {
     if (allSounds.length === 0) return null;
@@ -442,7 +456,7 @@ function GuessSound() {
       const playableHeroIds = new Set(playableHeroes.map((h) => h.id));
       for (const ability of rawAbilities) {
         if (!ability.ability_type || !VALID_ABILITY_TYPES.has(ability.ability_type)) continue;
-        if (!hasDisplayName(ability) || !ability.hero || !playableHeroIds.has(ability.hero)) continue;
+        if (!hasDisplayName(ability, date) || !ability.hero || !playableHeroIds.has(ability.hero)) continue;
         const lower = ability.name.toLowerCase();
         if (seen.has(lower)) continue;
         seen.add(lower);
@@ -450,7 +464,7 @@ function GuessSound() {
       }
     }
     return names;
-  }, [allSounds, rawAbilities, playableHeroes]);
+  }, [allSounds, rawAbilities, playableHeroes, date]);
 
   const guessOptions = useMemo(() => {
     const guessedSet = new Set(gameState.guesses.map((g) => g.toLowerCase()));
