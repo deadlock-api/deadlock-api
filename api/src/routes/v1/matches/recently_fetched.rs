@@ -40,9 +40,15 @@ struct ClickhouseMatchInfo {
     game_mode: i8,
     /// See more: <https://api.deadlock-api.com/v1/assets/ranks>
     #[serde(default)]
+    #[deprecated(
+        note = "Valve stopped sending per-team averages on 2026-07-30; use `average_badge` instead."
+    )]
     average_badge_team0: Option<u32>,
     /// See more: <https://api.deadlock-api.com/v1/assets/ranks>
     #[serde(default)]
+    #[deprecated(
+        note = "Valve stopped sending per-team averages on 2026-07-30; use `average_badge` instead."
+    )]
     average_badge_team1: Option<u32>,
     /// See more: <https://api.deadlock-api.com/v1/assets/ranks>
     #[serde(default)]
@@ -52,6 +58,10 @@ struct ClickhouseMatchInfo {
 
 impl From<ClickhouseMatchInfoRow> for ClickhouseMatchInfo {
     fn from(row: ClickhouseMatchInfoRow) -> Self {
+        #[expect(
+            deprecated,
+            reason = "still fills the deprecated per-team badge response fields"
+        )]
         Self {
             match_id: row.match_id,
             start_time: row.start_time,

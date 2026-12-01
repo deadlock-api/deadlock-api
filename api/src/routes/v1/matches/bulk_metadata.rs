@@ -108,7 +108,9 @@ pub(super) enum SortKey {
 )]
 pub(super) struct BulkMatchMetadataQuery {
     // Parameters that influence what data is included in the response (SELECT)
-    /// Include match info in the response.
+    /// Include match info in the response. Its `average_badge_team0` and `average_badge_team1` are
+    /// deprecated: Valve stopped sending them on 2026-07-30, so they are null for newer matches. Use
+    /// `average_badge` instead.
     #[serde(default = "default_true")]
     #[param(inline, default = true)]
     include_info: bool,
