@@ -20,9 +20,7 @@ export interface BulkMatchMetadata {
   winning_team: string;
   match_mode: string;
   game_mode: string;
-  average_badge_team0: number | null;
-  average_badge_team1: number | null;
-  average_badge?: number | null;
+  average_badge: number | null;
   players: {
     account_id: number;
     hero_id: number;
@@ -304,13 +302,7 @@ export function buildPlayerBuildCards(
     }));
 
     const isWin = player.team === match.winning_team;
-    // Valve stopped sending the per-team averages on 2026-07-30; those columns read 0 for
-    // newer matches, so the match-level average_badge is the only reliable source there.
-    const badge0 = match.average_badge_team0 || null;
-    const badge1 = match.average_badge_team1 || null;
-    const averageBadge =
-      match.average_badge ??
-      (badge0 != null && badge1 != null ? Math.round((badge0 + badge1) / 2) : (badge0 ?? badge1 ?? undefined));
+    const averageBadge = match.average_badge || undefined;
 
     return [
       {

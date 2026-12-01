@@ -47,7 +47,13 @@ pub(super) struct Match {
     pub(super) match_outcome: Option<String>,
 
     // Badge / matchmaking
+    #[graphql(
+        deprecation = "Valve stopped sending per-team averages on 2026-07-30; use average_badge"
+    )]
     pub(super) average_badge_team_0: Option<u32>,
+    #[graphql(
+        deprecation = "Valve stopped sending per-team averages on 2026-07-30; use average_badge"
+    )]
     pub(super) average_badge_team_1: Option<u32>,
     pub(super) average_badge: Option<u32>,
     pub(super) is_high_skill_range_parties: Option<bool>,
@@ -110,7 +116,13 @@ pub(super) struct MatchPlayer {
     pub(super) game_mode: Option<String>,
     pub(super) winning_team: Option<String>,
     pub(super) match_outcome: Option<String>,
+    #[graphql(
+        deprecation = "Valve stopped sending per-team averages on 2026-07-30; use average_badge"
+    )]
     pub(super) average_badge_team_0: Option<u32>,
+    #[graphql(
+        deprecation = "Valve stopped sending per-team averages on 2026-07-30; use average_badge"
+    )]
     pub(super) average_badge_team_1: Option<u32>,
     pub(super) average_badge: Option<u32>,
 

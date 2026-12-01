@@ -225,8 +225,6 @@ export function trackerMatchFromRawMetadata(metadata: RawMatchMetadata): Tracker
   );
   return {
     winning_team: info.winning_team == null ? null : restTeam(info.winning_team),
-    average_badge_team0: info.average_badge_team0,
-    average_badge_team1: info.average_badge_team1,
     objectives: destroyedObjectives(info.objectives, (objective) => ({
       team: restTeam(objective.team),
       kind: REST_OBJECTIVE_KINDS[objective.team_objective_id ?? -1],

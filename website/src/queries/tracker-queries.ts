@@ -217,8 +217,6 @@ export interface TrackerMidBoss {
 
 export interface TrackerMatchMetadata {
   winning_team: string | null | undefined;
-  average_badge_team0: number | null | undefined;
-  average_badge_team1: number | null | undefined;
   players: TrackerMatchPlayer[];
   /** Destroyed objectives only. */
   objectives: TrackerObjective[];
@@ -460,8 +458,8 @@ export interface MatchSummary {
   /** "Normal", "StreetBrawl", … as stored. */
   game_mode: string;
   winning_team: string;
-  average_badge_team0: number | null;
-  average_badge_team1: number | null;
+  /** The match's average rank badge; null outside ranked matches. */
+  average_badge: number | null;
   /** Street Brawl's round score, Team0 first. */
   team_score: [number, number] | null;
   /** Street Brawl's rounds, each with its length. */
@@ -504,8 +502,7 @@ export function matchSummaryQueryOptions(matchId: number) {
           match_mode: true,
           game_mode: true,
           winning_team: true,
-          average_badge_team_0: true,
-          average_badge_team_1: true,
+          average_badge: true,
           team_score: true,
           street_brawl_rounds: true,
           players: {
@@ -542,8 +539,7 @@ export function matchSummaryQueryOptions(matchId: number) {
         match_mode: match.match_mode ?? "",
         game_mode: match.game_mode ?? "",
         winning_team: match.winning_team ?? "",
-        average_badge_team0: match.average_badge_team_0 || null,
-        average_badge_team1: match.average_badge_team_1 || null,
+        average_badge: match.average_badge || null,
         team_score: score && score.length === 2 ? [score[0], score[1]] : null,
         round_durations_s: rounds.map((round) => round.round_duration_s ?? 0).filter((duration) => duration > 0),
         players: (match.players ?? []).map((player) => ({
@@ -633,8 +629,6 @@ export function trackerMatchMetadataQueryOptions(matchId: number, source: MatchM
         matches: {
           __args: { where: { match_id: { eq: matchId } }, limit: 1 },
           winning_team: true,
-          average_badge_team_0: true,
-          average_badge_team_1: true,
           objectives: true,
           mid_boss: true,
           players: {
@@ -697,8 +691,6 @@ export function trackerMatchMetadataQueryOptions(matchId: number, source: MatchM
       }
       return {
         winning_team: match.winning_team,
-        average_badge_team0: match.average_badge_team_0,
-        average_badge_team1: match.average_badge_team_1,
         objectives: destroyedObjectives(match.objectives as GraphqlObjective[] | null, (objective) => ({
           team: objective.team ?? "",
           kind: graphqlObjectiveKind(objective.team_objective ?? ""),

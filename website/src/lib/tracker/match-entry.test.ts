@@ -32,8 +32,7 @@ const summary: MatchSummary = {
   match_mode: "Ranked",
   game_mode: "StreetBrawl",
   winning_team: "Team1",
-  average_badge_team0: null,
-  average_badge_team1: null,
+  average_badge: null,
   team_score: [1, 3],
   round_durations_s: [72, 81, 88, 99],
   players: [

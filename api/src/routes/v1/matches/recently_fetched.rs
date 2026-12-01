@@ -20,8 +20,6 @@ struct ClickhouseMatchInfoRow {
     duration_s: u32,
     match_mode: i8,
     game_mode: i8,
-    average_badge_team0: Option<u32>,
-    average_badge_team1: Option<u32>,
     average_badge: Option<u32>,
     player_account_ids: Vec<u32>,
 }
@@ -40,12 +38,6 @@ struct ClickhouseMatchInfo {
     game_mode: i8,
     /// See more: <https://api.deadlock-api.com/v1/assets/ranks>
     #[serde(default)]
-    average_badge_team0: Option<u32>,
-    /// See more: <https://api.deadlock-api.com/v1/assets/ranks>
-    #[serde(default)]
-    average_badge_team1: Option<u32>,
-    /// See more: <https://api.deadlock-api.com/v1/assets/ranks>
-    #[serde(default)]
     average_badge: Option<u32>,
     players: Vec<MatchPlayer>,
 }
@@ -58,8 +50,6 @@ impl From<ClickhouseMatchInfoRow> for ClickhouseMatchInfo {
             duration_s: row.duration_s,
             match_mode: row.match_mode,
             game_mode: row.game_mode,
-            average_badge_team0: row.average_badge_team0,
-            average_badge_team1: row.average_badge_team1,
             average_badge: row.average_badge,
             players: row
                 .player_account_ids
@@ -83,8 +73,6 @@ async fn get_recently_fetched_matches(
         any(duration_s) AS duration_s,
         any(match_mode) AS match_mode,
         any(game_mode) AS game_mode,
-        any(average_badge_team0) AS average_badge_team0,
-        any(average_badge_team1) AS average_badge_team1,
         any(average_badge) AS average_badge,
         groupUniqArray(account_id) AS player_account_ids
     FROM match_player

@@ -33,8 +33,7 @@ const summary = (overrides: Partial<MatchSummary> = {}): MatchSummary => ({
   match_mode: "Ranked",
   game_mode: "Normal",
   winning_team: "Team1",
-  average_badge_team0: 74,
-  average_badge_team1: 81,
+  average_badge: 76,
   team_score: null,
   round_durations_s: [],
   players: [player("Team0", 20), player("Team0", 18), player("Team1", 25), player("Team1", 20)],
@@ -46,7 +45,7 @@ const ranks = [
   { tier: 8, name: "Phantom", images: {} },
 ] as unknown as Rank[];
 
-test("the winner's kills come first, and the ranks average on the linear scale", () => {
+test("the winner's kills come first, and the stored average names the rank", () => {
   const text = matchShareText(42, summary(), ranks);
   assert.equal(text.title, "Match 42: The Archmother Won");
   assert.equal(
@@ -58,20 +57,16 @@ test("the winner's kills come first, and the ranks average on the linear scale",
 test("Street Brawl tells its round score, and a match without a winner names both sides", () => {
   const brawl = matchShare(summary({ game_mode: "StreetBrawl", team_score: [3, 1], winning_team: "Team0" }));
   assert.deepEqual([brawl.score, brawl.scoreUnit, brawl.mode, brawl.winner], [[3, 1], "rounds", "Street Brawl", 0]);
-  const text = matchShareText(
-    42,
-    summary({ winning_team: "", average_badge_team0: null, average_badge_team1: null }),
-    ranks,
-  );
+  const text = matchShareText(42, summary({ winning_team: "", average_badge: null }), ranks);
   assert.equal(text.title, "Deadlock Match 42");
   assert.match(text.description, /^The Hidden King and The Archmother, 38 to 45 kills in 34 minutes\. Ranked\. /);
 });
 
-test("without team averages the players' ranks make the average", () => {
+test("without a stored average the players' ranks make it, on the linear scale", () => {
   const players = [player("Team0", 1), player("Team1", 1)].map((entry, index) => ({
     ...entry,
     rank_badge: [74, 81][index],
   }));
-  const share = matchShare(summary({ average_badge_team0: null, average_badge_team1: null, players }));
+  const share = matchShare(summary({ average_badge: null, players }));
   assert.equal(share.averageBadge, 76);
 });

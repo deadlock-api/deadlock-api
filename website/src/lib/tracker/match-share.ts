@@ -16,7 +16,7 @@ export interface MatchShare {
   minutes: number;
   /** "Ranked", "Unranked", "Street Brawl" … */
   mode: string;
-  /** The match's average rank on the linear scale: from both sides' averages, else from the players'. Null without any. */
+  /** The match's stored average rank, else the players' ranks averaged on the linear scale. Null without any. */
   averageBadge: number | null;
 }
 
@@ -29,17 +29,16 @@ export function matchShare(summary: MatchSummary): MatchShare {
     if (side === 0 || side === 1) kills[side] += player.kills;
   }
   const ranked = (badge: number | null): badge is number => badge != null && badge > 0;
-  const teamBadges = [summary.average_badge_team0, summary.average_badge_team1].filter(ranked);
-  // The stored team averages are often empty while each player's rank is there.
-  const badges = teamBadges.length > 0 ? teamBadges : summary.players.map((player) => player.rank_badge).filter(ranked);
+  const badges = summary.players.map((player) => player.rank_badge).filter(ranked);
   const linear = badges.reduce((sum, badge) => sum + badgeToLinear(badge), 0) / Math.max(1, badges.length);
+  const playersBadge = badges.length > 0 ? linearToBadge(Math.round(linear)) : null;
   return {
     winner: winner === 0 || winner === 1 ? winner : null,
     score: summary.team_score ?? kills,
     scoreUnit: summary.team_score ? "rounds" : "kills",
     minutes: Math.max(1, Math.round(summary.duration_s / 60)),
     mode: summary.game_mode === "StreetBrawl" ? "Street Brawl" : summary.match_mode || "Deadlock",
-    averageBadge: badges.length > 0 ? linearToBadge(Math.round(linear)) : null,
+    averageBadge: ranked(summary.average_badge) ? summary.average_badge : playersBadge,
   };
 }
 

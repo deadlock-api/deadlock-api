@@ -862,8 +862,6 @@ export function demoMatchMetadata(
   const midBossClaims = laned && durationS > 1500 ? intBetween(rng, 0, 2) : 0;
   return {
     winning_team: winningTeam,
-    average_badge_team0: ranked ? badge : null,
-    average_badge_team1: ranked ? badge : null,
     players,
     objectives: laned ? demoObjectives(rng, winningTeam, durationS) : [],
     mid_boss: Array.from({ length: midBossClaims }, (_, n) => ({

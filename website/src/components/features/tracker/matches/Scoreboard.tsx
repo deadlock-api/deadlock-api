@@ -383,11 +383,10 @@ export function Scoreboard({
 
   return (
     <div className="grid gap-4 @6xl:grid-cols-2">
-      {TEAMS.map((team, teamIndex) => {
+      {TEAMS.map((team) => {
         const teamPlayers = match.players.filter((player) => player.team === team.key);
         const players = sortScoreboardPlayers(laned ? byLane(teamPlayers) : teamPlayers, sortKey, sortDirection);
         const won = match.winning_team === team.key;
-        const averageBadge = teamIndex === 0 ? match.average_badge_team0 : match.average_badge_team1;
         const teamKills = teamPlayers.reduce((sum, player) => sum + player.kills, 0);
         const teamSouls = teamPlayers.reduce((sum, player) => sum + player.net_worth, 0);
         return (
@@ -401,9 +400,6 @@ export function Scoreboard({
               >
                 {hasWinner ? (won ? "Victory" : "Defeat") : "Result unavailable"}
               </span>
-              {averageBadge != null && averageBadge > 0 && (
-                <BadgeImage badge={averageBadge} ranks={ranks} className="size-5" />
-              )}
               {/* The team's totals open the rest of them. */}
               <DetailPopover
                 label="team totals"

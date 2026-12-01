@@ -507,7 +507,7 @@ export function NeutralMatchDetails({
   modeLabel,
   startTime,
   winningTeam,
-  averageBadges,
+  averageBadge,
   teamScore,
   brawlAvgRoundS,
   matchLink,
@@ -522,8 +522,8 @@ export function NeutralMatchDetails({
   startTime: number;
   /** "Team0" or "Team1". */
   winningTeam: string;
-  /** Each team's average badge, Team0 first; null for a team without one. */
-  averageBadges: [number | null, number | null];
+  /** The match's average badge; null outside ranked matches. */
+  averageBadge: number | null;
   /** Street Brawl's round score, Team0 first. */
   teamScore: [number, number] | null;
   brawlAvgRoundS: number | null;
@@ -557,21 +557,13 @@ export function NeutralMatchDetails({
             matchLink={matchLink}
           />
         </div>
-        {averageBadges.some((badge) => badge != null) && (
+        {averageBadge != null && (
           <StatGroup variant="plain" size="xs" className="ms-auto auto-cols-max grid-flow-col gap-4 @sm:gap-6">
-            {TEAMS.map((team, index) => {
-              const badge = averageBadges[index];
-              return (
-                badge != null && (
-                  <Stat
-                    key={team.key}
-                    align="end"
-                    label={team.name}
-                    value={<BadgeImage badge={badge} ranks={ranks} size="inline" />}
-                  />
-                )
-              );
-            })}
+            <Stat
+              align="end"
+              label="Average rank"
+              value={<BadgeImage badge={averageBadge} ranks={ranks} size="inline" />}
+            />
           </StatGroup>
         )}
       </div>

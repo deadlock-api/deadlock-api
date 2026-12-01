@@ -113,7 +113,7 @@ export function MatchPage({ matchId, accountId }: { matchId: number; accountId?:
         modeLabel={modeLabel(summary)}
         startTime={summary.start_time}
         winningTeam={summary.winning_team}
-        averageBadges={[summary.average_badge_team0, summary.average_badge_team1]}
+        averageBadge={summary.average_badge}
         teamScore={summary.game_mode === STREET_BRAWL ? summary.team_score : null}
         brawlAvgRoundS={
           rounds.length > 0 ? Math.round(rounds.reduce((sum, round) => sum + round, 0) / rounds.length) : null

@@ -190,7 +190,13 @@ pub(super) struct MatchPlayerWhere {
     pub(super) game_mode: Option<StringFilter>,
     pub(super) winning_team: Option<StringFilter>,
     pub(super) match_outcome: Option<StringFilter>,
+    #[graphql(
+        deprecation = "Valve stopped sending per-team averages on 2026-07-30; use average_badge"
+    )]
     pub(super) average_badge_team_0: Option<U32Filter>,
+    #[graphql(
+        deprecation = "Valve stopped sending per-team averages on 2026-07-30; use average_badge"
+    )]
     pub(super) average_badge_team_1: Option<U32Filter>,
     pub(super) average_badge: Option<U32Filter>,
     pub(super) is_high_skill_range_parties: Option<BoolFilter>,
