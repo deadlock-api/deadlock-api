@@ -445,7 +445,14 @@ async fn get_item_wpa_stats(
     ),
     tags = ["Analytics"],
     summary = "Item WPA Stats",
+    // Scalar shows both: the stability flag and a badge beside the operation's name.
+    extensions(
+        ("x-scalar-stability" = json!("experimental")),
+        ("x-badges" = json!([{ "name": "Experimental", "color": "orange" }]))
+    ),
     description = super::describe("
+> **Experimental:** the method, the parameters and the response may still change without notice.
+
 How much each item helps its buyer's team win: **win probability added (WPA)**, in percentage points.
 
 A purchase is compared with the other items bought in the same situation: the same item tier, hero, game time (10
@@ -575,6 +582,26 @@ mod tests {
         for q in bad {
             assert!(params(&q, 7.0, today()).is_err(), "{q:?}");
         }
+    }
+
+    #[test]
+    fn the_operation_is_marked_experimental() {
+        use utoipa_axum::router::OpenApiRouter;
+        use utoipa_axum::routes;
+
+        let (_, api) = OpenApiRouter::<AppState>::new()
+            .routes(routes!(item_wpa_stats))
+            .split_for_parts();
+        let spec = serde_json::to_value(&api).unwrap();
+        let op = &spec["paths"]["/item-wpa-stats"]["get"];
+        assert_eq!(op["x-scalar-stability"], "experimental");
+        assert_eq!(op["x-badges"][0]["name"], "Experimental");
+        assert!(
+            op["description"]
+                .as_str()
+                .unwrap()
+                .contains("**Experimental:**")
+        );
     }
 
     #[test]
