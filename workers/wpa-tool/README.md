@@ -16,8 +16,8 @@ Connection: the workers' `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWO
 |---|---|---|
 | `calibrate-buckets [--apply]` | number of net-worth and item-value buckets, their per-minute edges and the WP smoothing k, by held-out log loss: the table is built from all matches of 30 days, scored on 1 in 8 of the next 7 (candidates and window are flags). `--apply` writes them and rebuilds `wpa_wp_daily` (37 days) next to the live table, then swaps it in | grid of ~7.5M matches (a few GB of scratch table `wpa_cal_grid`), about half an hour |
 | `calibrate-constants [--apply]` | σ (per-purchase SD of C), the daily drift, the hero × item shrinkage `k_hero` and the optimal age-decay half-life, from the per-day item C of the 28 days ending 14 days ago | seconds |
-| `repair --day D` | re-ingest one day (after a `WPACountsMismatch` alert) | a few minutes per day |
-| `backfill --from D --to D` | ingest history, newest day first | the same per day |
+| `repair --day D` | delete a day and count it again (after a `WPACountsMismatch` alert); retried when a live insert races it | a few minutes per day |
+| `backfill --from D --to D` | count the matches inserted before `mv_wpa_ingest` existed, newest day first; deletes nothing, safe to re-run | about 10 minutes per full day |
 | `run` | `calibrate-constants --apply` once a day (the `wpa-tool` compose service) | |
 
 Until the first `calibrate-constants --apply`, `wpa_c` uses the research values (σ 0.405, k_hero 347,

@@ -81,8 +81,8 @@ enum Command {
         #[arg(long, default_value_t = 8)]
         parts: u32,
     },
-    /// Ingest every day from --to back to --from (both included, newest first): history after
-    /// deployment.
+    /// Count every day from --to back to --from (both included, newest first): the matches inserted
+    /// before `mv_wpa_ingest` existed. Deletes nothing; safe to re-run.
     Backfill {
         #[arg(long, value_parser = Day::parse)]
         from: Day,
