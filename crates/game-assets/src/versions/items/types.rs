@@ -736,6 +736,14 @@ impl Upgrade {
     }
 }
 
+impl Upgrade {
+    /// Class names of the items this upgrade is built from (empty if none).
+    #[must_use]
+    pub fn component_class_names(&self) -> &[String] {
+        self.component_items.as_deref().unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "graphql", derive(async_graphql::Union))]

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use clickhouse::Row;
 use game_assets::versions::heroes::Hero;
 use game_assets::versions::items::Item;
@@ -38,7 +40,9 @@ pub(crate) struct ChItem {
     pub tier: Option<u8>,
     pub r#type: CHItemType,
     pub slot_type: Option<CHSlotType>,
-    pub cost: Option<u32>,
+    pub cost: Option<u16>,
+    /// Ids of the items an upgrade is built from, empty for abilities.
+    pub components: Vec<u32>,
 }
 
 /// Why an item doesn't get a row.
@@ -47,12 +51,14 @@ pub(crate) enum ItemSkip {
     NotShopable,
     /// Weapons; the table only knows upgrades and abilities.
     UnknownType,
+    /// A cost above the table's `UInt16`.
+    CostTooLarge(u32),
 }
 
-impl TryFrom<&Item> for ChItem {
-    type Error = ItemSkip;
-
-    fn try_from(item: &Item) -> Result<Self, ItemSkip> {
+impl ChItem {
+    /// The row of an item, its components resolved from class names to ids over `ids` (class name
+    /// to id of every item). A component whose class name is not in `ids` is left out.
+    pub(crate) fn from_item(item: &Item, ids: &HashMap<&str, u32>) -> Result<Self, ItemSkip> {
         match item {
             Item::Upgrade(u) if !u.shopable => Err(ItemSkip::NotShopable),
             Item::Upgrade(u) => Ok(Self {
@@ -61,7 +67,15 @@ impl TryFrom<&Item> for ChItem {
                 tier: Some(u.item_tier),
                 r#type: CHItemType::Upgrade,
                 slot_type: Some(u.item_slot_type.into()),
-                cost: u.cost,
+                cost: u
+                    .cost
+                    .map(|c| u16::try_from(c).ok().ok_or(ItemSkip::CostTooLarge(c)))
+                    .transpose()?,
+                components: u
+                    .component_class_names()
+                    .iter()
+                    .filter_map(|c| ids.get(c.as_str()).copied())
+                    .collect(),
             }),
             Item::Ability(a) => Ok(Self {
                 id: item.id(),
@@ -70,6 +84,7 @@ impl TryFrom<&Item> for ChItem {
                 r#type: CHItemType::Ability,
                 slot_type: None,
                 cost: None,
+                components: Vec::new(),
             }),
             Item::Weapon(_) => Err(ItemSkip::UnknownType),
         }

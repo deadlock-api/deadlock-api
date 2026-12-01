@@ -26,6 +26,8 @@ use game_assets::versions::store::VersionStore;
 use metrics::counter;
 use tracing::{debug, error, info, instrument, warn};
 
+use std::collections::HashMap;
+
 use crate::models::{ChHero, ChItem, ChRankedSeasonInterval, ItemSkip};
 
 mod models;
@@ -53,6 +55,8 @@ enum UpdateError {
         staged: u64,
         inserted: u32,
     },
+    #[error("{item} costs {cost}, more than items.cost (UInt16) holds; keeping the current items")]
+    CostTooLarge { item: String, cost: u32 },
 }
 
 const UPDATE_INTERVAL_S: u64 = 60 * 60; // Run every hour
@@ -170,24 +174,31 @@ async fn update_items(
     let fetched = raw_items.len();
     info!("Built {fetched} items from the game files");
 
+    let ids: HashMap<&str, u32> = raw_items.iter().map(|i| (i.class_name(), i.id())).collect();
     let mut skipped_not_shopable: u32 = 0;
     let mut skipped_unknown_type: u32 = 0;
-    let items: Vec<ChItem> = raw_items
-        .iter()
-        .filter_map(|i| match ChItem::try_from(i) {
-            Ok(item) => Some(item),
+    let mut items: Vec<ChItem> = Vec::with_capacity(fetched);
+    for i in raw_items.iter() {
+        match ChItem::from_item(i, &ids) {
+            Ok(item) => items.push(item),
             Err(ItemSkip::NotShopable) => {
                 skipped_not_shopable = skipped_not_shopable.saturating_add(1);
                 debug!("Item {} skipped: not shopable", i.class_name());
-                None
             }
             Err(ItemSkip::UnknownType) => {
                 skipped_unknown_type = skipped_unknown_type.saturating_add(1);
                 debug!("Item {} skipped: unknown type", i.class_name());
-                None
             }
-        })
-        .collect();
+            // Leaving the upgrade out would drop it from `upgrade_items_dict` and so from
+            // match_player's `upgrades.*`: keep the current table instead.
+            Err(ItemSkip::CostTooLarge(cost)) => {
+                return Err(UpdateError::CostTooLarge {
+                    item: i.class_name().to_owned(),
+                    cost,
+                });
+            }
+        }
+    }
 
     let staging = create_staging(ch_client, "items").await?;
     let mut insert = sync_insert_client(ch_client)
