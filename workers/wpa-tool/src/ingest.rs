@@ -17,8 +17,9 @@ struct Totals {
 }
 
 /// Re-ingests `day` in `parts` parts by match id (or only part `only`, a sample for tests) and
-/// checks that the counted purchases equal the purchases of the day's valid matches. A match of
-/// that day inserted into `match_player` while this runs can be counted twice: run it at a quiet time.
+/// checks that the counted purchases equal the purchases of the day's valid matches. Matches the
+/// live ingest counted since the delete are skipped (as `mv_wpa_ingest` skips the ones this
+/// counted), so it can run while matches of the day keep arriving.
 pub(crate) async fn repair(
     ch: &clickhouse::Client,
     day: &Day,
@@ -43,7 +44,8 @@ pub(crate) async fn repair(
             ch,
             &format!(
                 "INSERT INTO wpa_match_batch
-                 SELECT * FROM wpa_states(d_from = '{day}', d_to = '{day}', parts = {parts}, part = {part})"
+                 SELECT * FROM wpa_states(d_from = '{day}', d_to = '{day}', parts = {parts}, part = {part})
+                 WHERE match_id NOT IN (SELECT match_id FROM wpa_matches WHERE day = '{day}')"
             ),
         )
         .await?;
