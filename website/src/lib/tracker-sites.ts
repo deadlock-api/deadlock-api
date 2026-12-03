@@ -82,4 +82,5 @@ export const TRACKER_SITES: readonly TrackerSite[] = [
   { name: "LockScore", icon: "/tracker-sites/lockscore.webp" },
   { name: "Rewatchr", icon: "/tracker-sites/rewatchr.webp" },
   { name: "MetaIndex", icon: "/tracker-sites/metaindex.webp" },
+  { name: "Séance", icon: "/tracker-sites/seance.webp" },
 ];
