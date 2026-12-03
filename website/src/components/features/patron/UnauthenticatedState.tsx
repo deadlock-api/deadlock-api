@@ -88,7 +88,7 @@ export function UnauthenticatedState({ onLogin }: { onLogin: () => void }) {
           <PatronOnlyRow label="Faster data updates" />
           <PatronOnlyRow label="Full match history from first to last game" />
           <PatronOnlyRow label="Player Tracker for your prioritized accounts" />
-          <PatronOnlyRow label="1 prioritized account per $1.50/month, up to 50" />
+          <PatronOnlyRow label="1 prioritized account per $1.50/month, up to 100" />
           <PatronOnlyRow label="Swap accounts (a freed slot reopens after 24h)" />
           <PatronOnlyRow label="Accurate rank data from Steam" />
         </TableBody>
@@ -115,7 +115,7 @@ export function UnauthenticatedState({ onLogin }: { onLogin: () => void }) {
           <Disclosure variant="bordered" title="How many accounts do I get?" name="patron-faq">
             <Text as="p" tone="muted">
               One for every $1.50 of your monthly pledge, rounded to the nearest whole account: $1.50 gets 1, $3 gets 2,
-              $15 gets 10. It tops out at 50 accounts, which is $75/month. Any pledge gets at least one.
+              $15 gets 10. It tops out at 100 accounts, which is $150/month. Any pledge gets at least one.
             </Text>
           </Disclosure>
           <Disclosure variant="bordered" title="What is the Player Tracker?" name="patron-faq">

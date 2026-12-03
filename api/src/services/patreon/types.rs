@@ -166,7 +166,7 @@ pub(crate) struct Patron {
 impl Patron {
     /// Calculates the number of Steam account slots for this patron.
     ///
-    /// Uses `slot_override` if set, otherwise calculates from `pledge_amount_cents / 150` capped at 50.
+    /// Uses `slot_override` if set, otherwise calculates from `pledge_amount_cents / 150` capped at 100.
     pub(crate) fn slot_limit(&self) -> i32 {
         calculate_slot_limit(self.slot_override, self.pledge_amount_cents, self.is_active)
     }
@@ -174,7 +174,7 @@ impl Patron {
 
 /// Calculates the number of Steam account slots from raw values.
 ///
-/// Uses `slot_override` if set, otherwise calculates from `pledge_amount_cents / 150` capped at 50.
+/// Uses `slot_override` if set, otherwise calculates from `pledge_amount_cents / 150` capped at 100.
 /// An inactive membership has no slots unless an override grants them.
 pub(crate) fn calculate_slot_limit(
     slot_override: Option<i32>,
@@ -188,10 +188,10 @@ pub(crate) fn calculate_slot_limit(
         } else {
             #[expect(
                 clippy::cast_possible_truncation,
-                reason = "saturating cast, clamped to 1..=50 right after"
+                reason = "saturating cast, clamped to 1..=100 right after"
             )]
             let slots = (f64::from(pledge_amount_cents) / 150.0).round() as i32;
-            slots.clamp(1, 50)
+            slots.clamp(1, 100)
         }
     })
 }
@@ -214,9 +214,12 @@ mod tests {
         assert_eq!(calculate_slot_limit(None, Some(150), true), 1);
         assert_eq!(calculate_slot_limit(None, Some(1500), true), 10);
         assert_eq!(calculate_slot_limit(None, Some(3000), true), 20);
-        // Capped at 50
         assert_eq!(calculate_slot_limit(None, Some(7500), true), 50);
-        assert_eq!(calculate_slot_limit(None, Some(10000), true), 50);
+        assert_eq!(calculate_slot_limit(None, Some(10000), true), 67);
+
+        // Capped at 100
+        assert_eq!(calculate_slot_limit(None, Some(15000), true), 100);
+        assert_eq!(calculate_slot_limit(None, Some(20000), true), 100);
     }
 
     #[test]
