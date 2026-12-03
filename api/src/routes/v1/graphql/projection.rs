@@ -61,6 +61,7 @@ pub(super) const MATCH_COLUMNS: &[Column] = &[
     col("first_mid_boss_time_s"),
     col("first_objective_destroyed_time_s"),
     col("banned_hero_ids"),
+    col("slot_hero_ids"),
 ];
 
 /// Player-level columns. All live on `match_player`.
@@ -140,6 +141,8 @@ pub(super) const PLAYER_COLUMNS: &[Column] = &[
     col("rewards_eligible"),
     col("earned_holiday_award_2025"),
     col("death_details"),
+    col("damage_matrix"),
+    col("slot_hero_ids"),
     col("accolades"),
     col("book_reward"),
     col("power_up_buffs"),

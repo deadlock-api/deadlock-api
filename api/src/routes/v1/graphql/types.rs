@@ -88,6 +88,10 @@ pub(super) struct Match {
     pub(super) street_brawl_rounds: Option<JsonScalar>,
     #[graphql(complexity = 2)]
     pub(super) banned_hero_ids: Option<JsonScalar>,
+    /// Hero id of every player slot of the match, indexed by slot (index 0 is slot 0, which is
+    /// no player): resolves the slots of `players.damage_matrix`. 0 where no player has the slot.
+    #[graphql(complexity = 1)]
+    pub(super) slot_hero_ids: Option<JsonScalar>,
     pub(super) first_mid_boss_time_s: Option<u32>,
     pub(super) first_objective_destroyed_time_s: Option<u32>,
 
@@ -223,6 +227,20 @@ pub(super) struct MatchPlayer {
     pub(super) stats: Option<Vec<Stat>>,
     #[graphql(complexity = 50)]
     pub(super) death_details: Option<JsonScalar>,
+    /// End-of-match totals of the player's damage matrix, one object per (`stat_type`, `source`,
+    /// `dealer_slot`, `target_slot`): `stat_type` is `damage`, `healing`, `heal_prevented`,
+    /// `regen`, `crowd_control` (milliseconds) or `mitigated_by_source`; `source` is the ability,
+    /// item or weapon class name, a category (`Bullet`, `Ability`, `Melee`, `Misc`,
+    /// `UnknownAbility`, not always the sum of the specific sources) or the crowd control /
+    /// mitigation kind. `damage` entries also carry `mitigated` and `lethal`. Slot 0 is every
+    /// non-hero unit; `slot_hero_ids` gives the hero of each slot. For `mitigated_by_source` the
+    /// dealer is the defender and the target the attacker.
+    #[graphql(complexity = 60)]
+    pub(super) damage_matrix: Option<JsonScalar>,
+    /// Hero id of every player slot of the match, indexed by slot (index 0 is slot 0, which is
+    /// no player): resolves the slots of `players.damage_matrix`. 0 where no player has the slot.
+    #[graphql(complexity = 1)]
+    pub(super) slot_hero_ids: Option<JsonScalar>,
     #[graphql(complexity = 15)]
     pub(super) accolades: Option<JsonScalar>,
     #[graphql(complexity = 2)]

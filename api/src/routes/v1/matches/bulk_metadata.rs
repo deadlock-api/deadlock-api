@@ -143,6 +143,20 @@ pub(super) struct BulkMatchMetadataQuery {
     /// Include player death details in the response.
     #[serde(default)]
     include_player_death_details: bool,
+    /// Include each player's damage matrix as `damage_matrix`, and the match's `slot_hero_ids`.
+    /// `damage_matrix` is an array of end-of-match totals, one object per (`stat_type`, `source`,
+    /// `dealer_slot`, `target_slot`): `stat_type` is `damage`, `healing`, `heal_prevented`,
+    /// `regen`, `crowd_control` (milliseconds) or `mitigated_by_source`; `source` is the ability,
+    /// item or weapon class name, a category (`Bullet`, `Ability`, `Melee`, `Misc`,
+    /// `UnknownAbility`, not always the sum of the specific sources) or the crowd control /
+    /// mitigation kind. `damage` entries also carry `mitigated` (damage the target's resistances
+    /// prevented) and `lethal`. Slot 0 is every non-hero unit (troopers, neutrals, bosses,
+    /// objectives); the hero of slot `s` is `slot_hero_ids[s]` (JSON arrays count from 0). For
+    /// `mitigated_by_source` the dealer is the defender and the target the attacker. The
+    /// per-sample series are only in `/v1/matches/{match_id}/metadata`. Adds ~130 entries per
+    /// player, which count against the read budget.
+    #[serde(default)]
+    include_player_damage_matrix: bool,
     // Parameters that influence what data is included in the response (WHERE)
     /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. Omit or pass empty string for no filter.
     #[serde(default, deserialize_with = "GameMode::deserialize_option")]
@@ -295,6 +309,7 @@ fn player_columns(query: &BulkMatchMetadataQuery) -> Vec<(String, String)> {
         || query.include_player_stats
         || query.include_player_final_stats
         || query.include_player_death_details
+        || query.include_player_damage_matrix
         || !extra_player_columns.is_empty();
     if !has_player_fields {
         return vec![];
@@ -347,6 +362,9 @@ fn player_columns(query: &BulkMatchMetadataQuery) -> Vec<(String, String)> {
     }
     if query.include_player_death_details {
         names.push("death_details");
+    }
+    if query.include_player_damage_matrix {
+        names.push("damage_matrix");
     }
     // A tuple rejects repeated element names, so an extra column the flags already select
     // (or one listed twice) is dropped rather than failing the whole query.
@@ -568,6 +586,10 @@ fn build_query(
     }
     if query.include_objectives {
         select_fields.push("any(objectives) as objectives".to_owned());
+    }
+    // Resolves the slots of `damage_matrix` also when `only_filtered_players` drops players.
+    if query.include_player_damage_matrix {
+        select_fields.push("any(slot_hero_ids) as slot_hero_ids".to_owned());
     }
     if let Some(extra_match_columns) = &query.extra_match_columns {
         // `match_id` and `players` are always reserved; the rest are whatever the flags selected.
@@ -1408,6 +1430,25 @@ mod proptests {
         assert!(sql.contains(", `won` AS `won`") || sql.contains(", `won`"));
         assert!(!sql.contains("match_player.`won`"));
         assert!(!sql.contains("match_player.account_id"));
+    }
+
+    #[test]
+    fn damage_matrix_selects_matrix_and_slot_heroes() {
+        let sql = build_query(
+            BulkMatchMetadataQuery {
+                include_player_damage_matrix: true,
+                account_ids: Some(vec![848124002]),
+                only_filtered_players: true,
+                limit: 50,
+                ..BulkMatchMetadataQuery::default()
+            },
+            None,
+        )
+        .expect("query should build");
+        assert_valid_sql(&sql);
+        assert!(sql.contains("any(slot_hero_ids) as slot_hero_ids"), "{sql}");
+        assert!(sql.contains("damage_matrix"), "{sql}");
+        assert!(sql.contains("player_slot"), "{sql}");
     }
 
     #[test]
