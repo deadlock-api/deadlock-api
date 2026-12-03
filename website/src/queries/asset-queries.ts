@@ -5,6 +5,9 @@ import { CACHE_DURATIONS } from "~/constants/cache";
 import { api } from "~/lib/api";
 import {
   fetchBoonLevels,
+  fetchHeroAbilityScaling,
+  fetchHeroStatBase,
+  fetchItemEffects,
   fetchSlimAbilities,
   fetchSlimHeroes,
   fetchSlimItemUpgrades,
@@ -156,6 +159,31 @@ export const itemPricePerTierQueryOptions = queryOptions({
 export const boonLevelsQueryOptions = queryOptions({
   queryKey: queryKeys.assets.boonLevels(),
   queryFn: () => fetchBoonLevels(),
+  staleTime: CACHE_DURATIONS.FOREVER,
+});
+
+/** What a hero's stats are made of, for the Build Designer's stat sheet. */
+export function heroStatBaseQueryOptions(heroId: number) {
+  return queryOptions({
+    queryKey: queryKeys.assets.heroStatBase(heroId),
+    queryFn: () => fetchHeroStatBase({ data: heroId }),
+    staleTime: CACHE_DURATIONS.FOREVER,
+  });
+}
+
+/** A hero's four abilities with their damage scaling and upgrades, for the Build Designer's stat sheet. */
+export function heroAbilityScalingQueryOptions(heroId: number) {
+  return queryOptions({
+    queryKey: queryKeys.assets.heroAbilityScaling(heroId),
+    queryFn: () => fetchHeroAbilityScaling({ data: heroId }),
+    staleTime: CACHE_DURATIONS.FOREVER,
+  });
+}
+
+/** Every shop item's always-on stats by item id, for the Build Designer's stat sheet. */
+export const itemEffectsQueryOptions = queryOptions({
+  queryKey: queryKeys.assets.itemEffects(),
+  queryFn: () => fetchItemEffects(),
   staleTime: CACHE_DURATIONS.FOREVER,
 });
 

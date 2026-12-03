@@ -51,6 +51,9 @@ export const queryKeys = {
     miscEntities: () => ["assets-misc-entities"] as const,
     itemPricePerTier: () => ["assets-item-price-per-tier"] as const,
     boonLevels: () => ["assets-boon-levels"] as const,
+    heroStatBase: (heroId: number) => ["assets-hero-stat-base", heroId] as const,
+    itemEffects: () => ["assets-item-effects"] as const,
+    heroAbilityScaling: (heroId: number) => ["assets-hero-ability-scaling", heroId] as const,
     buildTags: () => ["assets-build-tags"] as const,
     /** The wasm module that reads and writes game build codes. */
     heroBuildCodec: () => ["assets-hero-build-codec"] as const,

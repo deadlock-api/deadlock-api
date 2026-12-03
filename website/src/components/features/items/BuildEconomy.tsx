@@ -22,6 +22,7 @@ import { Panel, PanelBody, PanelHeader } from "~/components/patterns/panel/Panel
 import { EmptyState } from "~/components/patterns/states/EmptyState";
 import { ErrorState } from "~/components/patterns/states/ErrorState";
 import { LoadingState } from "~/components/patterns/states/LoadingState";
+import { Button } from "~/components/ui/button";
 import { NoValue } from "~/components/ui/no-value";
 import { Slider } from "~/components/ui/slider";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/ui/table";
@@ -476,13 +477,21 @@ export function BuildEconomy({
 /**
  * The build's items in the order it buys them, a line apiece: price (and what it adds over a held component), the net
  * worth and time of the purchase, when the build sells it, and how often its buyers sell it, or upgrade it when it is a
- * component.
+ * component. With `onValueChange` a row picks the purchase the stat sheet is at: `value` is its key, null the last one.
  */
 export function BuildPurchases({
   economy,
+  value = null,
+  onValueChange,
   ...props
-}: Omit<React.ComponentProps<typeof Panel>, "title"> & { economy: BuildEconomyData }) {
+}: Omit<React.ComponentProps<typeof Panel>, "title"> & {
+  economy: BuildEconomyData;
+  value?: string | null;
+  onValueChange?: (key: string) => void;
+}) {
   const { plot, isComponent } = economy;
+  const bought = plot?.placed.filter((p) => p.boughtAt != null) ?? [];
+  const active = bought.some((p) => p.key === value) ? value : (bought.at(-1)?.key ?? null);
   return (
     <Panel {...props}>
       <PanelHeader title="Buy order" icon={ListOrdered} size="sm" />
@@ -518,36 +527,71 @@ export function BuildPurchases({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {plot.placed.map((p, index) => (
-              <TableRow key={p.key}>
-                <TableCell className="text-end text-muted-foreground">{index + 1}</TableCell>
-                <TableCell data-pinned>
-                  <ItemCell itemId={p.itemId} size="sm" className="max-w-48" />
-                </TableCell>
-                <TableCell className="hidden text-end @sm/table:table-cell">
-                  {p.price.toLocaleString("en-US")}
-                  {p.price > p.cost && (
-                    <span className="text-muted-foreground"> +{p.cost.toLocaleString("en-US")}</span>
-                  )}
-                </TableCell>
-                <TableCell className="hidden text-end @md/table:table-cell">
-                  {p.netWorthAtBuy != null ? compact(p.netWorthAtBuy) : <NoValue />}
-                </TableCell>
-                <TableCell className="text-end">{p.boughtAt != null ? formatClock(p.boughtAt) : <NoValue />}</TableCell>
-                <TableCell className="text-end">{p.sold ? formatClock(p.sold.at) : <NoValue />}</TableCell>
-                <TableCell className="hidden text-end text-muted-foreground @md/table:table-cell">
-                  {/* What its buyers do: the share of purchases the API reports sold (a component's sales count its
+            {plot.placed.map((p, index) => {
+              const pickable = onValueChange != null && p.boughtAt != null;
+              return (
+                <TableRow
+                  key={p.key}
+                  data-interactive={pickable ? "" : undefined}
+                  data-state={onValueChange && p.key === active ? "active" : undefined}
+                  // The item's button is the keyboard path; the row widens the pointer's target.
+                  onClick={
+                    pickable
+                      ? (event) => {
+                          onValueChange(p.key);
+                          event.currentTarget
+                            .querySelector<HTMLElement>("[aria-pressed]")
+                            ?.focus({ preventScroll: true });
+                        }
+                      : undefined
+                  }
+                >
+                  <TableCell className="text-end text-muted-foreground">{index + 1}</TableCell>
+                  <TableCell data-pinned>
+                    {pickable ? (
+                      <Button
+                        variant="text"
+                        size="inline"
+                        aria-pressed={p.key === active}
+                        className="max-w-48 justify-start"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onValueChange(p.key);
+                        }}
+                      >
+                        <ItemCell itemId={p.itemId} size="sm" className="min-w-0" />
+                      </Button>
+                    ) : (
+                      <ItemCell itemId={p.itemId} size="sm" className="max-w-48" />
+                    )}
+                  </TableCell>
+                  <TableCell className="hidden text-end @sm/table:table-cell">
+                    {p.price.toLocaleString("en-US")}
+                    {p.price > p.cost && (
+                      <span className="text-muted-foreground"> +{p.cost.toLocaleString("en-US")}</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="hidden text-end @md/table:table-cell">
+                    {p.netWorthAtBuy != null ? compact(p.netWorthAtBuy) : <NoValue />}
+                  </TableCell>
+                  <TableCell className="text-end">
+                    {p.boughtAt != null ? formatClock(p.boughtAt) : <NoValue />}
+                  </TableCell>
+                  <TableCell className="text-end">{p.sold ? formatClock(p.sold.at) : <NoValue />}</TableCell>
+                  <TableCell className="hidden text-end text-muted-foreground @md/table:table-cell">
+                    {/* What its buyers do: the share of purchases the API reports sold (a component's sales count its
                       upgrades), else the average time of a sale. */}
-                  {p.soldShare != null ? (
-                    `${Math.round(p.soldShare * 100)}% ${isComponent.has(p.itemId) ? "upgrade" : "sell"}`
-                  ) : p.avgSellAt != null ? (
-                    `sell ${formatClock(p.avgSellAt)}`
-                  ) : (
-                    <NoValue />
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
+                    {p.soldShare != null ? (
+                      `${Math.round(p.soldShare * 100)}% ${isComponent.has(p.itemId) ? "upgrade" : "sell"}`
+                    ) : p.avgSellAt != null ? (
+                      `sell ${formatClock(p.avgSellAt)}`
+                    ) : (
+                      <NoValue />
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       )}

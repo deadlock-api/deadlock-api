@@ -39,6 +39,7 @@ import { CopyGameBuildButton, ImportGameBuildButton } from "~/components/feature
 import { BuildHeroChooser } from "~/components/features/items/BuildHeroChooser";
 import { SavedBuildsMenu, SaveBuildButton } from "~/components/features/items/BuildSaves";
 import { BuildSkillOrder } from "~/components/features/items/BuildSkillOrder";
+import { BuildStatSheet } from "~/components/features/items/BuildStatSheet";
 import { ChartLegend, ChartLegendItem } from "~/components/patterns/charts/ChartLegend";
 import { Panel, PanelBody, PanelHeader } from "~/components/patterns/panel/Panel";
 import { EmptyState } from "~/components/patterns/states/EmptyState";
@@ -870,6 +871,8 @@ function BuildDesigner({
   // The souls chart and the buy order read the build on the hero's soul curve; the stage budgets read the curve.
   const economy = useBuildEconomy({ items: economyItems, ...economyFilters });
   const soulCurve = economy.curve.points;
+  // The purchase the stat sheet is at, by its key in the buy order; null (or a key the build no longer has) is the last.
+  const [statsAt, setStatsAt] = useState<string | null>(null);
 
   // The skill order of the players who bought the build's items (the hero's overall one without picks): the panel at
   // the end shows it, and the souls timeline places its upgrades.
@@ -896,6 +899,16 @@ function BuildDesigner({
         ? storedSkills
         : commonSkills,
     [storedSkills, slotAbilities, commonSkills],
+  );
+  // The reader's order takes its upgrades at the times the common one's are taken, step by step: the souls chart's skill
+  // lanes and the stat sheet's ability tiers.
+  const skillTimes = useMemo(
+    () =>
+      skillOrder.flatMap((abilityId, i) => {
+        const at = skillPath?.steps[i]?.at;
+        return at != null ? [{ level: i + 1, abilityId, at }] : [];
+      }),
+    [skillOrder, skillPath],
   );
 
   // After a pick from the hero chooser, focus goes to the title once, when the designer has loaded and shows it.
@@ -1747,11 +1760,7 @@ function BuildDesigner({
             <BuildEconomy
               title={path.length > 0 ? "Souls for your build" : "Souls for the most common build"}
               economy={economy}
-              skills={skillOrder.flatMap((abilityId, i) => {
-                // The reader's order takes its upgrades at the times the common one's are taken, step by step.
-                const at = skillPath?.steps[i]?.at;
-                return at != null ? [{ level: i + 1, abilityId, at }] : [];
-              })}
+              skills={skillTimes}
               abilities={slotAbilities}
               flexMinutes={flexMinutes}
               onFlexMinutesChange={(minutes) => startTransition(() => void setFlex(minutes, AT_ONCE))}
@@ -1772,11 +1781,29 @@ function BuildDesigner({
                 loading={skillQuery.isPending}
                 onValueChange={(next) => startTransition(() => void setSkills(next, AT_ONCE))}
               />
-              {economyItems.length > 0 && <BuildPurchases economy={economy} className="flex-1 only:col-span-2" />}
+              {economyItems.length > 0 && (
+                <BuildPurchases
+                  economy={economy}
+                  value={statsAt}
+                  onValueChange={setStatsAt}
+                  className="flex-1 only:col-span-2"
+                />
+              )}
             </div>
           )}
         </div>
       </div>
+
+      {/* The hero's stats at the purchase picked in the buy order: the build's timeline, a purchase at a time. */}
+      {!isStreetBrawl && economyItems.length > 0 && (
+        <BuildStatSheet
+          heroId={heroId}
+          economy={economy}
+          value={statsAt}
+          onValueChange={setStatsAt}
+          skills={skillTimes}
+        />
+      )}
     </Stack>
   );
 }

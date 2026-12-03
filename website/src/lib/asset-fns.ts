@@ -1,9 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { Ability, Hero, HeroImages, Upgrade } from "deadlock_api_client";
 
+import { type AbilityScaling, abilityScalingFrom } from "~/lib/ability-scaling";
 import { api } from "~/lib/api";
 import { type BoonLevel, boonLevelsFrom } from "~/lib/boons";
 import { isPlayableHero } from "~/lib/hero-roster";
+import { type HeroStatBase, heroStatBaseFrom, type ItemEffects, itemEffectsFrom } from "~/lib/hero-stat-sheet";
 
 // The hero, upgrade and ability lists are preloaded into the HTML of most game-data pages, and the full API answers are
 // 1.3 MB, 2 MB and 4 MB of balance tables, tooltips and lore. These lists name the fields the site reads; nothing else leaves the
@@ -111,3 +113,49 @@ export const fetchBoonLevels = createServerFn({ method: "GET" }).handler(async (
   const hero = response.data.find(isPlayableHero);
   return hero ? boonLevelsFrom(hero.level_info) : [];
 });
+
+/**
+ * What a hero's stats are made of (base stats, boon growth, shop investment bonuses, gun) for the Build Designer's
+ * stat sheet: a few hundred bytes instead of the hero list. Runs in the Worker, also for a browser's request.
+ */
+export const fetchHeroStatBase = createServerFn({ method: "GET" })
+  .validator((heroId: number) => heroId)
+  .handler(async ({ data: heroId }): Promise<HeroStatBase> => {
+    const { data: hero } = await api.heroes_api.getHero({ heroId });
+    const weaponClass = hero.items.weapon_primary;
+    const weapon = weaponClass ? (await api.items_api.getItem({ idOrClassName: weaponClass })).data : null;
+    return heroStatBaseFrom(hero, weapon && "weapon_info" in weapon ? weapon.weapon_info : null);
+  });
+
+/**
+ * Every shop item's always-on stats by item id, for the stat sheet; items without any are left out. Runs in the
+ * Worker, also for a browser's request.
+ */
+export const fetchItemEffects = createServerFn({ method: "GET" }).handler(
+  async (): Promise<Record<number, ItemEffects>> => {
+    const response = await api.items_api.getItemsByType({ type: "upgrade" });
+    return Object.fromEntries(
+      (response.data as Upgrade[])
+        .map((item) => [item.id, itemEffectsFrom(item)] as const)
+        .filter(([, effects]) => Object.keys(effects).length > 0),
+    );
+  },
+);
+
+/**
+ * A hero's four abilities as the stat sheet scales them (damage values with their spirit coefficients, cooldown, what
+ * each upgrade tier changes), in slot order: the balance tables of the rest stay in the Worker.
+ */
+export const fetchHeroAbilityScaling = createServerFn({ method: "GET" })
+  .validator((heroId: number) => heroId)
+  .handler(async ({ data: heroId }): Promise<AbilityScaling[]> => {
+    const [{ data: hero }, { data: heroItems }] = await Promise.all([
+      api.heroes_api.getHero({ heroId }),
+      api.items_api.getItemsByHeroId({ id: heroId }),
+    ]);
+    const byClass = new Map(heroItems.map((item) => [item.class_name, item]));
+    return [1, 2, 3, 4].flatMap((slot) => {
+      const scaling = abilityScalingFrom(byClass.get(hero.items[`signature${slot}`] ?? ""));
+      return scaling ? [scaling] : [];
+    });
+  });
