@@ -5,6 +5,7 @@ import { analyticsTabFromPath, ANALYTICS_VIEWS, redirectAnalyticsTab } from "~/l
 import { enemyHeroFilter, parseEnemyParam } from "~/lib/enemy-heroes";
 import { formatPercent } from "~/lib/format";
 import { DEFAULT_BADGES, DEFAULT_MATCH_MODE } from "~/lib/game-mode";
+import { itemWpaRequest } from "~/lib/item-wpa";
 import { defaultPeriodLabel, defaultPrevUnixRange, defaultTemporalCoverage, defaultUnixRange } from "~/lib/period";
 import { prefetchCached, prefetchSeed } from "~/lib/prefetch-safe";
 import { datasetJsonLd, pageTitle, seo } from "~/lib/seo";
@@ -56,12 +57,14 @@ export const itemsPageOptions = {
     location: { pathname: string };
   }) => {
     const tab = analyticsTabFromPath("items", location.pathname);
-    const [{ itemUpgradesQueryOptions, loadPeriodLists }, { itemStatsQueryOptions }, flow, combos] = await Promise.all([
-      import("~/queries/asset-queries"),
-      import("~/queries/item-stats-query"),
-      import("~/queries/item-flow-query"),
-      import("~/queries/item-permutation-query"),
-    ]);
+    const [{ itemUpgradesQueryOptions, loadPeriodLists }, { itemStatsQueryOptions }, flow, combos, wpa] =
+      await Promise.all([
+        import("~/queries/asset-queries"),
+        import("~/queries/item-stats-query"),
+        import("~/queries/item-flow-query"),
+        import("~/queries/item-permutation-query"),
+        import("~/queries/item-wpa-query"),
+      ]);
     const lists = await loadPeriodLists(queryClient);
     const range = defaultUnixRange(lists, preferences.dateFilter);
     const prevRange = defaultPrevUnixRange(lists, preferences.dateFilter);
@@ -178,8 +181,27 @@ export const itemsPageOptions = {
         }),
       ),
     ]);
+    // The table's WPA column, keyed as the table asks for it. The page does not wait long for it: the column then fills in
+    // the browser.
+    const wpaRequest = itemWpaRequest({
+      ...range,
+      minAverageBadge: common.minAverageBadge,
+      maxAverageBadge: common.maxAverageBadge,
+      heroId: deps.heroId,
+      enemyCount: deps.enemyIds.length,
+      itemFilterCount: 0,
+      gameMode: common.gameMode,
+      matchMode: common.matchMode,
+    });
+    const wpaStats =
+      wpaRequest.status === "ready"
+        ? prefetchCached(queryClient, wpa.itemWpaStatsQueryOptions(wpaRequest.request))
+        : Promise.resolve(undefined);
     if (!isServer) return { leader: null, coverage };
-    const [stats] = await overall;
+    const [[stats]] = await Promise.all([
+      overall,
+      Promise.race([wpaStats, new Promise((resolve) => setTimeout(resolve, 3000))]),
+    ]);
     // The description names the leader of the whole period, which a hero-filtered table would misrepresent.
     return {
       leader: deps.heroId === null && deps.enemyIds.length === 0 ? findWinRateLeader(stats, await items) : null,

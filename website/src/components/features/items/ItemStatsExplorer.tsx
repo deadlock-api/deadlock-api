@@ -5,7 +5,12 @@ import { lazy, Suspense, useDeferredValue, useMemo, useState } from "react";
 
 import MatchHistoryCard from "~/components/domain/match/MatchHistoryCard";
 import { useTopBuildsOpen } from "~/components/features/items/ItemStatsControls";
-import { getDisplayItemStats, ItemStatsTable, useItemStatsRow } from "~/components/features/items/ItemStatsTable";
+import {
+  getDisplayItemStats,
+  ItemStatsTable,
+  useItemStatsRow,
+  type WpaColumnState,
+} from "~/components/features/items/ItemStatsTable";
 import { PlayerHeroBuildsDialog } from "~/components/features/items/PlayerHeroBuildsDialog";
 import { EmptyState } from "~/components/patterns/states/EmptyState";
 import { LoadingState } from "~/components/patterns/states/LoadingState";
@@ -25,11 +30,13 @@ import {
 } from "~/lib/build-transform";
 import { enemyHeroFilter } from "~/lib/enemy-heroes";
 import type { GameMode, MatchMode } from "~/lib/game-mode";
+import { itemWpaRequest, WPA_MAX_WINDOW_DAYS } from "~/lib/item-wpa";
 import { parseAsSetOf } from "~/lib/nuqs-parsers";
 import { cn } from "~/lib/utils";
 import { abilitiesQueryOptions, heroesQueryOptions, itemUpgradesQueryOptions } from "~/queries/asset-queries";
 import { shopableItemIds } from "~/queries/item-permutation-query";
 import { itemStatsQueryOptions } from "~/queries/item-stats-query";
+import { itemWpaStatsQueryOptions } from "~/queries/item-wpa-query";
 import { queryKeys } from "~/queries/query-keys";
 import { ranksQueryOptions } from "~/queries/ranks-query";
 
@@ -145,6 +152,55 @@ export function ItemStatsExplorer({
     placeholderData: keepPreviousData,
   });
 
+  // The WPA column: the same filters, where WPA can answer them.
+  const wpaRequest = useMemo(
+    () =>
+      itemWpaRequest({
+        minUnixTimestamp: minUnixTimestamp ?? 0,
+        maxUnixTimestamp,
+        minAverageBadge: minRankId,
+        maxAverageBadge: maxRankId,
+        heroId: hero,
+        enemyCount: enemies.length,
+        itemFilterCount: includeItems.size + excludeItems.size,
+        minBoughtAtS,
+        maxBoughtAtS,
+        gameMode,
+        matchMode,
+      }),
+    [
+      minUnixTimestamp,
+      maxUnixTimestamp,
+      minRankId,
+      maxRankId,
+      hero,
+      enemies.length,
+      includeItems.size,
+      excludeItems.size,
+      minBoughtAtS,
+      maxBoughtAtS,
+      gameMode,
+      matchMode,
+    ],
+  );
+  const wpaQuery = useQuery({
+    ...itemWpaStatsQueryOptions(wpaRequest.status === "ready" ? wpaRequest.request : {}),
+    enabled: wpaRequest.status === "ready",
+    placeholderData: keepPreviousData,
+  });
+  const wpaState: WpaColumnState =
+    wpaRequest.status === "unavailable"
+      ? wpaRequest
+      : wpaQuery.isError
+        ? { status: "error" }
+        : wpaQuery.data === undefined
+          ? { status: "pending" }
+          : { status: "ready", clamped: wpaRequest.clamped, days: WPA_MAX_WINDOW_DAYS };
+  const wpaByItem = useMemo(
+    () => new Map((wpaRequest.status === "ready" ? (wpaQuery.data ?? []) : []).map((row) => [row.item_id, row])),
+    [wpaRequest.status, wpaQuery.data],
+  );
+
   const prevQueryStatOptions: AnalyticsApiItemStatsRequest = {
     ...queryStatOptions,
     minUnixTimestamp: prevMinTimestamp ?? 0,
@@ -245,7 +301,10 @@ export function ItemStatsExplorer({
   );
 
   const limitedData = useMemo(() => (limit ? sortedData.slice(0, limit) : sortedData), [sortedData, limit]);
-  const displayData = useMemo(() => getDisplayItemStats(limitedData, assetsItems || []), [limitedData, assetsItems]);
+  const displayData = useMemo(
+    () => getDisplayItemStats(limitedData, assetsItems || [], wpaByItem),
+    [limitedData, assetsItems, wpaByItem],
+  );
   // Every row takes these options, so a filter change re-renders the whole table. Deferred, that render is
   // interruptible and stays out of the interaction that changed the filter.
   const rowQueryOptions = useDeferredValue(queryStatOptions);
@@ -270,6 +329,7 @@ export function ItemStatsExplorer({
             maxUsage={maxUsage}
             trendParams={rowQueryOptions}
             prevStatsMap={prevStatsMap}
+            wpaState={wpaState}
             details={rowDetails}
           />
         </div>

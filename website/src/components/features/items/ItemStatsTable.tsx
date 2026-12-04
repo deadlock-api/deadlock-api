@@ -1,4 +1,4 @@
-import type { AnalyticsApiItemStatsRequest, ItemStats } from "deadlock_api_client";
+import type { AnalyticsApiItemStatsRequest, ItemStats, ItemWpaStats, WpaGrade } from "deadlock_api_client";
 import {
   CheckIcon,
   CircleAlertIcon,
@@ -53,7 +53,9 @@ import { Button } from "~/components/ui/button";
 import { Delta } from "~/components/ui/delta";
 import { anyValue } from "~/components/ui/hooks/any-selection";
 import { sortParams, useSort } from "~/components/ui/hooks/use-sort";
+import { NoValue } from "~/components/ui/no-value";
 import { SearchInput } from "~/components/ui/search-input";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Stack } from "~/components/ui/stack";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/ui/table";
 import { Tooltip, TooltipHeader, TooltipStat, TooltipStats, TooltipTarget } from "~/components/ui/tooltip";
@@ -65,7 +67,7 @@ import { formatStatValue } from "~/lib/stat-format";
 import { wilsonScoreInterval } from "~/lib/wilson";
 import type { SlimUpgrade } from "~/queries/asset-queries";
 
-const SORT_FIELDS = ["winRate", "vsTier", "matches", "pickVsTier", "buyTime", "kept", "name", "tier"] as const;
+const SORT_FIELDS = ["winRate", "vsTier", "wpa", "matches", "pickVsTier", "buyTime", "kept", "name", "tier"] as const;
 type SortField = (typeof SORT_FIELDS)[number];
 const parseAsSortField = parseAsStringLiteral(SORT_FIELDS);
 const parseAsSortDirection = parseAsStringLiteral(["asc", "desc"] as const);
@@ -129,6 +131,8 @@ interface ItemStatsTableProps {
   /** The request behind `data`: hovering a win rate charts that item's win rate over time from it. */
   trendParams: AnalyticsApiItemStatsRequest;
   prevStatsMap?: Map<number, { winrate: number; pickrate: number; normalizedPickrate: number }>;
+  /** Where the WPA column's values stand: loading, answered, or not available for these filters. */
+  wpaState: WpaColumnState;
   /**
    * What a row shows when expanded. Rendered inside each row's context, so it reads the row with `useItemStatsRow()`.
    * Without it the rows do not expand.
@@ -156,7 +160,19 @@ export interface DisplayItemStats extends ItemVsTier {
   confidenceBaselineUpper: number;
   confidenceUpper: number;
   confidenceLower: number;
+  /** The item's win probability added, when the WPA answer has a row for it. */
+  wpa?: ItemWpaStats;
 }
+
+/**
+ * The WPA column's source. `ready`: rows without a value had too few purchases; `clamped` when the answer covers only the
+ * last days of a long period. `unavailable`: the filters ask for something WPA does not measure.
+ */
+export type WpaColumnState =
+  | { status: "pending" }
+  | { status: "ready"; clamped: boolean; days: number }
+  | { status: "unavailable"; reason: string }
+  | { status: "error" };
 
 interface ItemStatsTableRowProps {
   row: DisplayItemStats;
@@ -168,6 +184,7 @@ interface ItemStatsTableRowProps {
   trendParams: AnalyticsApiItemStatsRequest;
   isIncluded: boolean;
   isExcluded: boolean;
+  wpaState: WpaColumnState;
   prevStatsMap?: Map<number, { winrate: number; pickrate: number; normalizedPickrate: number }>;
   onItemInclude: (item: number) => void;
   onItemExclude: (item: number) => void;
@@ -175,12 +192,16 @@ interface ItemStatsTableRowProps {
 }
 
 /**
- * Index, item, tier, win rate and pick rate (each with its difference to the tier), buy time, kept, confidence and the
- * filter toggles; the expand toggle comes before them.
+ * Index, item, tier, win rate (with its difference to the tier and the WPA), pick rate (with its difference to the tier),
+ * buy time, kept, confidence and the filter toggles; the expand toggle comes before them.
  */
-const COLUMN_COUNT = 11;
+const COLUMN_COUNT = 12;
 
-export function getDisplayItemStats(data: ItemStats[] | undefined, assetsItems: SlimUpgrade[]): DisplayItemStats[] {
+export function getDisplayItemStats(
+  data: ItemStats[] | undefined,
+  assetsItems: SlimUpgrade[],
+  wpaByItem?: ReadonlyMap<number, ItemWpaStats>,
+): DisplayItemStats[] {
   if (!data || data.length === 0) return [];
   const baselineRow = data.reduce((max, d) => (d.matches > max.matches ? d : max), data[0]);
   const [baselineLower, baselineUpper] = wilsonScoreInterval(baselineRow.wins, baselineRow.matches);
@@ -217,6 +238,7 @@ export function getDisplayItemStats(data: ItemStats[] | undefined, assetsItems: 
       confidenceBaselineUpper: baselineUpper,
       confidenceUpper: upper,
       confidenceLower: lower,
+      wpa: wpaByItem?.get(d.item_id),
     };
   });
 }
@@ -292,6 +314,45 @@ function ConfidenceTierBadge({ row }: { row: DisplayItemStats }) {
   );
 }
 
+const WPA_GRADE_NAMES: Record<WpaGrade, string> = {
+  clearly_better: "Clearly helps",
+  better: "Likely helps",
+  unclear: "Unclear",
+  worse: "Likely hurts",
+  clearly_worse: "Clearly hurts",
+};
+
+function formatPp(value: number) {
+  return `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${Math.abs(value).toFixed(1)} pp`;
+}
+
+/** An item's WPA: colored where its interval leaves out zero, with the interval and grade in its tooltip. */
+function WpaCell({ wpa, state }: { wpa: ItemWpaStats | undefined; state: WpaColumnState }) {
+  if (state.status === "pending") return <Skeleton className="mx-auto h-4 w-12" />;
+  if (state.status === "unavailable") return <NoValue label="Not available for these filters" />;
+  if (state.status === "error") return <NoValue label="Failed to load" />;
+  if (!wpa) return <NoValue label="Too few purchases" />;
+  const grade = WPA_GRADE_NAMES[wpa.grade];
+  return (
+    <Tooltip
+      content={
+        <>
+          <TooltipHeader title={grade} subtitle="Win probability added" />
+          <TooltipStats>
+            <TooltipStat label="WPA" value={formatPp(wpa.wpa)} />
+            <TooltipStat label="Range" value={`${formatPp(wpa.wpa_low)} to ${formatPp(wpa.wpa_high)}`} />
+            <TooltipStat label="Purchases" value={wpa.purchases.toLocaleString("en-US")} />
+          </TooltipStats>
+        </>
+      }
+    >
+      <TooltipTarget aria-label={`WPA ${formatPp(wpa.wpa)}, ${grade}`}>
+        <Delta value={wpa.wpa} format="number" unit=" pp" zero="visible" significant={wpa.grade !== "unclear"} />
+      </TooltipTarget>
+    </Tooltip>
+  );
+}
+
 const ItemStatsTableRow = memo(function ItemStatsTableRow({
   row,
   index,
@@ -302,6 +363,7 @@ const ItemStatsTableRow = memo(function ItemStatsTableRow({
   trendParams,
   isIncluded,
   isExcluded,
+  wpaState,
   prevStatsMap,
   onItemInclude,
   onItemExclude,
@@ -364,6 +426,9 @@ const ItemStatsTableRow = memo(function ItemStatsTableRow({
             significant={row.confidenceLower > row.tierWinRate || row.confidenceUpper < row.tierWinRate}
           />
         </ItemTrendValue>
+      </TableCell>
+      <TableCell className="hidden text-center @4xl:table-cell">
+        <WpaCell wpa={row.wpa} state={wpaState} />
       </TableCell>
       <TableCell>
         <ItemStatTrend
@@ -463,6 +528,22 @@ const ItemStatsTableRow = memo(function ItemStatsTableRow({
   );
 });
 
+/** What the WPA column measures, and what its values cover under the current filters. */
+function WpaDescription({ state }: { state: WpaColumnState }) {
+  return (
+    <Stack gap={2}>
+      <p>
+        Win probability added, in percentage points: how much more often the buyer's team won than teams that bought
+        another item of the same tier in the same situation (hero, game time and how likely they were to win at that
+        moment). Unlike the win rate, it does not credit an item for being bought by teams that were already winning.
+      </p>
+      <p>Colored where the range leaves out zero. Recent days weigh more.</p>
+      {state.status === "ready" && state.clamped && <p>Covers the last {state.days} days of the period.</p>}
+      {state.status === "unavailable" && <p>Not available for these filters: {state.reason}</p>}
+    </Stack>
+  );
+}
+
 export function ItemStatsTable({
   data,
   isLoading,
@@ -473,6 +554,7 @@ export function ItemStatsTable({
   maxUsage,
   trendParams,
   prevStatsMap,
+  wpaState,
   details,
 }: ItemStatsTableProps) {
   const [sortField, setSortField] = useQueryState("item_sort_field", parseAsSortField.withDefault("winRate"));
@@ -562,6 +644,12 @@ export function ItemStatsTable({
       } else if (rowSortKey === "vsTier") {
         aValue = a.vsTier;
         bValue = b.vsTier;
+      } else if (rowSortKey === "wpa") {
+        // Rows without a value last, whichever way the column runs.
+        if (a.wpa === undefined || b.wpa === undefined)
+          return (a.wpa === undefined ? 1 : 0) - (b.wpa === undefined ? 1 : 0);
+        aValue = a.wpa.wpa;
+        bValue = b.wpa.wpa;
       } else if (rowSortKey === "matches") {
         aValue = a.matches;
         bValue = b.matches;
@@ -741,6 +829,15 @@ export function ItemStatsTable({
                     className="hidden w-1/10 whitespace-nowrap @4xl:table-cell"
                   />
                   <SortableHeader
+                    label="WPA"
+                    sortKey="wpa"
+                    activeSortKey={sort.sortKey}
+                    sortDir={sort.dir}
+                    onSortChange={toggleSort}
+                    className="hidden w-1/10 whitespace-nowrap @4xl:table-cell"
+                    description={<WpaDescription state={wpaState} />}
+                  />
+                  <SortableHeader
                     // Relative to the most bought item, like the hero tables' normalized pick rate; the item page's
                     // "Bought" is the share of players instead, so a bare "Pick Rate" read as a contradiction.
                     label="Pick Rate (Normalized)"
@@ -817,6 +914,7 @@ export function ItemStatsTable({
                     trendParams={trendParams}
                     isIncluded={includeItems.has(row.item_id)}
                     isExcluded={excludeItems.has(row.item_id)}
+                    wpaState={wpaState}
                     prevStatsMap={prevStatsMap}
                     onItemInclude={toggleInclude}
                     onItemExclude={toggleExclude}

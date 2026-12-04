@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { HeroStatsBucketEnum } from "deadlock_api_client";
+import type { HeroBanStatsBucketEnum, HeroStatsBucketEnum } from "deadlock_api_client";
 import {
   type CSSProperties,
   type MouseEvent,
@@ -149,7 +149,8 @@ export function HeroStatsOverTimeChart({
   matchMode,
 }: {
   heroStat: HeroTrendStat;
-  heroTimeInterval: HeroStatsBucketEnum;
+  /** A bucket both the hero and the ban stats take: the chart draws either over it. */
+  heroTimeInterval: Extract<HeroStatsBucketEnum, HeroBanStatsBucketEnum>;
   minRankId?: number;
   maxRankId?: number;
   minHeroMatches?: number;

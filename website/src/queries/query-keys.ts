@@ -15,6 +15,7 @@ import type {
   AnalyticsApiHeroSynergiesStatsRequest,
   AnalyticsApiItemPermutationStatsRequest,
   AnalyticsApiItemStatsRequest,
+  AnalyticsApiItemWpaStatsRequest,
   AnalyticsApiKillDeathStatsRequest,
   AnalyticsApiLaneMatchupStatsRequest,
   AnalyticsApiLaneSoulCurveRequest,
@@ -73,6 +74,7 @@ export const queryKeys = {
     itemFlowStats: (params: unknown) => ["api-item-flow-stats", params] as const,
     killDeathStats: (filter: AnalyticsApiKillDeathStatsRequest) => ["api-kill-death-stats", filter] as const,
     itemStats: (filter: AnalyticsApiItemStatsRequest) => ["api-item-stats", filter] as const,
+    itemWpaStats: (filter: AnalyticsApiItemWpaStatsRequest) => ["api-item-wpa-stats", filter] as const,
     itemPermutationStats: (params: AnalyticsApiItemPermutationStatsRequest) =>
       ["api-item-permutation-stats", params] as const,
     heroStats: (params: AnalyticsApiHeroStatsRequest) => ["api-hero-stats", params] as const,
