@@ -315,7 +315,7 @@
   --season-hat-image-rtl: none;
 }
 
-/* The Christmas theme, set on <html> by a head script (lib/season.ts) from the visitor's own date, December 20th to
+/* The Christmas theme, set on <html> by a head script (lib/season.ts) from the visitor's own date, December 1st to
    26th. A token swap only: the surfaces turn evergreen at equal lightness and the decoration comes on. The brand red,
    the text inks, --control-border and every data color (positive, negative, warning, info, chart-*, compare-*,
    series, tiers, items, lanes, stage, live-map, syntax) stay as they are. Everything behind the page (stars, snow,

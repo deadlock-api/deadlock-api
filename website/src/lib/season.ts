@@ -23,10 +23,10 @@ export interface SeasonalTheme {
   themeColor: string;
 }
 
-/** December 20th through 26th, by the visitor's own calendar day. */
+/** December 1st through 26th, by the visitor's own calendar day. */
 export function isChristmas(date: Date): boolean {
   const day = date.getDate();
-  return date.getMonth() === 11 && day >= 20 && day <= 26;
+  return date.getMonth() === 11 && day >= 1 && day <= 26;
 }
 
 export const CHRISTMAS: SeasonalTheme = {

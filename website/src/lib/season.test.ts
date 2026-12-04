@@ -5,9 +5,9 @@ import { runInNewContext } from "node:vm";
 import { isChristmas, SEASON_MOTION_ATTRIBUTE, SEASONAL_THEMES, seasonScript } from "./season";
 
 // Local dates: the season follows the visitor's own calendar day.
-test("Christmas runs from December 20th through 26th", () => {
-  assert.equal(isChristmas(new Date(2026, 11, 19, 23, 59, 59)), false);
-  assert.equal(isChristmas(new Date(2026, 11, 20, 0, 0, 0)), true);
+test("Christmas runs from December 1st through 26th", () => {
+  assert.equal(isChristmas(new Date(2026, 10, 30, 23, 59, 59)), false);
+  assert.equal(isChristmas(new Date(2026, 11, 1, 0, 0, 0)), true);
   assert.equal(isChristmas(new Date(2026, 11, 24, 12, 0)), true);
   assert.equal(isChristmas(new Date(2026, 11, 26, 23, 59, 59)), true);
   assert.equal(isChristmas(new Date(2026, 11, 27, 0, 0, 0)), false);
