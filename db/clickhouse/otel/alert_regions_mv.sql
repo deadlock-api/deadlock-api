@@ -330,29 +330,6 @@ AS WITH
             toDateTime(toStartOfFifteenMinutes(now())) AS t
         FROM system.dictionaries
         WHERE (database = 'default') AND (((name IN ('wpa_wp_dict', 'wpa_edges_dict', 'wpa_params_dict')) AND (last_exception != '')) OR ((name IN ('wpa_wp_dict', 'wpa_edges_dict')) AND (status = 'LOADED') AND (element_count = 0)))
-        UNION ALL
-        SELECT
-            'WPAHeldItemsBacklog' AS alert,
-            3600 AS b,
-            3600 AS mind,
-            toDateTime(t) AS t
-        FROM
-        (
-            SELECT
-                toDateTime(toStartOfHour(ingested_at)) AS t,
-                count() AS v
-            FROM default.wpa_matches
-            WHERE (ingested_at >= (now() - toIntervalDay(30))) AND (ingested_at < (now() - toIntervalHour(1))) AND (valid = 1) AND (day >= (today() - 62)) AND (ingested_at >= (
-                SELECT ifNull(minOrNull(counted_at), now64(3))
-                FROM default.wpa_owned_matches
-            )) AND (match_id NOT IN (
-                SELECT match_id
-                FROM default.wpa_owned_matches
-                WHERE day >= (today() - 69)
-            ))
-            GROUP BY t
-            HAVING v > 100
-        )
     ),
     numbered AS
     (

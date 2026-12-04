@@ -26,8 +26,6 @@ GRANT SELECT ON default.steam_profiles TO api_readonly_user;
 GRANT dictGet ON default.upgrade_items_dict TO api_readonly_user;
 GRANT SHOW TABLES, SHOW COLUMNS, SHOW DICTIONARIES, SELECT ON default.wpa_c TO api_readonly_user;
 GRANT SHOW TABLES, SHOW COLUMNS, SHOW DICTIONARIES, SELECT ON default.wpa_counts TO api_readonly_user;
-GRANT SHOW TABLES, SHOW COLUMNS, SHOW DICTIONARIES, SELECT ON default.wpa_c_owned TO api_readonly_user;
-GRANT SHOW TABLES, SHOW COLUMNS, SHOW DICTIONARIES, SELECT ON default.wpa_counts_owned TO api_readonly_user;
 GRANT SHOW TABLES, SHOW COLUMNS, SHOW DICTIONARIES, SELECT ON default.wpa_edges TO api_readonly_user;
 GRANT SHOW TABLES, SHOW COLUMNS, SHOW DICTIONARIES, SELECT ON default.wpa_params TO api_readonly_user;
 GRANT dictGet ON default.wpa_params_dict TO api_readonly_user;

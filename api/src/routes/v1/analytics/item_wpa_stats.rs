@@ -86,12 +86,6 @@ pub(super) struct ItemWpaStatsQuery {
         proptest(strategy = "crate::utils::proptest_utils::arb_small_u32_list()")
     )]
     item_ids: Option<Vec<u32>>,
-    /// Only purchases by buyers who already hold this item when they buy (an item id): which items
-    /// help most **given you already have it**. Every purchase is then compared with the other items
-    /// bought by holders of it, and `wpa` is shrunk toward the item's WPA over all buyers
-    /// (`wpa_overall`); `wpa - wpa_overall` is the two items' synergy. Not with `bucket=hero`.
-    /// See more: <https://api.deadlock-api.com/v1/assets/items>
-    owned_item_id: Option<u32>,
     /// Only return rows with at least this many purchases. Rows with few purchases have wide intervals
     /// and extreme values. **Default:** 20.
     #[serde(default = "default_min_purchases")]
@@ -198,13 +192,6 @@ pub struct ItemWpaStats {
     /// With `bucket=hero`: the share of `wpa` that is this hero's own data (the rest is the item's
     /// WPA over all heroes). Near 0 for rare hero × item pairs, near 1 for common ones.
     pub hero_weight: Option<f64>,
-    /// With `owned_item_id`: the item's WPA over all buyers, compared the same way (the same filter
-    /// and comparison cells). `wpa - wpa_overall` is how much more (or less) the item adds when the
-    /// buyer already holds the owned item.
-    pub wpa_overall: Option<f64>,
-    /// With `owned_item_id`: the share of `wpa` that comes from the holders' own purchases (the rest
-    /// is `wpa_overall`). Near 0 for rare pairs, near 1 for common ones.
-    pub owned_weight: Option<f64>,
 }
 
 #[derive(Debug, Clone, Row, Serialize, Deserialize)]
@@ -220,8 +207,6 @@ pub(super) struct WpaRow {
     wpa_low: f64,
     wpa_high: f64,
     grade: String,
-    /// The item's WPA over all buyers (`wpa_c_owned` only; 0 from `wpa_c`).
-    wpa_overall: f64,
 }
 
 #[derive(Debug, Clone, Row, Serialize, Deserialize)]
@@ -241,7 +226,6 @@ struct WpaParams {
     heroes: Vec<u8>,
     min_from: u16,
     min_to: u16,
-    owned: Option<u32>,
 }
 
 #[expect(
@@ -335,11 +319,6 @@ fn params(
     if min_from > min_to {
         return Err(bad_request("min_bought_at_s is after max_bought_at_s"));
     }
-    if query.owned_item_id.is_some() && query.bucket == WpaBucket::Hero {
-        return Err(bad_request(
-            "owned_item_id cannot be combined with bucket=hero",
-        ));
-    }
     Ok(WpaParams {
         bucket: query.bucket,
         d_from,
@@ -350,32 +329,19 @@ fn params(
         heroes,
         min_from,
         min_to,
-        owned: query.owned_item_id,
     })
 }
 
-/// The query over `wpa_c`, or with an owned item over `wpa_c_owned` (the same arguments and `owned`),
-/// whose `C_all` is the item's WPA over all buyers.
 fn build_query(p: &WpaParams) -> String {
-    let (view, owned, overall) = p.owned.map_or_else(
-        || ("wpa_c", String::new(), "toFloat64(0)"),
-        |id| {
-            (
-                "wpa_c_owned",
-                format!(", owned = {id}"),
-                "toFloat64(assumeNotNull(C_all))",
-            )
-        },
-    );
     format!(
         "
     SELECT toUInt32(item_id) AS item_id, toUInt32(bucket) AS bucket, toUInt64(assumeNotNull(purchases)) AS purchases,
            toFloat64(assumeNotNull(n_eff)) AS effective_purchases, toFloat64(assumeNotNull(C)) AS wpa,
            toFloat64(assumeNotNull(C_raw)) AS wpa_raw, toFloat64(assumeNotNull(own_weight)) AS own_weight,
            toFloat64(assumeNotNull(se)) AS standard_error, toFloat64(assumeNotNull(I_lo)) AS wpa_low,
-           toFloat64(assumeNotNull(I_hi)) AS wpa_high, toString(grade) AS grade, {overall} AS wpa_overall
-    FROM {view}(bucket = {bucket}, d_from = '{d_from}', d_to = '{d_to}', half_life = {half_life},
-               rank_lo = {rank_lo}, rank_hi = {rank_hi}, heroes = [{heroes}], min_from = {min_from}, min_to = {min_to}{owned})
+           toFloat64(assumeNotNull(I_hi)) AS wpa_high, toString(grade) AS grade
+    FROM wpa_c(bucket = {bucket}, d_from = '{d_from}', d_to = '{d_to}', half_life = {half_life},
+               rank_lo = {rank_lo}, rank_hi = {rank_hi}, heroes = [{heroes}], min_from = {min_from}, min_to = {min_to})
     WHERE isFinite(wpa) AND isFinite(wpa_low) AND isFinite(wpa_high)
     SETTINGS log_comment = 'item_wpa_stats'
     ",
@@ -429,7 +395,6 @@ fn to_stats(
     query: &ItemWpaStatsQuery,
     bucket: WpaBucket,
 ) -> APIResult<Vec<ItemWpaStats>> {
-    let owned = query.owned_item_id.is_some();
     let items = query.item_ids.as_deref().filter(|ids| !ids.is_empty());
     rows.iter()
         .filter(|r| items.is_none_or(|ids| ids.contains(&r.item_id)))
@@ -449,8 +414,6 @@ fn to_stats(
                 effective_purchases: r.effective_purchases,
                 hero_wpa_raw: (bucket == WpaBucket::Hero).then_some(r.wpa_raw),
                 hero_weight: (bucket == WpaBucket::Hero).then_some(r.own_weight),
-                wpa_overall: owned.then_some(r.wpa_overall),
-                owned_weight: owned.then_some(r.own_weight),
             })
         })
         .collect()
@@ -507,10 +470,6 @@ comparison always stays within the filter: with a rank filter, buyers are compar
 **Buckets:** `bucket` groups the rows by hero, rank tier, start day / week / month, game time or the buyer's win
 probability (see the parameter). Time periods and rank tiers are compared within themselves; with `bucket=hero` a
 hero × item value is shrunk toward the item's, so rare pairs are not noise.
-
-**Items already held:** `owned_item_id` answers *what to buy next when I already have this item*: it
-compares only purchases by buyers who hold that item, in coarser cells (item tier, hero, 10 minutes, win probability),
-and reports the item's WPA over all buyers beside it (`wpa_overall`); the difference is the two items' synergy.
 
 **Age decay:** by default a day's purchases weigh less the older they are, with a half-life calibrated daily from how
 fast item values drift, so changes from a patch show up within days. `half_life_days=0` turns it off.
@@ -591,25 +550,6 @@ mod tests {
     }
 
     #[test]
-    fn an_owned_item_queries_the_owned_view() {
-        let q = ItemWpaStatsQuery {
-            owned_item_id: Some(805_079_544),
-            ..ItemWpaStatsQuery::default()
-        };
-        let p = params(&q, 7.0, today()).unwrap();
-        let sql = build_query(&p);
-        assert!(sql.contains("FROM wpa_c_owned("), "{sql}");
-        assert!(sql.contains("min_to = 65535, owned = 805079544)"), "{sql}");
-        assert!(sql.contains("assumeNotNull(C_all)"), "{sql}");
-        assert_valid_sql(&sql);
-        let hero = ItemWpaStatsQuery {
-            bucket: WpaBucket::Hero,
-            ..q
-        };
-        params(&hero, 7.0, today()).unwrap_err();
-    }
-
-    #[test]
     fn invalid_ranges_are_rejected() {
         let bad = [
             ItemWpaStatsQuery {
@@ -678,7 +618,6 @@ mod tests {
             wpa_low: 0.5,
             wpa_high: 1.5,
             grade: "clearly better".to_owned(),
-            wpa_overall: 0.0,
         };
         let rows = [row(1, 10), row(2, 500), row(3, 900)];
         let q = ItemWpaStatsQuery {
@@ -692,7 +631,6 @@ mod tests {
             (out[0].bucket, out[0].hero_weight, out[0].grade),
             (0, None, WpaGrade::ClearlyBetter)
         );
-        assert_eq!((out[0].wpa_overall, out[0].owned_weight), (None, None));
     }
 
     proptest! {
