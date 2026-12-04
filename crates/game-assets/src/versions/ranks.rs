@@ -21,20 +21,21 @@ use crate::versions::localization;
 
 const NUM_TIERS: u32 = 12;
 
-const API_BASE_URL: &str = "https://api.deadlock-api.com";
-
 const RANK_COLORS: [&str; NUM_TIERS as usize] = [
     "#333333", "#6A3E1E", "#882355", "#5C6DAB", "#719C47", "#DDA326", "#EE4F57", "#B47FEB",
     "#955138", "#7C7C7C", "#C39751", "#5CE9A9",
 ];
 
-/// Image URLs for a single rank tier. Field declaration order is load-bearing:
-/// it sets the JSON key order, which is stable across versions of this API.
+/// Image URLs for a single rank tier, all of them the game's own artwork on the assets bucket.
+///
+/// Field declaration order is load-bearing: it sets the JSON key order, which is stable across
+/// versions of this API.
 #[derive(Debug, Serialize, Clone, Default)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "graphql", derive(async_graphql::SimpleObject))]
 #[cfg_attr(feature = "graphql", graphql(rename_fields = "snake_case"))]
 pub struct RankImages {
+    /// The tier badge without a division numeral.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub large: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -43,193 +44,62 @@ pub struct RankImages {
     pub chalk: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chalk_webp: Option<String>,
+    /// The game's own badge for each division, with its I-VI numeral, at full size.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank1`.")
-    )]
     pub large_subrank1: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank1_webp`.")
-    )]
     pub large_subrank1_webp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank2`.")
-    )]
     pub large_subrank2: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank2_webp`.")
-    )]
     pub large_subrank2_webp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank3`.")
-    )]
     pub large_subrank3: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank3_webp`.")
-    )]
     pub large_subrank3_webp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank4`.")
-    )]
     pub large_subrank4: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank4_webp`.")
-    )]
     pub large_subrank4_webp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank5`.")
-    )]
     pub large_subrank5: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank5_webp`.")
-    )]
     pub large_subrank5_webp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank6`.")
-    )]
     pub large_subrank6: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank6_webp`.")
-    )]
     pub large_subrank6_webp: Option<String>,
+    /// The tier badge without a division numeral, at the size the game shows in lists.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(
-            deprecation = "No longer produced by the game assets; use `large`/`chalk` instead."
-        )
-    )]
     pub small: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(
-            deprecation = "No longer produced by the game assets; use `large`/`chalk` instead."
-        )
-    )]
     pub small_webp: Option<String>,
+    /// The game's own badge for each division, at the size the game shows in lists (150x113).
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank1`.")
-    )]
     pub small_subrank1: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank1_webp`.")
-    )]
     pub small_subrank1_webp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank2`.")
-    )]
     pub small_subrank2: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank2_webp`.")
-    )]
     pub small_subrank2_webp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank3`.")
-    )]
     pub small_subrank3: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank3_webp`.")
-    )]
     pub small_subrank3_webp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank4`.")
-    )]
     pub small_subrank4: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank4_webp`.")
-    )]
     pub small_subrank4_webp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank5`.")
-    )]
     pub small_subrank5: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank5_webp`.")
-    )]
     pub small_subrank5_webp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank6`.")
-    )]
     pub small_subrank6: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "utoipa", schema(deprecated))]
-    #[cfg_attr(
-        feature = "graphql",
-        graphql(deprecation = "Size variants are gone; this is an alias of `subrank6_webp`.")
-    )]
     pub small_subrank6_webp: Option<String>,
-    /// Tier badge with the division numeral drawn on it, composed on demand by this API.
+    /// Same as the `large_subrank*` fields.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subrank1: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -258,72 +128,88 @@ pub struct RankImages {
 
 impl RankImages {
     fn from_tier(tier: u32) -> Self {
-        let url = |variant: &str, ext: &str| {
-            Some(format!(
-                "{IMAGE_BASE_URL}/ranks/rank{tier:02}_{variant}.{ext}"
-            ))
+        // `panorama/images/ranked/badges/rankNN_{lg,sm,chalk}`
+        let badge = |size: &str, ext: &str| {
+            Some(format!("{IMAGE_BASE_URL}/ranks/rank{tier:02}_{size}.{ext}"))
         };
-        // Tier 0 has neither a chalk variant nor subranks — only a plain badge.
+        // Tier 0 has neither a chalk variant nor divisions, only a plain badge.
         if tier == 0 {
             return Self {
-                large: url("lg", "png"),
-                large_webp: url("lg", "webp"),
-                small: url("lg", "png"),
-                small_webp: url("lg", "webp"),
+                large: badge("lg", "png"),
+                large_webp: badge("lg", "webp"),
+                small: badge("sm", "png"),
+                small_webp: badge("sm", "webp"),
                 ..Self::default()
             };
         }
 
-        let composed = |n: u32, webp: bool| {
-            let query = if webp { "?format=webp" } else { "" };
+        // `panorama/images/ranked/badges/rankN/badge_{lg,sm}_subrankM`: the badge with the
+        // division numeral already on it.
+        let division = |size: &str, n: u32, ext: &str| {
             Some(format!(
-                "{API_BASE_URL}/v1/assets/ranks/{tier}/{n}/image{query}"
+                "{IMAGE_BASE_URL}/ranks/rank{tier}/badge_{size}_subrank{n}.{ext}"
             ))
         };
         Self {
-            large: url("lg", "png"),
-            large_webp: url("lg", "webp"),
-            chalk: url("chalk", "png"),
-            chalk_webp: url("chalk", "webp"),
-            large_subrank1: composed(1, false),
-            large_subrank1_webp: composed(1, true),
-            large_subrank2: composed(2, false),
-            large_subrank2_webp: composed(2, true),
-            large_subrank3: composed(3, false),
-            large_subrank3_webp: composed(3, true),
-            large_subrank4: composed(4, false),
-            large_subrank4_webp: composed(4, true),
-            large_subrank5: composed(5, false),
-            large_subrank5_webp: composed(5, true),
-            large_subrank6: composed(6, false),
-            large_subrank6_webp: composed(6, true),
-            small_subrank1: composed(1, false),
-            small_subrank1_webp: composed(1, true),
-            small_subrank2: composed(2, false),
-            small_subrank2_webp: composed(2, true),
-            small_subrank3: composed(3, false),
-            small_subrank3_webp: composed(3, true),
-            small_subrank4: composed(4, false),
-            small_subrank4_webp: composed(4, true),
-            small_subrank5: composed(5, false),
-            small_subrank5_webp: composed(5, true),
-            small_subrank6: composed(6, false),
-            small_subrank6_webp: composed(6, true),
-            small: None,
-            small_webp: None,
-            subrank1: composed(1, false),
-            subrank1_webp: composed(1, true),
-            subrank2: composed(2, false),
-            subrank2_webp: composed(2, true),
-            subrank3: composed(3, false),
-            subrank3_webp: composed(3, true),
-            subrank4: composed(4, false),
-            subrank4_webp: composed(4, true),
-            subrank5: composed(5, false),
-            subrank5_webp: composed(5, true),
-            subrank6: composed(6, false),
-            subrank6_webp: composed(6, true),
+            large: badge("lg", "png"),
+            large_webp: badge("lg", "webp"),
+            chalk: badge("chalk", "png"),
+            chalk_webp: badge("chalk", "webp"),
+            large_subrank1: division("lg", 1, "png"),
+            large_subrank1_webp: division("lg", 1, "webp"),
+            large_subrank2: division("lg", 2, "png"),
+            large_subrank2_webp: division("lg", 2, "webp"),
+            large_subrank3: division("lg", 3, "png"),
+            large_subrank3_webp: division("lg", 3, "webp"),
+            large_subrank4: division("lg", 4, "png"),
+            large_subrank4_webp: division("lg", 4, "webp"),
+            large_subrank5: division("lg", 5, "png"),
+            large_subrank5_webp: division("lg", 5, "webp"),
+            large_subrank6: division("lg", 6, "png"),
+            large_subrank6_webp: division("lg", 6, "webp"),
+            small: badge("sm", "png"),
+            small_webp: badge("sm", "webp"),
+            small_subrank1: division("sm", 1, "png"),
+            small_subrank1_webp: division("sm", 1, "webp"),
+            small_subrank2: division("sm", 2, "png"),
+            small_subrank2_webp: division("sm", 2, "webp"),
+            small_subrank3: division("sm", 3, "png"),
+            small_subrank3_webp: division("sm", 3, "webp"),
+            small_subrank4: division("sm", 4, "png"),
+            small_subrank4_webp: division("sm", 4, "webp"),
+            small_subrank5: division("sm", 5, "png"),
+            small_subrank5_webp: division("sm", 5, "webp"),
+            small_subrank6: division("sm", 6, "png"),
+            small_subrank6_webp: division("sm", 6, "webp"),
+            subrank1: division("lg", 1, "png"),
+            subrank1_webp: division("lg", 1, "webp"),
+            subrank2: division("lg", 2, "png"),
+            subrank2_webp: division("lg", 2, "webp"),
+            subrank3: division("lg", 3, "png"),
+            subrank3_webp: division("lg", 3, "webp"),
+            subrank4: division("lg", 4, "png"),
+            subrank4_webp: division("lg", 4, "webp"),
+            subrank5: division("lg", 5, "png"),
+            subrank5_webp: division("lg", 5, "webp"),
+            subrank6: division("lg", 6, "png"),
+            subrank6_webp: division("lg", 6, "webp"),
         }
+    }
+
+    /// The full-size badge for a division (1-6), or the plain tier badge for division 0.
+    #[must_use]
+    pub fn large_division(&self, division: u32, webp: bool) -> Option<&str> {
+        let (png, webp_url) = match division {
+            0 => (&self.large, &self.large_webp),
+            1 => (&self.large_subrank1, &self.large_subrank1_webp),
+            2 => (&self.large_subrank2, &self.large_subrank2_webp),
+            3 => (&self.large_subrank3, &self.large_subrank3_webp),
+            4 => (&self.large_subrank4, &self.large_subrank4_webp),
+            5 => (&self.large_subrank5, &self.large_subrank5_webp),
+            6 => (&self.large_subrank6, &self.large_subrank6_webp),
+            _ => return None,
+        };
+        if webp { webp_url } else { png }.as_deref()
     }
 }
 
@@ -470,6 +356,27 @@ mod tests {
         let r0 = &ranks[0];
         assert!(r0.images.large.is_some() && r0.images.large_webp.is_some());
         assert!(r0.images.chalk.is_none() && r0.images.chalk_webp.is_none());
+    }
+
+    #[test]
+    fn divisions_point_at_the_game_badges() {
+        let ranks = build_ranks(&english_loc(), &english_loc());
+        let r11 = &ranks[11];
+        assert!(
+            r11.images
+                .small_subrank3_webp
+                .as_ref()
+                .unwrap()
+                .ends_with("/ranks/rank11/badge_sm_subrank3.webp")
+        );
+        assert_eq!(
+            r11.images.large_division(2, false),
+            Some(
+                "https://assets-bucket.deadlock-api.com/assets-api-res/images/ranks/rank11/badge_lg_subrank2.png"
+            )
+        );
+        assert_eq!(r11.images.large_division(7, false), None);
+        assert_eq!(ranks[0].images.large_division(1, false), None);
     }
 
     #[test]

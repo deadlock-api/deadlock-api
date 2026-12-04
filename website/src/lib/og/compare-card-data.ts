@@ -156,10 +156,7 @@ export async function loadCompareCardData(search: URLSearchParams): Promise<Comp
       avatar: profile?.avatarfull || profile?.avatar,
       color: OG_COMPARE[colorIndexes[index] % OG_COMPARE.length],
       rankName: rank ? `${rank.name} ${rank.subtier}` : undefined,
-      // The tier's badge straight from the assets CDN; the per-subrank images are served through the API.
-      rankImage: badge
-        ? (ranks?.find((entry) => entry.tier === Math.floor(badge / 10))?.images.large ?? undefined)
-        : undefined,
+      rankImage: rank?.large,
       hasMatches: aggregate != null,
       scored: aggregate != null && withMatches >= 2,
       statsWon: tally[index],

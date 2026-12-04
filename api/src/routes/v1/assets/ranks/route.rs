@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::{StatusCode, header};
-use axum::response::IntoResponse;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Redirect};
 use game_assets::versions::ranks::{Rank, fetch_ranks};
 
 use crate::context::AppState;
@@ -67,16 +67,15 @@ pub(super) async fn get_rank(
         RankImageQuery,
     ),
     responses(
-        (status = OK, description = "Rank badge image", content(
-            ([u8] = "image/png"),
-            ([u8] = "image/webp"),
+        (status = PERMANENT_REDIRECT, description = "Redirect to the badge image on the assets CDN", headers(
+            ("Location" = String, description = "URL of the PNG or WebP badge image"),
         )),
         (status = NOT_FOUND, description = "Unknown tier or division"),
         (status = INTERNAL_SERVER_ERROR, description = "Failed to load source assets"),
     ),
     tags = ["Ranks"],
     summary = "Rank Subrank Image",
-    description = "Returns the tier badge with its I-VI division numeral drawn on it (binary, not a URL). Use `?format=webp` for WebP."
+    description = "Redirects to the game's badge for the division, with its I-VI numeral, on the assets CDN. The same URLs are listed as `large_subrank1`..`large_subrank6` in the rank's `images`. Use `?format=webp` for WebP."
 )]
 pub(super) async fn subrank_image(
     State(state): State<AppState>,
@@ -89,11 +88,11 @@ pub(super) async fn subrank_image(
             format!("Unknown rank division: {tier}-{subrank}"),
         ));
     }
-    let bytes = rank_image::render(
+    let url = rank_image::badge_image_url(
         &state,
         tier.saturating_mul(10).saturating_add(subrank),
         query.format,
     )
     .await?;
-    Ok(([(header::CONTENT_TYPE, query.format.content_type())], bytes))
+    Ok(Redirect::permanent(&url))
 }

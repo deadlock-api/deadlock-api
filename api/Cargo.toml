@@ -87,8 +87,6 @@ datafusion = { version = "56", default-features = false, features = [
     "encoding_expressions",
 ] }
 tokio-util = { version = "0.7.20", features = ["io", "rt"] }
-image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
-ab_glyph = "0.2.32"
 rmcp = { version = "3.11.0", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
 schemars = "1.2.3"
 duckdb = { version = "1.20001.0", features = ["bundled", "parquet", "json"] }
