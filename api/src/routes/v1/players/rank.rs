@@ -410,7 +410,7 @@ pub(super) async fn rank_batch(
     tags = ["Players"],
     summary = "Rank Image",
     description = describe(
-        "Returns the rank badge image directly (binary), not a URL: the game's badge for the player's division, with its I-VI numeral. Players whose recent ranked matches carry no rank, and players still in placement, get the plain tier badge. Use `?format=webp` for WebP.",
+        "Returns the rank badge image directly (binary), not a URL, with the player's I-VI division numeral drawn on it. Players whose recent ranked matches carry no rank, and players still in placement, get the plain tier badge. Use `?format=webp` for WebP.",
         rate_limits(),
     )
 )]
@@ -438,7 +438,12 @@ async fn serve_rank_image(
     badge: u32,
     query: RankImageQuery,
 ) -> APIResult<impl IntoResponse + use<>> {
-    let bytes = rank_image::fetch_badge_image(state, badge, query.format).await?;
+    // Obscurus and players still in placement have no division to draw.
+    let bytes = if badge.is_multiple_of(10) {
+        rank_image::fetch_tier_image(state, badge, query.format).await?
+    } else {
+        rank_image::render(state, badge, query.format).await?
+    };
 
     Ok(([(header::CONTENT_TYPE, query.format.content_type())], bytes))
 }
