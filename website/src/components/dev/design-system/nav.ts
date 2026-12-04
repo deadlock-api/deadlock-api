@@ -167,6 +167,7 @@ export const NAV: readonly NavChapter[] = [
         title: "Page",
         items: [
           "AppBody and AppFrame",
+          "SeasonSky, SeasonGarland, SeasonFlock and SeasonOnly",
           "PageShell",
           "PageShell align and height",
           "PageHeader",

@@ -8,6 +8,8 @@ type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 // stays JSON.
 export interface Preferences {
   dateFilter?: (typeof DATE_FILTERS)[number];
+  /** False once the visitor turned a seasonal theme's motion off (the sidebar's "Snow and lights" switch). */
+  seasonMotion?: boolean;
   [field: string]: Json | undefined;
 }
 
@@ -17,10 +19,12 @@ export interface Preferences {
  */
 function toPreferences(value: unknown): Preferences {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
-  const { dateFilter, ...rest } = value as Record<string, Json>;
-  return DATE_FILTERS.some((known) => known === dateFilter)
-    ? { ...rest, dateFilter: dateFilter as Preferences["dateFilter"] }
-    : rest;
+  const { dateFilter, seasonMotion, ...rest } = value as Record<string, Json>;
+  const preferences: Preferences = rest;
+  if (DATE_FILTERS.some((known) => known === dateFilter))
+    preferences.dateFilter = dateFilter as Preferences["dateFilter"];
+  if (typeof seasonMotion === "boolean") preferences.seasonMotion = seasonMotion;
+  return preferences;
 }
 
 export function parsePreferencesCookie(cookies = ""): Preferences {

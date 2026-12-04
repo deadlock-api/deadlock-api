@@ -41,11 +41,13 @@ import { AppBody, AppFrame } from "~/components/patterns/page/AppFrame";
 import { Hero, HeroActions, HeroLead } from "~/components/patterns/page/Hero";
 import { PageHeader } from "~/components/patterns/page/PageHeader";
 import { PageShell } from "~/components/patterns/page/PageShell";
+import { SeasonFlock, SeasonGarland, SeasonOnly, SeasonPuff, SeasonSky } from "~/components/patterns/page/SeasonScene";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { IconTile } from "~/components/ui/icon-tile";
 import { Inline } from "~/components/ui/stack";
+import { SwitchField } from "~/components/ui/switch-field";
 import { Text } from "~/components/ui/text";
 
 /** A box that contains `fixed` descendants, so the app chrome can be shown inside a specimen. */
@@ -78,6 +80,57 @@ function PageChromeSpecimens() {
           <AppBody as="div" variant="bare">
             <Badge variant="muted">widget content on a transparent body</Badge>
           </AppBody>
+        </Variants>
+      </Specimen>
+
+      <Specimen
+        name="SeasonSky, SeasonGarland, SeasonFlock and SeasonOnly"
+        source="patterns/page/SeasonScene"
+        note={`Seasonal decoration under and over every route, used once in the root route. SeasonSky sits behind the flat page (stars, two depths of faint snow specks and a few large crystals, each layer dim enough that text on it stays readable); activity="idle" adds a dim moon rising in the end corner with Santa's sleigh crossing it on a trail of stardust, still behind the page. SeasonGarland hangs a string of lights in the AppFrame's top gutter, and SeasonFlock moves in front without taking input, only briefly: now and then a gust. SeasonPuff is what a click releases. SeasonOnly shows its children only in a season, from the first paint: the sidebar's "Snow and lights" switch, which stills the snow, the lights and the idle scene and is remembered. All of it draws nothing until a seasonal scope (.theme-christmas) sets --season-display; the root's head script sets it from December 20th to 26th by the visitor's own date, and always on the dev server. Nothing moves under prefers-reduced-motion, and nothing is drawn under forced colors.`}
+      >
+        <Variants label=".theme-christmas (the body is rendered as a div here)" className="block">
+          <Viewport className="theme-christmas h-80">
+            <AppBody as="div" className="h-full">
+              <SeasonSky />
+              <AppFrame className="min-h-80">
+                <SeasonGarland />
+                <PageHeader as="div" title="A page" />
+                <Inline gap={2}>
+                  <Button>Primary</Button>
+                  <Button variant="outline">Outline</Button>
+                </Inline>
+              </AppFrame>
+              <SeasonFlock />
+            </AppBody>
+          </Viewport>
+        </Variants>
+        <Variants label='SeasonSky activity="idle", and SeasonPuff (flake, star, gift, hoho)' className="block">
+          <Viewport className="theme-christmas h-80">
+            <AppBody as="div" className="h-full">
+              <SeasonSky activity="idle" />
+              <AppFrame className="min-h-80">
+                <SeasonGarland />
+                <PageHeader as="div" title="A page" />
+                <Inline gap={2}>
+                  <Button>Primary</Button>
+                  <Button variant="outline">Outline</Button>
+                </Inline>
+              </AppFrame>
+              <SeasonFlock>
+                <SeasonPuff kind="flake" x={80} y={200} style={{ animationIterationCount: "infinite" }} />
+                <SeasonPuff kind="star" x={180} y={200} style={{ animationIterationCount: "infinite" }} />
+                <SeasonPuff kind="gift" x={280} y={200} style={{ animationIterationCount: "infinite" }} />
+                <SeasonPuff kind="hoho" x={400} y={200} style={{ animationIterationCount: "infinite" }} />
+              </SeasonFlock>
+            </AppBody>
+          </Viewport>
+        </Variants>
+        <Variants label="SeasonOnly in .theme-christmas (outside a season it draws nothing)">
+          <div className="theme-christmas">
+            <SeasonOnly>
+              <SwitchField label="Snow and lights" defaultChecked />
+            </SeasonOnly>
+          </div>
         </Variants>
       </Specimen>
 

@@ -1,0 +1,702 @@
+/* Seasonal decoration and its tricks (patterns/page/SeasonScene, the seasonal logo, page title caps, the sidebar's
+   ledge, hover tricks on art and sidebar icons). Every layer is hidden until a seasonal scope on <html> (tokens.css) sets
+   --season-display and names the colors and images. None of it takes part in layout or input: the layers are fixed
+   or absolute, clipped (overflow hidden, contain: strict) and pointer-events none, and every animation moves only
+   translate, rotate, scale, transform or opacity. Under prefers-reduced-motion base.css collapses every animation and
+   the front layer is not drawn at all; the sidebar's "Snow and lights" switch (data-season-motion="off" on <html>)
+   stops the same motion; and under forced colors no decoration is drawn (end of file). */
+
+/* ---- Gates and the logo swap ------------------------------------------------------------------------------------ */
+
+[data-slot="season-sky"],
+[data-slot="season-flock"],
+[data-slot="season-garland"] {
+  display: var(--season-display);
+  contain: strict;
+}
+
+/* What only a season shows (patterns/page/SeasonScene's SeasonOnly): in the markup all year, so it is there from
+   the first paint in the season and never pops in after hydration. */
+[data-slot="season-only"] {
+  display: var(--season-display);
+}
+
+/* The sidebar keeps both marks in its markup and a theme shows one, so a season never re-renders it; a lazy image
+   that is never displayed is never fetched. */
+[data-slot="brand-logo-season"] {
+  display: none;
+}
+
+.theme-christmas [data-slot="brand-logo"] {
+  display: none;
+}
+
+.theme-christmas [data-slot="brand-logo-season"][data-season="christmas"] {
+  display: block;
+}
+
+.theme-christmas ::selection {
+  background-color: var(--season-selection);
+  color: var(--foreground);
+}
+
+/* ---- Shared keyframes ------------------------------------------------------------------------------------------- */
+
+/* A tile of snow falls exactly one tile (--tile, set on each layer), so the loop has no seam. */
+@keyframes season-fall {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 0 var(--tile);
+  }
+}
+
+@keyframes season-twinkle {
+  to {
+    opacity: 0.45;
+  }
+}
+
+/* ---- SeasonSky: behind the page --------------------------------------------------------------------------------
+   The AppFrame is flat and transparent, so the sky shows behind everything that is not on a card or panel (those hide
+   it), text included. Each layer stays at relative luminance 0.040 or under over the ground (tokens.css), so muted
+   text on any of it keeps 4.5:1. The layers that move all the time are stepped one pixel at a time (at the 16px root
+   size), so a still page damages a frame only when a layer has moved a whole pixel. */
+
+.theme-christmas [data-slot="season-sky"] {
+  --moon-size: 9rem;
+}
+
+@media (width < 40rem) {
+  .theme-christmas [data-slot="season-sky"] {
+    --moon-size: 6rem;
+  }
+}
+
+/* Faint gold specks high in the sky, fading out towards the middle of the screen. */
+.theme-christmas [data-slot="season-sky-stars"] {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 45vh;
+  background-color: var(--season-star);
+  mask-image: var(--season-stars-image), linear-gradient(black 40%, transparent);
+  mask-size:
+    30rem 20rem,
+    100% 100%;
+  mask-repeat: repeat, no-repeat;
+  mask-composite: intersect;
+  animation: season-twinkle 6s steps(12) infinite alternate;
+}
+
+/* Three depths of snow: far and near specks, and the nearest, a few large crystals. Each layer starts one tile above
+   the screen and is one tile taller, so its fall always covers the screen; one step of its fall is one pixel. */
+.theme-christmas [data-slot="season-sky-fall"] {
+  --tile: 20rem;
+  position: absolute;
+  inset-inline: 0;
+  top: calc(-1 * var(--tile));
+  height: calc(100% + var(--tile));
+  background-color: var(--season-snow-far);
+  mask: var(--season-fall-far-image) 0 0 / var(--tile) var(--tile) repeat;
+  will-change: translate;
+  animation: season-fall 48s steps(320) infinite;
+}
+
+.theme-christmas [data-slot="season-sky-fall"]:where(:nth-child(2 of [data-slot="season-sky-fall"])) {
+  --tile: 30rem;
+  background-color: var(--season-snow-near);
+  mask: var(--season-fall-near-image) 0 0 / var(--tile) var(--tile) repeat;
+  animation: season-fall 30s steps(480) infinite;
+}
+
+.theme-christmas [data-slot="season-sky-fall"]:where(:nth-child(3 of [data-slot="season-sky-fall"])) {
+  --tile: 40rem;
+  background-color: var(--season-snow-flakes);
+  mask: var(--season-fall-flakes-image) 0 0 / var(--tile) var(--tile) repeat;
+  animation: season-fall 27s steps(640) infinite;
+}
+
+/* The idle scene (data-activity="idle", after a minute without input): drawn only then, so the first input clears
+   it in one frame and every idle period starts it over. Later in the markup than the snow, so the moon hides the
+   snow behind it. */
+.theme-christmas [data-slot="season-sky-moon"],
+.theme-christmas [data-slot="season-sky-crosser"] {
+  display: none;
+}
+
+.theme-christmas
+  [data-slot="season-sky"][data-activity="idle"]
+  > :is([data-slot="season-sky-moon"], [data-slot="season-sky-crosser"]) {
+  display: block;
+}
+
+/* Idle: the moon rises in the end corner, a dim disc with a crisp rim (an inset shadow, so no box grows). */
+@keyframes season-moonrise {
+  from {
+    translate: 0 40vh;
+    opacity: 0;
+  }
+  to {
+    translate: 0 0;
+    opacity: 1;
+  }
+}
+
+.theme-christmas [data-slot="season-sky-moon"] {
+  position: absolute;
+  top: 12vh;
+  right: 14%;
+  width: var(--moon-size);
+  height: var(--moon-size);
+  border-radius: 50%;
+  background-color: var(--season-moon);
+  box-shadow:
+    inset 0 0 0 1px var(--season-moon-rim),
+    0 0 4rem 1rem var(--season-moon-glow);
+  animation: season-moonrise 16s cubic-bezier(0.2, 0.7, 0.2, 1) 4s both;
+}
+
+/* Idle: Santa's sleigh crosses the sky and passes right over the moon's center at any viewport (16%), trailing
+   stardust. The flight paths are in vw, so the boxes are placed with physical left and right on purpose. The crosser
+   itself is unmasked and does all the moving (the flight moves translate and rotate, the reindeer's gallop scale);
+   the sleigh (::before) and its trail (::after) are still masks inside it, so nothing is repainted in flight. */
+@keyframes season-sleigh {
+  0% {
+    translate: -10.5rem 45vh;
+    rotate: -8deg;
+  }
+  16% {
+    translate: calc(86vw - var(--moon-size) / 2 - 5.25rem) calc(12vh + var(--moon-size) / 2 - 1.375rem);
+    rotate: -10deg;
+  }
+  22%,
+  100% {
+    translate: calc(100vw + 12rem) calc(12vh - 3rem);
+    rotate: -14deg;
+  }
+}
+
+@keyframes season-gallop {
+  to {
+    scale: 1 0.96;
+  }
+}
+
+.theme-christmas [data-slot="season-sky-crosser"] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 10.5rem;
+  height: 2.75rem;
+  translate: -10.5rem 45vh;
+  animation:
+    season-sleigh 48s linear 14s infinite,
+    season-gallop 0.5s ease-in-out infinite alternate;
+}
+
+.theme-christmas [data-slot="season-sky-crosser"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--season-silhouette);
+  mask: var(--season-crosser-image) center / contain no-repeat;
+}
+
+.theme-christmas [data-slot="season-sky-crosser"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 100%;
+  width: 12rem;
+  background-color: var(--season-trail);
+  mask: var(--season-trail-image) right center / 100% 100% no-repeat;
+}
+
+/* ---- SeasonGarland: a string of lights in the AppFrame's top gutter ------------------------------------------------ */
+
+/* The wire and its sockets, one swag per 8rem. */
+.theme-christmas [data-slot="season-garland-wire"] {
+  position: absolute;
+  inset: 0;
+  background-color: var(--season-wire);
+  mask: var(--season-wire-image) 0 0 / 8rem 1rem repeat-x;
+}
+
+/* The bulbs, two per set and two sets that twinkle out of step; each bulb is a radial gradient under a socket of the
+   wire (x 1, 3, 5, 7rem), lit core and a soft halo, with no filter. No bulb dims more than once a second. */
+.theme-christmas [data-slot="season-garland-bulbs"] {
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(
+      circle at 1rem 0.56rem,
+      var(--season-bulb-1) 0 0.16rem,
+      color-mix(in srgb, var(--season-bulb-1) 35%, transparent) 0.24rem,
+      transparent 0.45rem
+    ),
+    radial-gradient(
+      circle at 5rem 0.74rem,
+      var(--season-bulb-3) 0 0.16rem,
+      color-mix(in srgb, var(--season-bulb-3) 35%, transparent) 0.24rem,
+      transparent 0.45rem
+    );
+  background-size: 8rem 1rem;
+  background-repeat: repeat-x;
+  animation: season-twinkle 2.6s ease-in-out infinite alternate;
+}
+
+.theme-christmas [data-slot="season-garland-bulbs"]:where(:nth-child(2 of [data-slot="season-garland-bulbs"])) {
+  background-image:
+    radial-gradient(
+      circle at 3rem 0.74rem,
+      var(--season-bulb-2) 0 0.16rem,
+      color-mix(in srgb, var(--season-bulb-2) 35%, transparent) 0.24rem,
+      transparent 0.45rem
+    ),
+    radial-gradient(
+      circle at 7rem 0.56rem,
+      var(--season-bulb-4) 0 0.16rem,
+      color-mix(in srgb, var(--season-bulb-4) 35%, transparent) 0.24rem,
+      transparent 0.45rem
+    );
+  animation: season-twinkle 3.3s ease-in-out -1.2s infinite alternate;
+}
+
+/* ---- SeasonFlock: in front of the page (z-30, under the app bar and overlays), never taking input -----------------
+   Only what is brief: a gust now and then, and the puffs of clicks. Nothing stays in front of the data. */
+
+/* A gust of snow sweeps across now and then: about three seconds in the air, then a long pause. The flight path is in
+   vw, so its box is placed with physical left and right on purpose. */
+@keyframes season-gust {
+  0% {
+    translate: -100% 0;
+  }
+  2% {
+    translate: 30vw -1rem;
+  }
+  4%,
+  100% {
+    translate: 100vw -2.5rem;
+  }
+}
+
+.theme-christmas [data-slot="season-flock-gust"] {
+  position: absolute;
+  top: 22vh;
+  left: 0;
+  width: 20rem;
+  height: 4rem;
+  translate: -100% 0;
+  background-color: var(--season-gust);
+  mask: var(--season-gust-image) center / contain no-repeat;
+  animation: season-gust 79s linear 30s infinite;
+}
+
+/* ---- SeasonPuff: what a click releases, played once at the pointer ------------------------------------------------- */
+
+.theme-christmas [data-slot="season-puff"] {
+  position: absolute;
+  left: var(--puff-x);
+  top: var(--puff-y);
+  translate: -50% -50%;
+  pointer-events: none;
+}
+
+@keyframes season-puff-flake {
+  0% {
+    scale: 0.3;
+    opacity: 0;
+  }
+  15% {
+    scale: 1;
+    opacity: 1;
+  }
+  100% {
+    translate: calc(-50% + 1.5rem) calc(-50% + 4rem);
+    rotate: 160deg;
+    opacity: 0;
+  }
+}
+
+.theme-christmas [data-slot="season-puff"][data-kind="flake"] {
+  width: 1.25rem;
+  height: 1.25rem;
+  background-color: var(--season-bright);
+  mask: var(--season-flake-image) center / contain no-repeat;
+  animation: season-puff-flake 1.6s ease-out forwards;
+}
+
+@keyframes season-puff-star {
+  0% {
+    scale: 0.2;
+    rotate: -40deg;
+  }
+  30% {
+    scale: 1.3;
+    rotate: 10deg;
+  }
+  45% {
+    scale: 1;
+    rotate: 0deg;
+  }
+  100% {
+    translate: -50% -350%;
+    opacity: 0;
+  }
+}
+
+.theme-christmas [data-slot="season-puff"][data-kind="star"] {
+  width: 1.25rem;
+  height: 1.25rem;
+  background-color: var(--season-glint);
+  mask: var(--season-star-image) center / contain no-repeat;
+  animation: season-puff-star 1s ease-out forwards;
+}
+
+/* A present hops up, lands with a squash and fades. */
+@keyframes season-puff-gift {
+  0% {
+    scale: 0.4;
+    opacity: 0;
+  }
+  15% {
+    scale: 1;
+    opacity: 1;
+  }
+  20% {
+    translate: -50% -180%;
+    rotate: -12deg;
+  }
+  45% {
+    translate: -50% -220%;
+    rotate: 8deg;
+  }
+  75% {
+    translate: -50% -60%;
+    rotate: 0deg;
+    scale: 1.1 0.9;
+  }
+  100% {
+    translate: -50% -60%;
+    scale: 1;
+    opacity: 0;
+  }
+}
+
+.theme-christmas [data-slot="season-puff"][data-kind="gift"] {
+  width: 1.5rem;
+  height: 1.5rem;
+  background: var(--season-gift-image) center / contain no-repeat;
+  animation: season-puff-gift 1.2s ease-out forwards;
+}
+
+/* "Ho ho ho!" in the brand red, haloed in the ground color so it reads over anything. */
+@keyframes season-puff-hoho {
+  0% {
+    scale: 0.3;
+    rotate: -8deg;
+    opacity: 0;
+  }
+  25% {
+    scale: 1.15;
+    rotate: 3deg;
+    opacity: 1;
+  }
+  40% {
+    scale: 1;
+    rotate: 0deg;
+  }
+  100% {
+    translate: -50% -260%;
+    opacity: 0;
+  }
+}
+
+.theme-christmas [data-slot="season-puff"][data-kind="hoho"] {
+  font-family: var(--font-display);
+  font-weight: 700;
+  text-transform: uppercase;
+  font-size: var(--text-lg, 1.125rem);
+  line-height: 1;
+  letter-spacing: 0.05em;
+  color: var(--primary);
+  white-space: nowrap;
+  text-shadow:
+    0 0 0.15rem var(--background),
+    0 0 0.15rem var(--background);
+  animation: season-puff-hoho 1.3s ease-out forwards;
+}
+
+/* ---- Tricks in the UI -------------------------------------------------------------------------------------------
+   A trick's transformed box never reaches below its element's own box or towards either inline side: rotations turn
+   about the center at a scale of at most 1 / (cos θ + sin θ), reached while the rotation is still 0 and released only
+   once it is back at 0; moves go up only and squashes are at most 1. So a trick inside a scrolling table, rail or
+   nav never adds scrollable overflow or flashes a scrollbar. Hero, item and NPC art picks one of five by data-trick.
+   The trigger is the art's parent box, which never moves (through a display: contents picture, which takes no
+   hover of its own): hovering the moving art itself would lose the hover as it shrinks or hops away from a pointer
+   near its edge and start the trick over at every move. */
+
+/* A Santa hat lands on the art as it hops: a border image (an outset is ink overflow, so no layout moves). */
+@keyframes season-trick-hop {
+  0%,
+  100% {
+    translate: 0 0;
+    scale: 1;
+  }
+  40% {
+    translate: 0 -0.4rem;
+    scale: 1;
+  }
+  70% {
+    translate: 0 0;
+    scale: 1 0.88;
+  }
+  85% {
+    scale: 1;
+  }
+}
+
+.theme-christmas :hover > img[data-trick="0"],
+.theme-christmas :hover > picture > img[data-trick="0"] {
+  border-image: var(--season-hat-image) 100% 0 0 100% / 1.25rem 0 0 1.5rem / 1rem 0 0 0.5rem stretch;
+  transform-origin: 50% 100%;
+  animation: season-trick-hop 0.55s ease-out;
+}
+
+.theme-christmas :hover > img[data-trick="0"]:dir(rtl),
+.theme-christmas :hover > picture > img[data-trick="0"]:dir(rtl) {
+  border-image: var(--season-hat-image-rtl) 100% 100% 0 0 / 1.25rem 1.5rem 0 0 / 1rem 0.5rem 0 0 stretch;
+}
+
+/* A bell ringing. */
+@keyframes season-trick-jingle {
+  0% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  10% {
+    rotate: 0deg;
+    scale: 0.84;
+  }
+  25% {
+    rotate: 12deg;
+  }
+  40% {
+    rotate: -9deg;
+  }
+  55% {
+    rotate: 6deg;
+  }
+  70% {
+    rotate: -3deg;
+  }
+  85% {
+    rotate: 0deg;
+    scale: 0.84;
+  }
+  100% {
+    rotate: 0deg;
+    scale: 1;
+  }
+}
+
+.theme-christmas :hover > img[data-trick="1"],
+.theme-christmas :hover > picture > img[data-trick="1"] {
+  animation: season-trick-jingle 0.7s ease-out;
+}
+
+/* A snow globe shaken. */
+@keyframes season-trick-shake {
+  0% {
+    scale: 1;
+  }
+  10% {
+    rotate: 0deg;
+    scale: 0.9;
+  }
+  20% {
+    rotate: -5deg;
+  }
+  35% {
+    rotate: 5deg;
+  }
+  50% {
+    rotate: -4deg;
+  }
+  65% {
+    rotate: 4deg;
+  }
+  80% {
+    rotate: 0deg;
+    scale: 0.9;
+  }
+  100% {
+    scale: 1;
+  }
+}
+
+.theme-christmas :hover > img[data-trick="2"],
+.theme-christmas :hover > picture > img[data-trick="2"] {
+  animation: season-trick-shake 0.5s linear;
+}
+
+/* A snowflake twirl: a full turn at 0.7, under 1 / (cos 45° + sin 45°). */
+@keyframes season-trick-twirl {
+  0% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  15% {
+    rotate: 0deg;
+    scale: 0.7;
+  }
+  85% {
+    rotate: 360deg;
+    scale: 0.7;
+  }
+  100% {
+    rotate: 360deg;
+    scale: 1;
+  }
+}
+
+.theme-christmas :hover > img[data-trick="3"],
+.theme-christmas :hover > picture > img[data-trick="3"] {
+  animation: season-trick-twirl 0.8s ease-in-out;
+}
+
+/* A present wobbling on its base. */
+@keyframes season-trick-wobble {
+  20% {
+    scale: 1 0.82;
+  }
+  45% {
+    scale: 0.88 1;
+  }
+  70% {
+    scale: 1 0.94;
+  }
+  100% {
+    scale: 1;
+  }
+}
+
+.theme-christmas :hover > img[data-trick="4"],
+.theme-christmas :hover > picture > img[data-trick="4"] {
+  transform-origin: 50% 100%;
+  animation: season-trick-wobble 0.55s ease-out;
+}
+
+/* The sidebar's icons ring like bells, and the logo's Santa hat swings. */
+.theme-christmas [data-slot="side-nav-item"]:hover > svg {
+  animation: season-trick-jingle 0.6s ease-out;
+}
+
+.theme-christmas [data-slot="side-nav-brand"]:hover [data-slot="brand-logo-season"] {
+  animation: season-trick-jingle 0.7s ease-out;
+}
+
+/* A link card's picture bobs up. The scale steps to 0.95 before the tilt starts and back after it ends, so the tilted
+   box stays inside the element's own (a straight line from 1 to 0.9 would overshoot the bound by a hair at 1.5°). */
+@keyframes season-bob {
+  15% {
+    rotate: 0deg;
+    scale: 0.95;
+  }
+  50% {
+    translate: 0 -0.25rem;
+    rotate: -6deg;
+    scale: 0.9;
+  }
+  85% {
+    rotate: 0deg;
+    scale: 0.95;
+  }
+}
+
+.theme-christmas [data-slot="link-card-media"]:hover,
+.theme-christmas :hover > [data-slot="link-card-media"] {
+  animation: season-bob 0.6s ease-out;
+}
+
+/* ---- Static snow on the chrome ---------------------------------------------------------------------------------- */
+
+/* A cap of snow resting on the page title's first capital (tuned on Barlow Condensed 700 caps, leading-none, at 30,
+   36, 48 and 72px). It hangs on the title's inline text, which starts at the first glyph however the title is
+   aligned or wrapped; the cap's body rests on the letter and its drips overlap the letter's top by a hair, which
+   leaves the title fully readable. */
+.theme-christmas [data-slot="page-header-title-text"] {
+  position: relative;
+}
+
+.theme-christmas [data-slot="page-header-title-text"]::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0.16em;
+  inset-inline-start: -0.05em;
+  width: 0.7em;
+  height: 0.2em;
+  background-color: var(--season-cap);
+  mask: var(--season-cap-image) center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+
+/* A ledge of snow along the top of the sidebar, clear of the logo and its focus ring, and along the top of the app
+   bar on phones. */
+.theme-christmas [data-slot="side-nav-shell"]::before,
+.theme-christmas [data-slot="side-nav-drawer"]::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  z-index: 1;
+  height: 0.5rem;
+  background-color: var(--season-ledge);
+  mask: var(--season-ledge-image) 0 0 / 6rem 0.5rem repeat-x;
+  pointer-events: none;
+}
+
+.theme-christmas [data-slot="side-nav-drawer"]::before {
+  height: 0.375rem;
+  mask-size: 4.5rem 0.375rem;
+}
+
+/* ---- Reduced motion, the motion switch and forced colors --------------------------------------------------------
+   base.css collapses every other animation (0.01ms, one iteration, no fill), which leaves a still night: the stars at
+   full strength, still snow, every bulb lit, the ledges, the title cap and the logo. The front layer moves by nature,
+   so it is not drawn; the app makes no puffs either. */
+@media (prefers-reduced-motion: reduce) {
+  .theme-christmas [data-slot="season-flock"] {
+    display: none;
+  }
+}
+
+/* The sidebar's "Snow and lights" switch, off: the same still night (the head script sets the attribute from the
+   preferences cookie before the first paint). The idle scene does not start either (app/LiveSeasonSky). The depths
+   of the sky and the second set of bulbs pick their rules in :where(), so this one outranks them. */
+html[data-season-motion="off"] [data-slot="season-flock"] {
+  display: none;
+}
+
+html.theme-christmas[data-season-motion="off"] :is([data-slot="season-sky"], [data-slot="season-garland"]) > * {
+  animation: none;
+}
+
+/* Forced colors paint every masked layer as a Canvas-colored blob and leave a background image in full color, and
+   decoration has no place in a palette the visitor chose: none of it is drawn. */
+@media (forced-colors: active) {
+  [data-slot="season-sky"],
+  [data-slot="season-flock"],
+  [data-slot="season-garland"] {
+    display: none;
+  }
+
+  .theme-christmas [data-slot="page-header-title-text"]::before,
+  .theme-christmas [data-slot="side-nav-shell"]::before,
+  .theme-christmas [data-slot="side-nav-drawer"]::before {
+    content: none;
+  }
+}

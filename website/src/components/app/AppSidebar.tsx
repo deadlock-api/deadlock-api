@@ -1,6 +1,7 @@
 import { useLocation } from "@tanstack/react-router";
 import { Code } from "lucide-react";
 
+import { SeasonMotionSwitch } from "~/components/app/SeasonMotionSwitch";
 import { SocialLinks } from "~/components/domain/brand/BrandIcons";
 import { SmartLink } from "~/components/domain/navigation/SmartLink";
 import { AiSearch } from "~/components/features/ai-search/AiSearch";
@@ -11,9 +12,12 @@ import {
   SideNavHeader,
   SideNavShell,
 } from "~/components/patterns/navigation/SideNavShell";
+import { SeasonOnly } from "~/components/patterns/page/SeasonScene";
+import { Stack } from "~/components/ui/stack";
 import { useRecapOpen } from "~/hooks/useRecapOpen";
 import { TRACKER_DEMO_PATH, useTrackerHome } from "~/hooks/useTrackerHome";
 import { API_ORIGIN } from "~/lib/constants";
+import { SEASONAL_THEMES } from "~/lib/season";
 import { bottomNavLinks, type NavLink, navGroups, topLinks, yearRecapLink } from "~/lib/site-nav";
 
 function isActive(pathname: string, to: string) {
@@ -53,13 +57,29 @@ function SidebarContent() {
       <SideNavHeader>
         <SideNavBrand asChild>
           <SmartLink href="/">
+            {/* Both marks are in the markup and the theme shows one (season.css), so a season set by the visitor's own
+                date never re-renders the sidebar. The seasonal ones are lazy: a hidden one is never fetched. */}
             <img
+              data-slot="brand-logo"
               src="https://deadlock-api.com/favicon.webp"
               alt="Deadlock API Logo"
               width={32}
               height={32}
               className="aspect-square object-contain"
             />
+            {SEASONAL_THEMES.map((theme) => (
+              <img
+                key={theme.id}
+                data-slot="brand-logo-season"
+                data-season={theme.id}
+                src={theme.logo}
+                alt="Deadlock API Logo"
+                width={32}
+                height={32}
+                loading="lazy"
+                className="aspect-square object-contain"
+              />
+            ))}
             <span className="truncate">Deadlock API</span>
           </SmartLink>
         </SideNavBrand>
@@ -96,7 +116,13 @@ function SidebarContent() {
       </SideNav>
 
       <SideNavFooter>
-        <SocialLinks />
+        <Stack gap={2}>
+          {/* Shown only in a seasonal theme, from the first paint; stops its motion (WCAG 2.2.2). */}
+          <SeasonOnly className="px-2 pt-1">
+            <SeasonMotionSwitch />
+          </SeasonOnly>
+          <SocialLinks />
+        </Stack>
       </SideNavFooter>
     </>
   );

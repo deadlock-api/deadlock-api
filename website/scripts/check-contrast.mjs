@@ -81,12 +81,30 @@ function parseColor(value) {
   return null;
 }
 
-function tokenColor(vars, token) {
-  let value = vars.get(`--${token}`);
-  for (let ref = value && VAR_REFERENCE.exec(value); ref; ref = value && VAR_REFERENCE.exec(value)) {
-    value = vars.get(ref[1]) ?? ref[2];
+// `color-mix(in srgb, A P%, B)`, the form the seasonal tokens use, mixed the way the browser does (premultiplied).
+const COLOR_MIX = /^color-mix\(\s*in srgb\s*,\s*(.+?)\s+(\d+(?:\.\d+)?)%\s*,\s*(.+?)\s*\)$/;
+
+function resolveColor(vars, raw) {
+  const value = raw?.trim();
+  if (!value) return null;
+  const ref = VAR_REFERENCE.exec(value);
+  if (ref) return resolveColor(vars, vars.get(ref[1]) ?? ref[2]);
+  if (value === "transparent") return { rgb: [0, 0, 0], alpha: 0, clipped: false };
+  const mix = COLOR_MIX.exec(value);
+  if (mix) {
+    const [a, b] = [resolveColor(vars, mix[1]), resolveColor(vars, mix[3])];
+    if (!a || !b) return null;
+    const p = Number(mix[2]) / 100;
+    const alpha = a.alpha * p + b.alpha * (1 - p);
+    const rgb = a.rgb.map((c, i) => (alpha ? (c * a.alpha * p + b.rgb[i] * b.alpha * (1 - p)) / alpha : 0));
+    return { rgb, alpha, clipped: a.clipped || b.clipped };
   }
-  const color = value && parseColor(value);
+  return parseColor(value);
+}
+
+function tokenColor(vars, token) {
+  const value = vars.get(`--${token}`);
+  const color = resolveColor(vars, value);
   if (!color) throw new Error(`cannot resolve --${token} (${value ?? "undefined"})`);
   return color;
 }
@@ -247,6 +265,21 @@ for (const tone of ["positive", "negative"]) variant("on-heat-muted", `${tone}/4
 // The syntax colors of a CodeEditor, text on a text control (input/30) over the page and over the card.
 for (const kind of ["keyword", "string", "number", "type", "comment"]) {
   for (const surface of ["input/30 over background", "input/30 over card"]) variant(`syntax-${kind}`, surface);
+}
+// A seasonal theme's sky (SeasonSky) is behind the flat, transparent AppFrame, so text sits on each of its layers: the
+// stars, three depths of snow, the idle moon (disc, rim and glow) and the sleigh's stardust. Off the season they are
+// transparent and these pairs measure the ground itself.
+for (const layer of [
+  "season-star",
+  "season-snow-far",
+  "season-snow-near",
+  "season-snow-flakes",
+  "season-moon",
+  "season-moon-rim",
+  "season-moon-glow",
+  "season-trail",
+]) {
+  for (const text of ["foreground", "muted-foreground"]) variant(text, `${layer} over background`);
 }
 // A highlighted tier list tile: its reading stays readable on the brand tint.
 variant("muted-foreground", "primary/15 over card");

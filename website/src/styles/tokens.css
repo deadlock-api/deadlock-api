@@ -54,6 +54,29 @@
   /* The current sidebar item's label: 15px. Dark ink on the brand red reads smaller than light text on graphite at
      the same size (irradiation), so it takes one pixel more to look the size of its neighbours. */
   --type-nav-current: 0.9375rem;
+
+  /* The Christmas theme (.theme-christmas): the ink surfaces shifted to evergreen (OKLCH hue 162) at the same
+     lightness, so every contrast pair of the default theme still holds; the brand red stays and is the Christmas
+     red. */
+  /* The ground: ink-950's OKLCH L 0.158. */
+  --pine-950: #080f0b;
+  /* Card, popover, sidebar: 0.006 L under ink-900, so positive on positive/20 keeps 4.59. */
+  --pine-900: #0b1510;
+  /* The card under the 2% white of --subtle, opaque: the table stripe. */
+  --pine-880: #101a15;
+  --pine-850: #16221c;
+  --pine-800: #18241e;
+  --pine-700: #1f2f27;
+  /* The brand red at 10% over pine-900, opaque: the table's result row. */
+  --pine-red-950: #231a17;
+  /* Seasonal decoration: snow (flakes, fur, ledges, the title cap), gold (bulbs, stars, stardust), holly (a bulb; the
+     light string's wire and the browser's theme color), frost (a bulb) and the idle moon. */
+  --snow-50: #f4f8fb;
+  --gold-300: #ffd27a;
+  --holly-400: #45c486;
+  --holly-700: #1d6b47;
+  --frost-200: #bfe3f5;
+  --moon-100: #fff4dc;
 }
 
 /* Tier 2: semantic tokens. What a color is for. */
@@ -249,6 +272,108 @@
   /* The brand rule down the leading edge of a table's current row: a mark that is not only a fill. Physical (a shadow
      has no logical form); the table marks the first cell, which is at the start in either direction only in LTR. */
   --shadow-current-start: inset 2px 0 0 0 var(--primary);
+}
+
+/* Seasonal decoration (patterns/page/SeasonScene, the page title's cap, the sidebar's ledge). Off by default; a
+   seasonal theme turns it on and names its colors and images. */
+:root {
+  --season-display: none;
+  --season-star: transparent;
+  --season-snow-far: transparent;
+  --season-snow-near: transparent;
+  --season-snow-flakes: transparent;
+  --season-gust: transparent;
+  --season-wire: transparent;
+  --season-bulb-1: transparent;
+  --season-bulb-2: transparent;
+  --season-bulb-3: transparent;
+  --season-bulb-4: transparent;
+  --season-ledge: transparent;
+  --season-cap: transparent;
+  --season-moon: transparent;
+  --season-moon-rim: transparent;
+  --season-moon-glow: transparent;
+  --season-silhouette: transparent;
+  --season-trail: transparent;
+  --season-bright: transparent;
+  --season-glint: transparent;
+  --season-selection: transparent;
+  --season-stars-image: none;
+  --season-fall-far-image: none;
+  --season-fall-near-image: none;
+  --season-fall-flakes-image: none;
+  --season-flake-image: none;
+  --season-gust-image: none;
+  --season-wire-image: none;
+  --season-ledge-image: none;
+  --season-cap-image: none;
+  --season-crosser-image: none;
+  --season-trail-image: none;
+  --season-star-image: none;
+  --season-gift-image: none;
+  --season-hat-image: none;
+  --season-hat-image-rtl: none;
+}
+
+/* The Christmas theme, set on <html> by a head script (lib/season.ts) from the visitor's own date, December 20th to
+   26th. A token swap only: the surfaces turn evergreen at equal lightness and the decoration comes on. The brand red,
+   the text inks, --control-border and every data color (positive, negative, warning, info, chart-*, compare-*,
+   series, tiers, items, lanes, stage, live-map, syntax) stay as they are. Everything behind the page (stars, snow,
+   flakes, the idle moon and the sleigh's stardust) stays at relative luminance 0.040 or under over the ground, so
+   muted text on it keeps 4.5:1 (scripts/check-contrast.mjs measures each). */
+.theme-christmas {
+  --background: var(--pine-950);
+  --card: var(--pine-900);
+  --popover: var(--pine-900);
+  --secondary: var(--pine-850);
+  --muted: var(--pine-850);
+  --accent: var(--pine-800);
+  --table-stripe: var(--pine-880);
+  --table-total: var(--pine-red-950);
+  --border: var(--pine-700);
+  --input: var(--pine-700);
+  --chart-grid: var(--pine-700);
+  --sidebar: var(--pine-900);
+  --sidebar-accent: var(--pine-800);
+  --sidebar-border: var(--pine-700);
+
+  --season-display: block;
+  --season-star: color-mix(in srgb, var(--gold-300) 20%, transparent);
+  --season-snow-far: color-mix(in srgb, var(--snow-50) 14%, transparent);
+  --season-snow-near: color-mix(in srgb, var(--snow-50) 18%, transparent);
+  --season-snow-flakes: color-mix(in srgb, var(--snow-50) 18%, transparent);
+  --season-gust: color-mix(in srgb, var(--snow-50) 60%, transparent);
+  --season-wire: var(--holly-700);
+  --season-bulb-1: var(--red-500);
+  --season-bulb-2: var(--gold-300);
+  --season-bulb-3: var(--holly-400);
+  --season-bulb-4: var(--frost-200);
+  --season-ledge: color-mix(in srgb, var(--snow-50) 55%, transparent);
+  --season-cap: var(--snow-50);
+  /* The idle moon is behind the page too, so it is a dim disc under the ceiling, with a crisp rim and a soft glow. */
+  --season-moon: color-mix(in srgb, var(--moon-100) 12%, var(--pine-950));
+  --season-moon-rim: color-mix(in srgb, var(--moon-100) 18%, var(--pine-950));
+  --season-moon-glow: color-mix(in srgb, var(--moon-100) 8%, transparent);
+  --season-silhouette: var(--pine-950);
+  --season-trail: color-mix(in srgb, var(--gold-300) 20%, transparent);
+  --season-bright: var(--snow-50);
+  --season-glint: var(--gold-300);
+  --season-selection: color-mix(in srgb, var(--primary) 30%, transparent);
+  --season-stars-image: url("/season/stars.svg");
+  --season-fall-far-image: url("/season/snow-far.svg");
+  --season-fall-near-image: url("/season/snow-near.svg");
+  --season-fall-flakes-image: url("/season/snow-flakes.svg");
+  --season-flake-image: url("/season/snowflake.svg");
+  --season-gust-image: url("/season/gust.svg");
+  --season-wire-image: url("/season/light-wire.svg");
+  --season-ledge-image: url("/season/snow-ledge.svg");
+  --season-cap-image: url("/season/snowcap.svg");
+  --season-crosser-image: url("/season/sleigh.svg");
+  --season-trail-image: url("/season/stardust.svg");
+  --season-star-image: url("/season/star.svg");
+  --season-gift-image: url("/season/gift.svg");
+  --season-hat-image: url("/season/hat.svg");
+  --season-hat-image-rtl: url("/season/hat-rtl.svg");
 }
 
 /* Tier 3: the Tailwind theme. Every entry here becomes a utility. */

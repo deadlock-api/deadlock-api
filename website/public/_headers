@@ -15,6 +15,9 @@
 /logo/*
   Cache-Control: public, max-age=86400
 
+/season/*
+  Cache-Control: public, max-age=86400
+
 /*.woff2
   Cache-Control: public, max-age=31536000, immutable
 

@@ -13,10 +13,13 @@ import { ApiErrorFallback } from "~/components/app/ApiErrorFallback";
 import { AppSidebar, MobileMenuButton } from "~/components/app/AppSidebar";
 import { Breadcrumbs } from "~/components/app/Breadcrumbs";
 import { FindOnPage } from "~/components/app/FindOnPage";
+import { LiveSeasonFlock } from "~/components/app/LiveSeasonFlock";
+import { LiveSeasonSky } from "~/components/app/LiveSeasonSky";
 import { PendingNavigation } from "~/components/app/PendingNavigation";
 import { ThemeProvider } from "~/components/app/ThemeProvider";
 import { FeedbackWidget } from "~/components/features/annotate/FeedbackWidget";
 import { AppBody, AppFrame } from "~/components/patterns/page/AppFrame";
+import { SeasonGarland } from "~/components/patterns/page/SeasonScene";
 import { SkipLink } from "~/components/ui/skip-link";
 import { Toaster } from "~/components/ui/sonner";
 import { Stack } from "~/components/ui/stack";
@@ -27,6 +30,7 @@ import { installChunkReloadHandlers, isChunkLoadError, reloadOnceForStaleChunk }
 import { runWhenIdle } from "~/lib/idle";
 import { readPreferences } from "~/lib/preferences.isomorphic";
 import { catchPrefetch, ensureCached } from "~/lib/prefetch-safe";
+import { seasonScript } from "~/lib/season";
 import { seo } from "~/lib/seo";
 import type { RouterContext } from "~/router";
 
@@ -244,7 +248,9 @@ function RootComponent() {
               <AppSidebar />
               <main id="main-content" className="min-w-0 flex-1 overflow-x-clip md:ps-64">
                 <MobileMenuButton />
+                <LiveSeasonSky />
                 <AppFrame>
+                  <SeasonGarland />
                   <Stack gap={4} className="flex-1">
                     <Breadcrumbs />
                     <PendingNavigation className="flex flex-1 flex-col">
@@ -265,6 +271,7 @@ function RootComponent() {
                     </PendingNavigation>
                   </Stack>
                 </AppFrame>
+                <LiveSeasonFlock />
               </main>
             </div>
             {/* Keep notification actions clear of the fixed feedback launcher. */}
@@ -283,6 +290,9 @@ function RootDocument({ children, bare = false }: { children: React.ReactNode; b
     <html lang="en" suppressHydrationWarning>
       <head>
         <HeadContent />
+        {/* The seasonal theme, by the visitor's own date, before the body paints. A stream overlay keeps its viewer's
+            look in every season. */}
+        {!bare && <script dangerouslySetInnerHTML={{ __html: seasonScript() }} />}
       </head>
       <AppBody variant={bare ? "bare" : "page"}>
         {children}
