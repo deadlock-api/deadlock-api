@@ -1,4 +1,4 @@
-import type { AnalyticsApiItemStatsRequest, ItemStats, ItemWpaStats, WpaGrade } from "deadlock_api_client";
+import type { AnalyticsApiItemStatsRequest, ItemStats, ItemWpaStats } from "deadlock_api_client";
 import {
   CheckIcon,
   CircleAlertIcon,
@@ -25,6 +25,7 @@ import {
 } from "react";
 
 import { ItemCell } from "~/components/domain/assets/ItemCell";
+import { WpaDetails } from "~/components/domain/assets/WpaDetails";
 import { ITEM_SLOTS, ItemSlotSelector } from "~/components/domain/selectors/ItemSlotSelector";
 import {
   ItemTierSelector,
@@ -64,6 +65,7 @@ import { useHydrated } from "~/hooks/useHydrated";
 import { findKey } from "~/lib/find-keys";
 import { formatPercent } from "~/lib/format";
 import { itemKeptRate, itemTierTotals, itemVsTier, type ItemVsTier } from "~/lib/item-table-trends";
+import { formatPp, WPA_GRADE_NAMES, wpaBarScale, wpaSignificant } from "~/lib/item-wpa";
 import { formatStatValue } from "~/lib/stat-format";
 import { wilsonScoreInterval } from "~/lib/wilson";
 import type { SlimUpgrade } from "~/queries/asset-queries";
@@ -316,30 +318,6 @@ function ConfidenceTierBadge({ row }: { row: DisplayItemStats }) {
   );
 }
 
-const WPA_GRADE_NAMES: Record<WpaGrade, string> = {
-  clearly_better: "Clearly helps",
-  better: "Likely helps",
-  unclear: "Unclear",
-  worse: "Likely hurts",
-  clearly_worse: "Clearly hurts",
-};
-
-function formatPp(value: number) {
-  return `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${Math.abs(value).toFixed(1)} pp`;
-}
-
-/**
- * The bar scale of the WPA column: the 95th percentile of the interval ends, in whole pp, so a few rare items with very
- * wide intervals run off the edge instead of flattening every other band.
- */
-function wpaScale(rows: readonly { wpa?: ItemWpaStats }[] | undefined): number {
-  const ends = (rows ?? [])
-    .flatMap((row) => (row.wpa ? [Math.abs(row.wpa.wpa_low), Math.abs(row.wpa.wpa_high)] : []))
-    .sort((a, b) => a - b);
-  if (ends.length === 0) return 1;
-  return Math.max(1, Math.ceil(ends[Math.min(ends.length - 1, Math.floor(ends.length * 0.95))]));
-}
-
 /**
  * An item's WPA: the band is its range on the column's shared scale, the dot the value, the tick zero. Colored where the
  * range leaves out zero; the tooltip gives the grade, range and purchases.
@@ -351,20 +329,9 @@ function WpaCell({ wpa, state, scale }: { wpa: ItemWpaStats | undefined; state: 
   if (!wpa) return <NoValue label="Too few purchases" />;
   const grade = WPA_GRADE_NAMES[wpa.grade];
   const range = `${formatPp(wpa.wpa_low)} to ${formatPp(wpa.wpa_high)}`;
-  const significant = wpa.grade !== "unclear";
+  const significant = wpaSignificant(wpa);
   return (
-    <Tooltip
-      content={
-        <>
-          <TooltipHeader title={grade} subtitle="Win probability added" />
-          <TooltipStats>
-            <TooltipStat label="WPA" value={formatPp(wpa.wpa)} />
-            <TooltipStat label="Range" value={range} />
-            <TooltipStat label="Purchases" value={wpa.purchases.toLocaleString("en-US")} />
-          </TooltipStats>
-        </>
-      }
-    >
+    <Tooltip content={<WpaDetails wpa={wpa} />}>
       <TooltipTarget display="block" aria-label={`WPA ${formatPp(wpa.wpa)}, range ${range}, ${grade}`}>
         <Stack gap={1}>
           <DivergingBar
@@ -656,7 +623,7 @@ export function ItemStatsTable({
     rowWinRateFloor !== winRateFloor;
 
   // One scale for every row, from all of them, so a filter or search does not rescale the bands.
-  const wpaBarScale = useMemo(() => wpaScale(data), [data]);
+  const wpaScale = useMemo(() => wpaBarScale(data?.map((row) => row.wpa) ?? []), [data]);
 
   const processedData = useMemo(() => {
     if (!data) return [];
@@ -951,7 +918,7 @@ export function ItemStatsTable({
                     isIncluded={includeItems.has(row.item_id)}
                     isExcluded={excludeItems.has(row.item_id)}
                     wpaState={wpaState}
-                    wpaScale={wpaBarScale}
+                    wpaScale={wpaScale}
                     prevStatsMap={prevStatsMap}
                     onItemInclude={toggleInclude}
                     onItemExclude={toggleExclude}

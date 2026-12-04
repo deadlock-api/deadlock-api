@@ -15,13 +15,27 @@ import {
   RankedEntityMetric,
   RankedEntityRow,
 } from "~/components/domain/assets/RankedEntityList";
+import { WpaDetails } from "~/components/domain/assets/WpaDetails";
 import { Inline } from "~/components/ui/stack";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/ui/table";
+import { Tooltip, TooltipTarget } from "~/components/ui/tooltip";
+import { formatPp } from "~/lib/item-wpa";
 import { toneOf } from "~/lib/tone";
 import { itemUpgradesQueryOptions } from "~/queries/asset-queries";
 import { ranksQueryOptions } from "~/queries/ranks-query";
 
 const HERO_IDS = [1, 2, 3, 4];
+const SAMPLE_WPA = {
+  item_id: 0,
+  bucket: 0,
+  wpa: 1.6,
+  wpa_low: 0.9,
+  wpa_high: 2.3,
+  standard_error: 0.3,
+  grade: "clearly_better",
+  purchases: 48_853,
+  effective_purchases: 21_400,
+} as const;
 const RANKED_HEROES = [
   { heroId: 1, winRate: 0.542, usage: 0.31 },
   { heroId: 2, winRate: 0.531, usage: 0.12 },
@@ -294,6 +308,16 @@ export function Round3DomainAssets() {
           ))}
           <AbilityLevelMark level={12} abilitySlot={0} />
         </Inline>
+      </Specimen>
+
+      <Specimen
+        name="WpaDetails"
+        source="domain/assets/WpaDetails"
+        note="What stands behind an item's win probability added, as the body of its tooltip: the grade in words, the range and the purchases. The item table's WPA cells and the hero page's top items open it."
+      >
+        <Tooltip content={<WpaDetails wpa={SAMPLE_WPA} />}>
+          <TooltipTarget underline="dashed">{formatPp(SAMPLE_WPA.wpa)}</TooltipTarget>
+        </Tooltip>
       </Specimen>
     </>
   );

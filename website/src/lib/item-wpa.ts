@@ -1,4 +1,4 @@
-import type { AnalyticsApiItemWpaStatsRequest } from "deadlock_api_client";
+import type { AnalyticsApiItemWpaStatsRequest, ItemWpaStats, WpaGrade } from "deadlock_api_client";
 
 import type { GameMode, MatchMode } from "~/lib/game-mode";
 import { MAX_BADGE } from "~/lib/rank-utils";
@@ -61,4 +61,35 @@ export function itemWpaRequest(filters: ItemWpaFilters, nowS: number = Date.now(
       maxBoughtAtS: filters.maxBoughtAtS,
     },
   };
+}
+
+/** A WPA grade in words: how clearly the item helps or hurts. */
+export const WPA_GRADE_NAMES: Record<WpaGrade, string> = {
+  clearly_better: "Clearly helps",
+  better: "Likely helps",
+  unclear: "Unclear",
+  worse: "Likely hurts",
+  clearly_worse: "Clearly hurts",
+};
+
+/** Percentage points with a sign: "+1.5 pp", "\u22120.4 pp". */
+export function formatPp(value: number): string {
+  return `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${Math.abs(value).toFixed(1)} pp`;
+}
+
+/** Whether the WPA's interval leaves out zero. */
+export function wpaSignificant(wpa: ItemWpaStats): boolean {
+  return wpa.grade !== "unclear";
+}
+
+/**
+ * The bar scale for a set of WPA intervals, in whole pp: the 95th percentile of their ends, so a few rare items with very
+ * wide intervals run off the edge instead of flattening every other band.
+ */
+export function wpaBarScale(rows: Iterable<ItemWpaStats | undefined>): number {
+  const ends = [...rows]
+    .flatMap((wpa) => (wpa ? [Math.abs(wpa.wpa_low), Math.abs(wpa.wpa_high)] : []))
+    .sort((a, b) => a - b);
+  if (ends.length === 0) return 1;
+  return Math.max(1, Math.ceil(ends[Math.min(ends.length - 1, Math.floor(ends.length * 0.95))]));
 }

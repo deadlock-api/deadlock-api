@@ -24,7 +24,7 @@ import { HeroMatchupDetailsStatsTable } from "~/components/features/heroes/HeroM
 import { HeroMatchupSummary } from "~/components/features/heroes/HeroMatchupSummary";
 import { HeroPreRelease } from "~/components/features/heroes/HeroPreRelease";
 import { HeroTopBuilds, TOP_BUILDS_MIN_MATCHES, topBuildIds } from "~/components/features/heroes/HeroTopBuilds";
-import { HeroTopItems } from "~/components/features/heroes/HeroTopItems";
+import { heroItemWpaRequest, HeroTopItems } from "~/components/features/heroes/HeroTopItems";
 import { ChartLoading } from "~/components/patterns/charts/ChartStates";
 import { LinkCard } from "~/components/patterns/content/LinkCard";
 import { PageShell } from "~/components/patterns/page/PageShell";
@@ -79,6 +79,7 @@ import {
 import { heroStatsQueryOptions } from "~/queries/hero-stats-query";
 import { heroSwapStatsQueryOptions } from "~/queries/hero-swap-stats-query";
 import { itemStatsQueryOptions } from "~/queries/item-stats-query";
+import { itemWpaStatsQueryOptions } from "~/queries/item-wpa-query";
 import { ranksQueryOptions } from "~/queries/ranks-query";
 
 const HeroWinRateByDuration = lazy(() =>
@@ -259,6 +260,11 @@ export const Route = createFileRoute("/analytics/heroes/$heroName")({
       const ids = rows ? topBuildIds(rows) : [];
       return ids.length > 0 ? prefetchCached(queryClient, heroBuildMetaQueryOptions(hero.id, ids)) : undefined;
     });
+    const heroItemWpa = heroItemWpaRequest(currentItemStatsParams(lists, preferences.dateFilter), hero.id);
+    const heroItemWpaPrefetch =
+      heroItemWpa.status === "ready"
+        ? prefetchCached(queryClient, itemWpaStatsQueryOptions(heroItemWpa.request))
+        : Promise.resolve(undefined);
     const [stats, ranks, , , , matchups] = await Promise.all([
       statsPrefetch,
       prefetchCached(queryClient, ranksQueryOptions),
@@ -273,6 +279,8 @@ export const Route = createFileRoute("/analytics/heroes/$heroName")({
       prefetchCached(queryClient, heroSwapStatsQueryOptions(currentBanParams(lists, preferences.dateFilter))),
       skillOrderPrefetch,
       buildsPrefetch,
+      // The top items' WPA; the page does not wait long for it, the panel then fills it in the browser.
+      Promise.race([heroItemWpaPrefetch, new Promise((resolve) => setTimeout(resolve, 3000))]),
     ]);
     const cardImage = hero.images.hero_card_critical_webp ?? hero.images.icon_hero_card_webp ?? null;
     const summary = summarizeHeroStats(requireOnServer(stats, "Hero stats"), hero.id);
