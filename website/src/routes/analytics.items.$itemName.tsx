@@ -7,10 +7,12 @@ import { lazy, Suspense, useMemo } from "react";
 import { EntityNotFound } from "~/components/app/EntityNotFound";
 import { ITEM_SLOT_COLOR } from "~/components/domain/assets/item-slot-color";
 import { ItemImage } from "~/components/domain/assets/ItemImage";
+import { WpaDetails } from "~/components/domain/assets/WpaDetails";
 import { CurrentPatchLink } from "~/components/domain/navigation/CurrentPatchLink";
 import { ItemEffectCard } from "~/components/features/items/ItemEffectCard";
 import { ItemBestHeroes, ItemPairings } from "~/components/features/items/ItemHeroBreakdown";
 import { ItemUpgradePath } from "~/components/features/items/ItemUpgradePath";
+import { ItemWpaByWinChance, itemWpaByWinChanceRequest } from "~/components/features/items/ItemWpaByWinChance";
 import { ChartLoading } from "~/components/patterns/charts/ChartStates";
 import { LinkCard } from "~/components/patterns/content/LinkCard";
 import { PageShell } from "~/components/patterns/page/PageShell";
@@ -21,6 +23,7 @@ import { ChunkErrorBoundary } from "~/components/patterns/states/ChunkErrorBound
 import { ErrorState } from "~/components/patterns/states/ErrorState";
 import { Badge } from "~/components/ui/badge";
 import { Stat, StatGroup } from "~/components/ui/stat";
+import { Tooltip, TooltipTarget } from "~/components/ui/tooltip";
 import { usePeriodLists } from "~/hooks/usePeriodLists";
 import { DEFAULT_DATE_FILTER, type DateFilterPreference } from "~/lib/date-filter-preference";
 import { findKey } from "~/lib/find-keys";
@@ -28,6 +31,7 @@ import { formatPercent } from "~/lib/format";
 import { DEFAULT_BADGES, DEFAULT_MATCH_MODE } from "~/lib/game-mode";
 import { fetchItemBestHeroes, fetchItemCohort } from "~/lib/item-hero-fns";
 import { findItemBySlug, findRenamedItem, itemSlug } from "~/lib/item-slug";
+import { formatPp, itemWpaRequest, WPA_GRADE_NAMES, WPA_MAX_WINDOW_DAYS, wpaSignificant } from "~/lib/item-wpa";
 import { defaultPeriodLabel, defaultTemporalCoverage, defaultUnixRange, type PeriodLists } from "~/lib/period";
 import { catchPrefetch, ensureCached, prefetchCached, requireOnServer } from "~/lib/prefetch-safe";
 import { rankOf } from "~/lib/rank-of";
@@ -35,7 +39,7 @@ import { DEFAULT_RANK_RANGE, rankRangeLabel } from "~/lib/rank-utils";
 import { datasetJsonLd, pageTitle, seo } from "~/lib/seo";
 import { closestNameBySlug, findByIdSegment, slugify } from "~/lib/slug";
 import { formatStatValue } from "~/lib/stat-format";
-import { toneOf } from "~/lib/tone";
+import { deltaTone, toneOf } from "~/lib/tone";
 import { cn } from "~/lib/utils";
 import {
   filterShopableItems,
@@ -45,6 +49,7 @@ import {
 } from "~/queries/asset-queries";
 import { heroStatsQueryOptions } from "~/queries/hero-stats-query";
 import { itemStatsQueryOptions } from "~/queries/item-stats-query";
+import { itemWpaStatsQueryOptions } from "~/queries/item-wpa-query";
 import { ranksQueryOptions } from "~/queries/ranks-query";
 
 const ItemWinRateOverTime = lazy(() =>
@@ -107,6 +112,26 @@ function currentHeroStatsParams(lists: PeriodLists, preference: DateFilterPrefer
   };
 }
 
+/**
+ * The WPA request of the page's defaults: the same as the items page's WPA column asks for, so both read one cache
+ * entry. `undefined` where WPA cannot answer them.
+ */
+function currentItemWpaRequest(lists: PeriodLists, preference: DateFilterPreference = DEFAULT_DATE_FILTER) {
+  const params = currentItemStatsParams(lists, preference);
+  const wpa = itemWpaRequest({
+    minUnixTimestamp: params.minUnixTimestamp,
+    maxUnixTimestamp: params.maxUnixTimestamp,
+    minAverageBadge: params.minAverageBadge,
+    maxAverageBadge: params.maxAverageBadge,
+    heroId: null,
+    enemyCount: 0,
+    itemFilterCount: 0,
+    gameMode: params.gameMode,
+    matchMode: params.matchMode,
+  });
+  return wpa.status === "ready" ? wpa : undefined;
+}
+
 function summarizeItemStats(
   rows: readonly ItemStats[] | undefined,
   heroRows: readonly AnalyticsHeroStats[] | undefined,
@@ -163,6 +188,17 @@ export const Route = createFileRoute("/analytics/items/$itemName")({
       matchMode: DEFAULT_MATCH_MODE,
       ...defaultUnixRange(lists, preferences.dateFilter),
     };
+    const wpaRequest = currentItemWpaRequest(lists, preferences.dateFilter)?.request;
+    // The WPA stat and the win chance panel; the page does not wait long for them, they then load in the browser.
+    const wpaPrefetch = wpaRequest
+      ? Promise.race([
+          Promise.all([
+            prefetchCached(queryClient, itemWpaStatsQueryOptions(wpaRequest)),
+            prefetchCached(queryClient, itemWpaStatsQueryOptions(itemWpaByWinChanceRequest(wpaRequest, item.id))),
+          ]),
+          new Promise((resolve) => setTimeout(resolve, 3000)),
+        ])
+      : undefined;
     const [stats, heroStats, ranks, , bestHeroes, cohort] = await Promise.all([
       prefetchCached(queryClient, itemStatsQueryOptions(currentItemStatsParams(lists, preferences.dateFilter))),
       prefetchCached(queryClient, heroStatsQueryOptions(currentHeroStatsParams(lists, preferences.dateFilter))),
@@ -170,6 +206,7 @@ export const Route = createFileRoute("/analytics/items/$itemName")({
       prefetchCached(queryClient, itemQueryOptions(item.id)),
       catchPrefetch(fetchItemBestHeroes({ data: breakdownRequest })),
       catchPrefetch(fetchItemCohort({ data: breakdownRequest })),
+      wpaPrefetch,
     ]);
     const summary = summarizeItemStats(
       requireOnServer(stats, "Item stats"),
@@ -237,6 +274,22 @@ function ItemDetailPage() {
   const statsQuery = useQuery(itemStatsQueryOptions(itemRequest));
   const heroStatsQuery = useQuery(heroStatsQueryOptions(heroRequest));
   const itemQuery = useQuery(itemQueryOptions(itemId));
+  const wpaWindow = currentItemWpaRequest(lists, preferences.dateFilter);
+  const wpaRequest = wpaWindow?.request;
+  const wpaQuery = useQuery({ ...itemWpaStatsQueryOptions(wpaRequest ?? {}), enabled: wpaRequest !== undefined });
+  const wpa = useMemo(() => {
+    const rows = wpaQuery.data;
+    const row = rows?.find((r) => r.item_id === itemId);
+    if (!rows || !row) return undefined;
+    return {
+      row,
+      rank: rankOf(
+        row.wpa,
+        rows.map((r) => r.wpa),
+      ),
+      itemCount: rows.length,
+    };
+  }, [wpaQuery.data, itemId]);
 
   const summary = useMemo(
     () => summarizeItemStats(statsQuery.data, heroStatsQuery.data, itemId),
@@ -289,13 +342,27 @@ function ItemDetailPage() {
         }
       >
         {summary ? (
-          <StatGroup variant="plain" className="grid-cols-2 @lg:grid-cols-4">
+          <StatGroup variant="plain" className="grid-cols-2 @lg:grid-cols-3 @3xl:grid-cols-5">
             <Stat
               data-find={findKey.stat("win_rate")}
               label="Win Rate"
               value={formatPercent(summary.winRate)}
               tone={toneOf(summary.winRate, 0.5)}
               sub={`#${summary.winRateRank} of ${summary.itemCount}`}
+            />
+            <Stat
+              label="WPA"
+              value={
+                wpa ? (
+                  <Tooltip content={<WpaDetails wpa={wpa.row} />}>
+                    <TooltipTarget underline="dashed">{formatPp(wpa.row.wpa)}</TooltipTarget>
+                  </Tooltip>
+                ) : undefined
+              }
+              tone={wpa ? (wpaSignificant(wpa.row) ? deltaTone(wpa.row.wpa) : "muted") : undefined}
+              sub={
+                wpa ? `${WPA_GRADE_NAMES[wpa.row.grade]} · #${wpa.rank} of ${wpa.itemCount}` : "win probability added"
+              }
             />
             <Stat
               data-find={findKey.stat("bought")}
@@ -347,6 +414,13 @@ function ItemDetailPage() {
           <ItemBestHeroes itemName={itemName} bestHeroes={bestHeroes} onRetry={() => void router.invalidate()} />
           <ItemPairings itemId={itemId} itemName={itemName} cohort={cohort} onRetry={() => void router.invalidate()} />
         </div>
+      </Section>
+
+      <Section
+        title={`When ${itemName} Helps`}
+        description={`${rankRange} matches${wpaWindow?.clamped ? ` · last ${WPA_MAX_WINDOW_DAYS} days` : ""}`}
+      >
+        <ItemWpaByWinChance itemId={itemId} itemName={itemName} request={wpaRequest} />
       </Section>
 
       <Section title={`${itemName} Win Rate Trends`}>
