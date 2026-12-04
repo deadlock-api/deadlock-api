@@ -53,7 +53,7 @@ strum = { version = "0.28.0", features = ["derive"] }
 axum-extra = { version = "0.12.6", features = ["query"] }
 async-graphql = { version = "7", features = ["chrono", "dataloader", "tracing", "uuid"] }
 async-graphql-axum = "7"
-metrics = "0.24.6"
+metrics = "0.25.0"
 bytes = { version = "1.12.2", features = ["serde"] }
 thiserror = "2.0.21"
 rand = "0.10.4"

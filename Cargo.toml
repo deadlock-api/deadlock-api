@@ -60,7 +60,7 @@ clap = { version = "4.6.9", features = ["derive", "env"] }
 clickhouse = { path = "crates/clickhouse", features = ["tcp"] }
 futures = "0.3.34"
 itertools = "0.15.0"
-metrics = "0.24.6"
+metrics = "0.25.0"
 mimalloc = "0.1.52"
 moka = { version = "0.12.16", features = ["future"] }
 object_store = { version = "0.14.2", features = ["aws"] }
