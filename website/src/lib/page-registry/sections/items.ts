@@ -8,11 +8,11 @@ export const ITEM_PAGES: RegisteredPage[] = [
     id: "item_stats",
     title: "Item Stats",
     description:
-      "win rate of every item, optionally on one hero and against enemy heroes: best items, what to build on a hero, " +
-      "what to buy against heroes",
-    context: 'Which item to buy as one hero against another ("what to buy as haze vs bebop") is this page.',
+      "win rate and win probability added (WPA) of every item, optionally on one hero: best items, what to build on a " +
+      "hero",
+    context: 'It has no enemy filter: what to buy against a hero ("what to buy as haze vs bebop") is item_timing.',
     path: "/analytics/items",
-    search: { hero: heroId(), enemy: enemyHeroIds(), include_items: itemIds(), item_tiers: itemTiers() },
+    search: { hero: heroId(), item_tiers: itemTiers() },
     filters: ALL,
     find: findItem(),
   },
@@ -28,7 +28,9 @@ export const ITEM_PAGES: RegisteredPage[] = [
   {
     id: "item_timing",
     title: "Item Purchase Timing",
-    description: "when to buy an item: its win rate by purchase time or by souls at purchase",
+    description:
+      "when to buy an item: its win rate by purchase time or by souls at purchase, optionally on one hero and against " +
+      "enemy heroes: what to buy against heroes",
     path: "/analytics/items/item-purchase-analysis",
     search: { item_ids: itemIds(), hero: heroId(), enemy: enemyHeroIds() },
     filters: ALL,

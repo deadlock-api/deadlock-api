@@ -136,24 +136,24 @@ test("a decision becomes the likeliest page and the filters the question set", (
 test("an item question with a vs keeps both sides: what to buy as one hero against the other", () => {
   const question = "which item should i buy as haze versus a bebop?";
   const decided = intentFromDecision(
-    { page: choice({ item_stats: 0.8, hero_counters: 0.2 }) },
+    { page: choice({ item_timing: 0.8, hero_counters: 0.2 }) },
     question,
     questionEntities(question, vocabulary),
     vocabulary.rankNames,
   );
   assert.deepEqual([decided.heroes, decided.enemy_heroes], [["Haze"], ["Bebop"]]);
-  assert.equal(url(decided), '/analytics/items{"hero":13,"enemy":15}');
+  assert.equal(url(decided), '/analytics/items/item-purchase-analysis{"hero":13,"enemy":15}');
 });
 
 test("shop tiers are read in code and narrow the item table", () => {
-  const question = "t1 items as bebop against haze";
+  const question = "t1 items as bebop";
   const decided = intentFromDecision(
     { page: choice({ item_stats: 0.9, none: 0.1 }) },
     question,
     questionEntities(question, vocabulary),
     vocabulary.rankNames,
   );
-  assert.equal(url(decided), '/analytics/items{"hero":15,"enemy":13,"item_tiers":1}');
+  assert.equal(url(decided), '/analytics/items{"hero":15,"item_tiers":1}');
   assert.deepEqual(itemTiersOf("tier 3 and 4 items on haze"), [3, 4]);
   assert.deepEqual(itemTiersOf("best T2/t1 items"), [1, 2]);
   assert.deepEqual(itemTiersOf("tier one weapon items"), [1]);
@@ -174,12 +174,12 @@ test("a question the model cannot place opens nothing", () => {
 test("items against several heroes take them all as the enemy, one id stays a number", () => {
   const question = "best item against mo krill and bebop";
   const decided = intentFromDecision(
-    { page: choice({ item_stats: 0.9, none: 0.1 }) },
+    { page: choice({ item_timing: 0.9, none: 0.1 }) },
     question,
     questionEntities(question, vocabulary),
     vocabulary.rankNames,
   );
-  assert.equal(url(decided), '/analytics/items{"enemy":"18,15"}');
+  assert.equal(url(decided), '/analytics/items/item-purchase-analysis{"enemy":"18,15"}');
   assert.equal(
     url(intent("hero_synergy", { heroes: ["Bebop"] })),
     '/analytics/heroes/combos{"comb_include_heroes":15}',

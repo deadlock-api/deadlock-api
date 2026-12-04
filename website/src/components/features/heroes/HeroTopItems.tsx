@@ -64,8 +64,7 @@ export function heroItemWpaRequest(request: Omit<AnalyticsApiItemStatsRequest, "
     minAverageBadge: request.minAverageBadge ?? undefined,
     maxAverageBadge: request.maxAverageBadge ?? undefined,
     heroId,
-    enemyCount: 0,
-    itemFilterCount: 0,
+    minPurchases: request.minMatches,
     gameMode: request.gameMode === "street_brawl" ? "street_brawl" : "normal",
     matchMode:
       request.matchMode === "ranked" || request.matchMode === "unranked" ? request.matchMode : "ranked,unranked",

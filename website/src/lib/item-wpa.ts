@@ -14,9 +14,8 @@ export interface ItemWpaFilters {
   minAverageBadge?: number;
   maxAverageBadge?: number;
   heroId?: number | null;
-  /** Enemy heroes and included or left-out items narrow the matches, which WPA cannot. */
-  enemyCount: number;
-  itemFilterCount: number;
+  /** Rows with fewer purchases are left out (the endpoint's default is 20). */
+  minPurchases?: number | null;
   minBoughtAtS?: number;
   maxBoughtAtS?: number;
   gameMode?: GameMode;
@@ -37,10 +36,6 @@ export function itemWpaRequest(filters: ItemWpaFilters, nowS: number = Date.now(
   if (filters.matchMode === "unranked") {
     return { status: "unavailable", reason: "WPA is not measured for unranked matches alone." };
   }
-  if (filters.enemyCount > 0) return { status: "unavailable", reason: "WPA cannot be filtered by enemy heroes." };
-  if (filters.itemFilterCount > 0) {
-    return { status: "unavailable", reason: "WPA cannot be filtered by included or excluded items." };
-  }
 
   const lastDayStart = Math.floor((filters.maxUnixTimestamp ?? nowS) / DAY_S) * DAY_S;
   const earliest = lastDayStart - (WPA_MAX_WINDOW_DAYS - 1) * DAY_S;
@@ -59,6 +54,7 @@ export function itemWpaRequest(filters: ItemWpaFilters, nowS: number = Date.now(
       heroIds: filters.heroId != null ? String(filters.heroId) : undefined,
       minBoughtAtS: filters.minBoughtAtS,
       maxBoughtAtS: filters.maxBoughtAtS,
+      minPurchases: filters.minPurchases ?? undefined,
     },
   };
 }

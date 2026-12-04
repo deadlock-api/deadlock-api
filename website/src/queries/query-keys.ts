@@ -22,7 +22,6 @@ import type {
   AnalyticsApiPlayerPerformanceCurveRequest,
   AnalyticsApiPlayerScoreboardRequest,
   AnalyticsApiPlayerStatsMetricsRequest,
-  MatchesApiBulkMetadataRequest,
   PlayersApiEnemyStatsRequest,
   PlayersApiMateStatsRequest,
   PlayersApiPlayerHeroStatsRequest,
@@ -112,7 +111,6 @@ export const queryKeys = {
     playerStatsMetrics: (params: AnalyticsApiPlayerStatsMetricsRequest) =>
       ["api-player-stats-metrics", params] as const,
     heroScoreboard: (params: AnalyticsApiHeroScoreboardRequest) => ["api-hero-scoreboard", params] as const,
-    topBuilds: (params: MatchesApiBulkMetadataRequest) => ["api-top-builds", params] as const,
     playerHeroBuilds: (accountId: number, heroId: number, minUnixTimestamp?: number, maxUnixTimestamp?: number) =>
       ["api-player-hero-builds", accountId, heroId, minUnixTimestamp ?? null, maxUnixTimestamp ?? null] as const,
   },

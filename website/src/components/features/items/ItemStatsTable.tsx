@@ -1,28 +1,7 @@
 import type { AnalyticsApiItemStatsRequest, ItemStats, ItemWpaStats } from "deadlock_api_client";
-import {
-  CheckIcon,
-  CircleAlertIcon,
-  CircleQuestionMarkIcon,
-  ListFilterIcon,
-  MinusIcon,
-  PlusIcon,
-  StarIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from "lucide-react";
+import { CircleAlertIcon, CircleQuestionMarkIcon, StarIcon, TriangleAlertIcon } from "lucide-react";
 import { parseAsStringLiteral, throttle, useQueryState } from "nuqs";
-import {
-  createContext,
-  memo,
-  type ReactNode,
-  startTransition,
-  use,
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-} from "react";
+import { createContext, memo, type ReactNode, startTransition, use, useDeferredValue, useMemo } from "react";
 
 import { ItemCell } from "~/components/domain/assets/ItemCell";
 import { WpaDetails } from "~/components/domain/assets/WpaDetails";
@@ -33,7 +12,6 @@ import {
   STREET_BRAWL_ITEM_TIERS,
 } from "~/components/domain/selectors/ItemTierSelector";
 import {
-  useItemLists,
   useItemMinPickRate,
   useItemMinWinRate,
   useItemNameQuery,
@@ -93,20 +71,6 @@ function normalizedPickPercent(matches: number, maxUsage: number) {
 
 /** Rows in the server-rendered HTML; a tall screen shows about 15. */
 const SERVER_ROWS = 30;
-
-function toggled(set: Set<number>, id: number) {
-  const next = new Set(set);
-  if (!next.delete(id)) next.add(id);
-  return next;
-}
-
-/** The set without the id: the same set when it does not hold it, so an unchanged list keeps its identity. */
-function without(set: Set<number>, id: number) {
-  if (!set.has(id)) return set;
-  const next = new Set(set);
-  next.delete(id);
-  return next;
-}
 
 /** The counts of the row a `details` slot is rendered in. */
 export interface ItemStatsRow {
@@ -185,21 +149,17 @@ interface ItemStatsTableRowProps {
   minUsage: number;
   maxUsage: number;
   trendParams: AnalyticsApiItemStatsRequest;
-  isIncluded: boolean;
-  isExcluded: boolean;
   wpaState: WpaColumnState;
   wpaScale: number;
   prevStatsMap?: Map<number, { winrate: number; pickrate: number; normalizedPickrate: number }>;
-  onItemInclude: (item: number) => void;
-  onItemExclude: (item: number) => void;
   details?: ReactNode;
 }
 
 /**
- * Index, item, tier, WPA, win rate and pick rate (each with its difference to the tier), buy time, kept, confidence
- * and the filter toggles; the expand toggle comes before them.
+ * Index, item, tier, WPA, win rate and pick rate (each with its difference to the tier), buy time, kept, confidence;
+ * the expand toggle comes before them.
  */
-const COLUMN_COUNT = 12;
+const COLUMN_COUNT = 11;
 
 export function getDisplayItemStats(
   data: ItemStats[] | undefined,
@@ -356,13 +316,9 @@ const ItemStatsTableRow = memo(function ItemStatsTableRow({
   minUsage,
   maxUsage,
   trendParams,
-  isIncluded,
-  isExcluded,
   wpaState,
   wpaScale,
   prevStatsMap,
-  onItemInclude,
-  onItemExclude,
   details,
 }: ItemStatsTableRowProps) {
   const itemName = row.item?.name ?? "Unknown Item";
@@ -460,46 +416,6 @@ const ItemStatsTableRow = memo(function ItemStatsTableRow({
           <ConfidenceTierBadge row={row} />
         </div>
       </TableCell>
-      <TableCell width={130}>
-        <div className="flex items-center justify-center gap-2">
-          {/* Toggles rather than buttons that disable themselves: a disabled button drops the keyboard focus to the
-              page, and pressing it again is the quickest way to take the item back out of the filter. */}
-          <Button
-            variant="positive-soft"
-            size="icon-xs"
-            aria-pressed={isIncluded}
-            aria-label={`Include ${itemName} in filter`}
-            title={isIncluded ? `Stop including ${itemName}` : `Include ${itemName} in filter`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onItemInclude(row.item_id);
-            }}
-          >
-            {isIncluded ? (
-              <CheckIcon aria-hidden="true" className="size-4" />
-            ) : (
-              <PlusIcon aria-hidden="true" className="size-4" />
-            )}
-          </Button>
-          <Button
-            variant="negative-soft"
-            size="icon-xs"
-            aria-pressed={isExcluded}
-            aria-label={`Exclude ${itemName} from filter`}
-            title={isExcluded ? `Stop excluding ${itemName}` : `Exclude ${itemName} from filter`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onItemExclude(row.item_id);
-            }}
-          >
-            {isExcluded ? (
-              <XIcon aria-hidden="true" className="size-4" />
-            ) : (
-              <MinusIcon aria-hidden="true" className="size-4" />
-            )}
-          </Button>
-        </div>
-      </TableCell>
     </>
   );
 
@@ -574,37 +490,9 @@ export function ItemStatsTable({
   // Only Street Brawl sells tier 5 items, so the tier filter offers 5 when the answer has one.
   const offeredTiers = data?.some((row) => row.itemTier === 5) ? STREET_BRAWL_ITEM_TIERS : NORMAL_ITEM_TIERS;
   const [itemSlots, setItemSlots] = useItemSlots();
-  const { includeItems, setIncludeItems, excludeItems, setExcludeItems } = useItemLists();
   const [nameQuery, setNameQuery] = useItemNameQuery();
   const [minPickRate, setMinPickRate] = useItemMinPickRate();
   const [winRateFloor, setWinRateFloor] = useItemMinWinRate();
-
-  // Functional updates keep both callbacks stable, so a click re-renders one memoized row instead of the whole table.
-  // An exclusion (or an inclusion the item fails) can take the row, and with it the focused toggle, off the table once
-  // the new stats arrive. Focus then moves to the item filter in the page's filter row instead of falling to the page.
-  const lastToggled = useRef<number | null>(null);
-
-  // Pressing an item's include (or exclude) toggle again takes it back out of that list.
-  const toggleInclude = useCallback(
-    (id: number) => {
-      lastToggled.current = id;
-      startTransition(() => {
-        void setIncludeItems((prev) => toggled(prev, id), together);
-        void setExcludeItems((prev) => without(prev, id), together);
-      });
-    },
-    [setIncludeItems, setExcludeItems],
-  );
-  const toggleExclude = useCallback(
-    (id: number) => {
-      lastToggled.current = id;
-      startTransition(() => {
-        void setExcludeItems((prev) => toggled(prev, id), together);
-        void setIncludeItems((prev) => without(prev, id), together);
-      });
-    },
-    [setIncludeItems, setExcludeItems],
-  );
 
   // The header and filters answer a click at once; the ~150 rows (a few hundred ms of style and layout on a phone)
   // follow in a deferred render, marked busy until they catch up.
@@ -690,14 +578,6 @@ export function ItemStatsTable({
   // far below the fold, render right after hydration.
   const hydrated = useHydrated();
   const renderedData = hydrated ? visibleData : visibleData.slice(0, SERVER_ROWS);
-
-  useEffect(() => {
-    const id = lastToggled.current;
-    if (id === null || visibleData.some((row) => row.item_id === id)) return;
-    lastToggled.current = null;
-    if (document.activeElement !== document.body) return;
-    document.querySelector<HTMLElement>('[data-item-filter] [data-slot="popover-trigger"]')?.focus();
-  });
 
   return (
     // Not a live region: it holds the whole table, which a screen reader would then read out on every sort.
@@ -895,13 +775,6 @@ export function ItemStatsTable({
                     className="hidden w-1/10 whitespace-nowrap @6xl:table-cell"
                   />
                   <TableHead className="hidden w-1/100 text-center @md:table-cell">Confidence</TableHead>
-                  <TableHead className="text-center">
-                    <ListFilterIcon
-                      aria-hidden="true"
-                      className="inline-block size-4 align-middle text-muted-foreground"
-                    />
-                    <span className="sr-only">Filter</span>
-                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody aria-busy={rowsCatchingUp || undefined}>
@@ -915,13 +788,9 @@ export function ItemStatsTable({
                     minUsage={minUsage}
                     maxUsage={maxUsage}
                     trendParams={trendParams}
-                    isIncluded={includeItems.has(row.item_id)}
-                    isExcluded={excludeItems.has(row.item_id)}
                     wpaState={wpaState}
                     wpaScale={wpaScale}
                     prevStatsMap={prevStatsMap}
-                    onItemInclude={toggleInclude}
-                    onItemExclude={toggleExclude}
                     details={details}
                   />
                 ))}

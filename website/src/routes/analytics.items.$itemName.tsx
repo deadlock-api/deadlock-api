@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute, notFound, redirect, useRouter } from "@tanstack/react-router";
 import type { AnalyticsHeroStats, ItemStats } from "deadlock_api_client";
-import { BarChart3, Combine, Layers } from "lucide-react";
+import { BarChart3, Clock, Combine } from "lucide-react";
 import { lazy, Suspense, useMemo } from "react";
 
 import { EntityNotFound } from "~/components/app/EntityNotFound";
@@ -124,8 +124,7 @@ function currentItemWpaRequest(lists: PeriodLists, preference: DateFilterPrefere
     minAverageBadge: params.minAverageBadge,
     maxAverageBadge: params.maxAverageBadge,
     heroId: null,
-    enemyCount: 0,
-    itemFilterCount: 0,
+    minPurchases: params.minMatches,
     gameMode: params.gameMode,
     matchMode: params.matchMode,
   });
@@ -459,8 +458,8 @@ function ItemDetailPage() {
       <Section title={`More ${itemName} Stats`}>
         <nav aria-label={`More ${itemName} stats`} className="@container">
           <div className="grid gap-3 @xl:grid-cols-2 @4xl:grid-cols-3">
-            <LinkCard asChild size="sm" orientation="horizontal" media={<Layers />} title={`Builds with ${itemName}`}>
-              <Link to="/analytics/items" search={{ include_items: itemId }} preload="intent" />
+            <LinkCard asChild size="sm" orientation="horizontal" media={<Clock />} title={`When to Buy ${itemName}`}>
+              <Link to="/analytics/items/item-purchase-analysis" search={{ item_ids: itemId }} preload="intent" />
             </LinkCard>
             <LinkCard asChild size="sm" orientation="horizontal" media={<BarChart3 />} title="All Items">
               <Link to="/analytics/items" preload="intent" />

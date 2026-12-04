@@ -3,7 +3,6 @@ import { lazy, startTransition, Suspense } from "react";
 
 import { Filter } from "~/components/domain/filters";
 import { ItemCombFilters } from "~/components/features/items/ItemCombFilters";
-import { ItemStatsControls, ItemTopBuildsToggle } from "~/components/features/items/ItemStatsControls";
 import { Disclosure } from "~/components/patterns/content/Disclosure";
 import { ResponsiveTab, ResponsiveTabsList } from "~/components/patterns/navigation/ResponsiveTabsList";
 import { PageHeader } from "~/components/patterns/page/PageHeader";
@@ -109,16 +108,11 @@ export function ItemsPage() {
           />
           <Filter.SeasonPatchDate value={period} onValueChange={handlePeriodChange} defaultValue={defaultPeriod} />
           {tab === "item-combos" && <ItemCombFilters />}
-          {tab === "item-stats" && (
-            <>
-              <ItemStatsControls />
-              <ItemTopBuildsToggle hero={hero} />
-            </>
-          )}
           <Disclosure title="Advanced" variant="inline" className="w-full">
             <Inline>
-              {/* Only these two views read the item win rates the enemy filter narrows. */}
-              {purchaseWindowTab && (
+              {/* Only the purchase analysis reads the item win rates the enemy filter narrows: WPA, in the item table,
+                  cannot take it. */}
+              {tab === "item-purchase-analysis" && (
                 <Filter.Hero
                   selection="multiple"
                   label="Against"
@@ -163,7 +157,6 @@ export function ItemsPage() {
                   prevMinDate={prevStartDate}
                   prevMaxDate={prevEndDate}
                   hero={hero}
-                  enemies={enemies}
                   minMatches={minMatches}
                   minBoughtAtS={minBoughtAtS ?? undefined}
                   maxBoughtAtS={maxBoughtAtS ?? undefined}

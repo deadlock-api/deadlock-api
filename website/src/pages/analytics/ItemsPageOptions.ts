@@ -2,7 +2,6 @@ import { lazyRouteComponent } from "@tanstack/react-router";
 
 import { ITEM_COMBS_TO_SHOW } from "~/components/features/items/useItemCombFilters";
 import { analyticsTabFromPath, ANALYTICS_VIEWS, redirectAnalyticsTab } from "~/lib/analytics-tabs";
-import { enemyHeroFilter, parseEnemyParam } from "~/lib/enemy-heroes";
 import { formatPercent } from "~/lib/format";
 import { DEFAULT_BADGES, DEFAULT_MATCH_MODE } from "~/lib/game-mode";
 import { itemWpaRequest } from "~/lib/item-wpa";
@@ -41,11 +40,8 @@ export const itemsPageOptions = {
   component: lazyRouteComponent(() => import("./ItemsPage"), "ItemsPage"),
   // The hero filter lives in the URL under nuqs; read it here so the loader warms the hero the page will show.
   loaderDeps: ({ search }: { search: Record<string, unknown> }) => {
-    const { hero, enemy } = search as { hero?: unknown; enemy?: unknown };
-    return {
-      heroId: typeof hero === "number" && Number.isInteger(hero) ? hero : null,
-      enemyIds: parseEnemyParam(enemy),
-    };
+    const { hero } = search as { hero?: unknown };
+    return { heroId: typeof hero === "number" && Number.isInteger(hero) ? hero : null };
   },
   loader: async ({
     context: { queryClient, preferences },
@@ -53,7 +49,7 @@ export const itemsPageOptions = {
     location,
   }: {
     context: RouterContext;
-    deps: { heroId: number | null; enemyIds: number[] };
+    deps: { heroId: number | null };
     location: { pathname: string };
   }) => {
     const tab = analyticsTabFromPath("items", location.pathname);
@@ -167,7 +163,6 @@ export const itemsPageOptions = {
 
     const itemStatsQuery = {
       ...common,
-      ...enemyHeroFilter(deps.enemyIds),
       minBoughtAtS: undefined,
       maxBoughtAtS: undefined,
     };
@@ -188,8 +183,7 @@ export const itemsPageOptions = {
       minAverageBadge: common.minAverageBadge,
       maxAverageBadge: common.maxAverageBadge,
       heroId: deps.heroId,
-      enemyCount: deps.enemyIds.length,
-      itemFilterCount: 0,
+      minPurchases: common.minMatches,
       gameMode: common.gameMode,
       matchMode: common.matchMode,
     });
@@ -204,7 +198,7 @@ export const itemsPageOptions = {
     ]);
     // The description names the leader of the whole period, which a hero-filtered table would misrepresent.
     return {
-      leader: deps.heroId === null && deps.enemyIds.length === 0 ? findWinRateLeader(stats, await items) : null,
+      leader: deps.heroId === null ? findWinRateLeader(stats, await items) : null,
       period: defaultPeriodLabel(lists, preferences.dateFilter),
       coverage,
     };
