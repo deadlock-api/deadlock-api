@@ -12,7 +12,7 @@ process-memory = ["dep:metrics", "dep:tokio"]
 
 [dependencies]
 metrics = { workspace = true, optional = true }
-metrics-exporter-prometheus = { version = "0.18", optional = true }
+metrics-exporter-prometheus = { version = "0.19", optional = true }
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 opentelemetry-otlp = { workspace = true }
