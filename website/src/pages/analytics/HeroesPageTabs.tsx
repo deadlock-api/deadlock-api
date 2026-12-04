@@ -23,7 +23,6 @@ import { Button } from "~/components/ui/button";
 import { SegmentedItem } from "~/components/ui/segmented";
 import type { useHeroFilters } from "~/hooks/useHeroFilters";
 import { useNormalizedTimeRange } from "~/hooks/useNormalizedTimeRange";
-import { useExperiment } from "~/lib/experiments";
 import { hasSoulEconomy, MODE_CONFIG } from "~/lib/game-mode";
 import { TIER_METRIC_DEFINITIONS, TIER_METRICS, type TierMetric, type TierMetricDefinition } from "~/lib/hero-tiers";
 import { HERO_SORT_BY_VALUES, sortByIn } from "~/lib/scoreboard-sorts";
@@ -247,8 +246,6 @@ export function HeroOverallStatsTab({ filters }: { filters: HeroFilters }) {
   const [heroNameQuery, setHeroNameQuery] = useHeroNameQuery();
   const [minPickRate, setMinPickRate] = useHeroMinPickRate();
   const [minWinRate, setMinWinRate] = useHeroMinWinRate();
-  // Half the page's search clicks ask for pick rates: the test variant opens the table on pick rate.
-  const sortExperiment = useExperiment("exp-heroes-pickrate-default");
   return (
     <Section titleDisplay="hidden" title="Overall Hero Stats" width="bleed-mobile">
       <HeroStatsTable
@@ -270,7 +267,6 @@ export function HeroOverallStatsTab({ filters }: { filters: HeroFilters }) {
         prevMaxDate={filters.prevEndDate}
         gameMode={filters.gameMode}
         matchMode={filters.matchMode}
-        defaultSortKey={sortExperiment === "test" ? "pickRate" : "winrate"}
       />
     </Section>
   );
