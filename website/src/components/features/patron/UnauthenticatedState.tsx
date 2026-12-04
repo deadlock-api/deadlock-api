@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, LogIn } from "lucide-react";
 
+import { LogoutButton } from "~/components/features/patron/LogoutButton";
 import { CalloutCard } from "~/components/patterns/content/CalloutCard";
 import { Disclosure } from "~/components/patterns/content/Disclosure";
 import { Step, Steps } from "~/components/patterns/content/Steps";
@@ -144,7 +145,11 @@ export function UnauthenticatedState({ onLogin }: { onLogin: () => void }) {
 export function NotSubscribedState() {
   return (
     <PageShell density="content">
-      <PageHeader title="Welcome, Patron!" description="You're signed in but don't have an active subscription yet." />
+      <PageHeader
+        title="Welcome, Patron!"
+        description="You're signed in but don't have an active subscription yet."
+        actions={<LogoutButton />}
+      />
 
       <CalloutCard
         media={
@@ -164,6 +169,11 @@ export function NotSubscribedState() {
         }
         footer="Starting at $1.50/month, every cent goes to infrastructure"
       />
+
+      <Text as="p" variant="caption" tone="muted" className="text-center">
+        Pledged with another Patreon account? Log out here, then sign out on patreon.com too, or Patreon signs you back
+        in with this one.
+      </Text>
     </PageShell>
   );
 }
