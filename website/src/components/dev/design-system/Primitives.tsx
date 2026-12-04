@@ -164,8 +164,8 @@ function DialogStatusDemo() {
       <DialogContent>
         <DialogHeader>
           <Inline gap={3} align="baseline">
-            <DialogTitle>SQL Playground</DialogTitle>
-            <DialogStatus>{ready ? <Text tone="positive">Ready · 6 tables</Text> : "Loading DuckDB…"}</DialogStatus>
+            <DialogTitle>Table preview</DialogTitle>
+            <DialogStatus>{ready ? <Text tone="positive">Ready · 10 rows</Text> : "Loading rows…"}</DialogStatus>
           </Inline>
         </DialogHeader>
         <Button variant="outline" size="sm" className="self-start" onClick={() => setReady(!ready)}>

@@ -26,7 +26,7 @@ export function LakeViewRow({ view, matchedColumns }: { view: LakeView; matchedC
           {live && (
             <Text as="p" variant="caption" tone="muted">
               Reads the asset API on every query, so it always matches the current game version. Needs DuckDB's httpfs
-              extension, which the SQL Playground and the DuckLake catalog load for you.
+              extension, which the DuckLake catalog loads for you.
             </Text>
           )}
           <div className="grid gap-3 lg:grid-cols-2">

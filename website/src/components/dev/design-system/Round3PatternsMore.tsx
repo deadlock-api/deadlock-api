@@ -141,7 +141,7 @@ function CodeSpecimens() {
             value="https://lake.deadlock-api.com/manifest/latest/with/a/very/long/path/that/truncates.json"
           >
             <Button variant="outline" size="sm">
-              Open playground
+              Open
             </Button>
           </CopyableUrl>
         </Variants>

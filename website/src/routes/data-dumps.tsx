@@ -1,8 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { ClientOnly, createFileRoute } from "@tanstack/react-router";
-import { Terminal } from "lucide-react";
+import { createFileRoute } from "@tanstack/react-router";
 import { parseAsString, useQueryState } from "nuqs";
-import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo } from "react";
 
 import { LakeTableRow } from "~/components/features/data-dumps/TableRow";
 import {
@@ -10,9 +9,6 @@ import {
   type LakeTable,
   type LakeView,
   type Manifest,
-  type PlaygroundTable,
-  type PlaygroundView,
-  SQL_PLAYGROUND_DEFAULT_QUERY,
   lakeTables,
   lakeViews,
 } from "~/components/features/data-dumps/types";
@@ -25,19 +21,13 @@ import { PageHeader } from "~/components/patterns/page/PageHeader";
 import { PageShell } from "~/components/patterns/page/PageShell";
 import { ErrorState } from "~/components/patterns/states/ErrorState";
 import { LoadingState } from "~/components/patterns/states/LoadingState";
-import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { SearchInput } from "~/components/ui/search-input";
 import { Spinner } from "~/components/ui/spinner";
 import { Inline, Stack } from "~/components/ui/stack";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/ui/table";
 import { Text } from "~/components/ui/text";
-import { prewarmDuckDb } from "~/lib/duckdb-client";
 import { datasetJsonLd, pageTitle, seo } from "~/lib/seo";
-
-const SqlPlayground = lazy(() =>
-  import("~/components/features/data-dumps/SqlPlayground").then((m) => ({ default: m.SqlPlayground })),
-);
 
 export const Route = createFileRoute("/data-dumps")({
   component: DataDumps,
@@ -70,29 +60,7 @@ async function fetchManifest(): Promise<Manifest> {
 
 function DataDumps() {
   const [searchParam, setSearch] = useQueryState("q", parseAsString.withOptions({ history: "replace" }));
-  const [sqlQueryParam, setSqlQueryParam] = useQueryState("sql", parseAsString);
-  // A shared `?sql=` link opens the playground; after that the dialog owns its open state, so emptying the editor
-  // (which empties the param) never closes it.
-  const [playgroundOpen, setPlaygroundOpenState] = useState(() => sqlQueryParam !== null);
-  // The playground unmounts as it closes, so its dialog cannot hand focus back to the button that opened it (Law 17).
-  const openerRef = useRef<HTMLElement | null>(null);
-  const setPlaygroundOpen = useCallback(
-    (next: boolean) => {
-      if (next && document.activeElement instanceof HTMLElement) openerRef.current = document.activeElement;
-      setPlaygroundOpenState(next);
-      if (!next) {
-        void setSqlQueryParam(null);
-        requestAnimationFrame(() => openerRef.current?.focus());
-      }
-    },
-    [setSqlQueryParam],
-  );
   const search = (searchParam ?? "").trim();
-  // Not set shows the example query; an editor the user emptied stays empty ("").
-  const sqlQuery = sqlQueryParam ?? SQL_PLAYGROUND_DEFAULT_QUERY;
-  const onSqlQueryChange = (q: string) => {
-    void setSqlQueryParam(q);
-  };
 
   const manifest = useQuery({
     queryKey: ["lake-manifest"],
@@ -102,21 +70,6 @@ function DataDumps() {
 
   const tables: LakeTable[] = useMemo(() => (manifest.data ? lakeTables(manifest.data) : []), [manifest.data]);
   const views: LakeView[] = useMemo(() => (manifest.data ? lakeViews(manifest.data) : []), [manifest.data]);
-
-  const schemaByTable = useMemo(() => {
-    const map = new Map<string, { columns: ColumnInfo[] }>();
-    for (const t of [...tables, ...views]) map.set(t.name, { columns: t.columns });
-    return map;
-  }, [tables, views]);
-
-  const playgroundTables: PlaygroundTable[] = useMemo(
-    () =>
-      tables
-        .filter((t) => t.status === "ready" && t.files.length > 0)
-        .map((t) => ({ name: t.name, urls: t.files.map((f) => f.url) })),
-    [tables],
-  );
-  const playgroundViews: PlaygroundView[] = useMemo(() => views.map((v) => ({ name: v.name, sql: v.sql })), [views]);
 
   const lowerSearch = search.toLowerCase();
   const matchedColumns = useCallback(
@@ -142,26 +95,9 @@ function DataDumps() {
       <PageHeader size="lg" title="MCP & Data Lake" />
 
       <Stack gap={3}>
-        <ManifestUrlBar onOpenPlayground={() => setPlaygroundOpen(true)} />
+        <CopyableUrl label="Manifest" value={MANIFEST_URL} copyLabel="Copy manifest URL" />
         <UsageInstructions />
       </Stack>
-
-      {/* Browser only: the server build stubs it (plugins/client-only-modules.mjs). */}
-      {playgroundOpen && (
-        <ClientOnly>
-          <Suspense fallback={null}>
-            <SqlPlayground
-              open={playgroundOpen}
-              onOpenChange={setPlaygroundOpen}
-              tables={playgroundTables}
-              views={playgroundViews}
-              schemaByTable={schemaByTable}
-              query={sqlQuery}
-              onQueryChange={onSqlQueryChange}
-            />
-          </Suspense>
-        </ClientOnly>
-      )}
 
       <Stack gap={3}>
         <Inline>
@@ -252,25 +188,5 @@ function DataDumps() {
         )}
       </Stack>
     </PageShell>
-  );
-}
-
-function ManifestUrlBar({ onOpenPlayground }: { onOpenPlayground: () => void }) {
-  return (
-    <CopyableUrl label="Manifest" value={MANIFEST_URL} copyLabel="Copy manifest URL">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={onOpenPlayground}
-        onMouseEnter={prewarmDuckDb}
-        onFocus={prewarmDuckDb}
-        className="shrink-0"
-        title="Open SQL Playground"
-      >
-        <Terminal />
-        SQL Playground
-      </Button>
-    </CopyableUrl>
   );
 }

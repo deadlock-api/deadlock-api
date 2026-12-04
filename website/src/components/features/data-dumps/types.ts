@@ -1,20 +1,7 @@
-export const SQL_PLAYGROUND_DEFAULT_QUERY = "SELECT region, count(*) AS entries FROM leaderboard GROUP BY ALL";
-
 export interface ColumnInfo {
   name: string;
   type: string;
   comment?: string;
-}
-
-export interface PlaygroundTable {
-  name: string;
-  urls: string[];
-}
-
-/** A view the playground creates on demand: `name` may carry a schema (`assets.heroes`). */
-export interface PlaygroundView {
-  name: string;
-  sql: string;
 }
 
 // Shape of https://data.deadlock-api.com/v1/manifest.json (written by the API's data_dump service).

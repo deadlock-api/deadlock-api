@@ -14,7 +14,7 @@
 - [Game Data API](https://api.deadlock-api.com): Real-time and historical match data, hero and item analytics, leaderboard endpoints, game assets
 - [API documentation](https://api.deadlock-api.com/docs): Interactive reference for every endpoint
 - [OpenAPI spec](https://api.deadlock-api.com/openapi.json): Machine-readable description of the Game Data API
-- [Data dumps](https://deadlock-api.com/data-dumps): Downloadable database snapshots and an in-browser SQL playground
+- [Data dumps](https://deadlock-api.com/data-dumps): Downloadable database snapshots
 - MCP server: https://api.deadlock-api.com/v1/mcp (streamable HTTP; setup on https://deadlock-api.com/data-dumps)
 - API catalog (RFC 9727): https://deadlock-api.com/.well-known/api-catalog
 

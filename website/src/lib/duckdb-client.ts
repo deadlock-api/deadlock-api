@@ -6,9 +6,6 @@ export interface DuckDbHandle {
   db: AsyncDuckDB;
 }
 
-/** Per database, each view's name and the file list it was created from. */
-const registeredViews = new WeakMap<DuckDbHandle, Map<string, string>>();
-
 /**
  * `create` run once, its promise shared by every caller while it is pending or after it resolved. A rejection is
  * forgotten, so the next call starts over instead of failing forever on a cached error.
@@ -24,11 +21,6 @@ export function sharedUntilRejected<T>(create: () => Promise<T>): () => Promise<
     });
     return attempt;
   };
-}
-
-export function prewarmDuckDb(): void {
-  // A failed prewarm is retried by the next `initDuckDb` call; nothing waits on this one.
-  initDuckDb().catch(() => undefined);
 }
 
 export function initDuckDb(): Promise<DuckDbHandle> {
@@ -64,63 +56,8 @@ const loadDuckDb = sharedUntilRejected(async (): Promise<DuckDbHandle> => {
     await db.terminate().catch(() => undefined);
     throw e;
   }
-  const handle: DuckDbHandle = { db };
-  registeredViews.set(handle, new Map());
-  return handle;
+  return { db };
 });
-
-/**
- * The known tables a query mentions anywhere, not only right after FROM or JOIN: `FROM a, b`, subqueries and CTEs
- * all count. Identifiers are case-insensitive as in DuckDB. A table named in a string or a comment is registered
- * too, which costs one view and does no harm. A known name with a schema (`assets.heroes`) is found written out
- * with it; a dotted word also counts with each of its parts (`match_player.account_id`).
- */
-export function findTableNames(query: string, known: Iterable<string>): string[] {
-  const byLowerName = new Map<string, string>();
-  for (const name of known) byLowerName.set(name.toLowerCase(), name);
-  const found = new Set<string>();
-  for (const [token] of query.matchAll(/\w+(?:\.\w+)*/g)) {
-    const parts = token.toLowerCase().split(".");
-    const candidates = [...parts, ...parts.map((_, i) => parts.slice(0, i + 1).join("."))];
-    for (const candidate of candidates) {
-      const name = byLowerName.get(candidate);
-      if (name) found.add(name);
-    }
-  }
-  return [...found];
-}
-
-/**
- * `names` with everything their views read, each after what it reads: a view is created over existing tables and
- * views. Names that are neither a table nor a view are dropped.
- */
-export function viewCreationOrder(
-  names: string[],
-  tableMap: Map<string, string[]>,
-  viewMap: Map<string, string>,
-): string[] {
-  const known = [...tableMap.keys(), ...viewMap.keys()];
-  const ordered: string[] = [];
-  const seen = new Set<string>();
-  const visit = (name: string) => {
-    if (seen.has(name)) return;
-    seen.add(name);
-    const sql = viewMap.get(name);
-    if (sql === undefined && !tableMap.has(name)) return;
-    if (sql !== undefined) for (const dep of findTableNames(sql, known)) visit(dep);
-    ordered.push(name);
-  };
-  for (const name of names) visit(name);
-  return ordered;
-}
-
-/** `assets.heroes` as `"assets"."heroes"`. */
-function quoteQualifiedName(name: string): string {
-  return name
-    .split(".")
-    .map((part) => `"${part.replace(/"/g, '""')}"`)
-    .join(".");
-}
 
 export interface QueryColumn {
   name: string;
@@ -269,38 +206,11 @@ function readCell(vector: ArrowVector, index: number, cell: CellType): unknown {
 export interface QueryRows {
   columns: QueryColumn[];
   rows: unknown[][];
-  /** More rows exist than `maxRows`; they were never read. */
-  truncated: boolean;
 }
 
-export interface RunQueryOptions {
-  /** Rows to read at most. The rest of the result is never materialized, so a 15M-row table costs one batch. */
-  maxRows?: number;
-  /** Aborting cancels the query inside DuckDB and rejects with `QueryCancelledError`. */
-  signal?: AbortSignal;
-}
-
-export class QueryCancelledError extends Error {
-  constructor() {
-    super("Query cancelled");
-    this.name = "QueryCancelledError";
-  }
-}
-
-export async function runDuckDbQuery(
-  handle: DuckDbHandle,
-  sql: string,
-  { maxRows = Number.POSITIVE_INFINITY, signal }: RunQueryOptions = {},
-): Promise<QueryRows> {
-  if (signal?.aborted) throw new QueryCancelledError();
+export async function runDuckDbQuery(handle: DuckDbHandle, sql: string): Promise<QueryRows> {
   const conn = await handle.db.connect();
-  // The worker polls a pending query in small steps, so a cancel queued between two polls stops it.
-  const onAbort = () => {
-    conn.cancelSent().catch(() => undefined);
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    // A streamed result is produced batch by batch as it is read: stopping after `maxRows` leaves the rest unread.
     const reader = await conn.send(sql, true);
     // Opening reads the schema message, so an empty result still has its columns.
     await reader.open();
@@ -311,76 +221,19 @@ export async function runDuckDbQuery(
       cell: cellTypeOf(f.type as unknown as ArrowType),
     }));
     const rows: unknown[][] = [];
-    let truncated = false;
-    batches: for await (const batch of reader) {
-      if (signal?.aborted) throw new QueryCancelledError();
+    for await (const batch of reader) {
       const vectors = fields.map((_, j) => batch.getChildAt(j) as unknown as ArrowVector | null);
       for (let i = 0; i < batch.numRows; i++) {
-        if (rows.length >= maxRows) {
-          truncated = true;
-          break batches;
-        }
         rows.push(vectors.map((v, j) => (v ? readCell(v, i, columns[j].cell) : null)));
       }
     }
-    if (signal?.aborted) throw new QueryCancelledError();
-    return { columns, rows, truncated };
-  } catch (e) {
-    if (signal?.aborted) throw new QueryCancelledError();
-    throw e;
+    return { columns, rows };
   } finally {
-    signal?.removeEventListener("abort", onAbort);
     await conn.close();
   }
 }
 
-/**
- * Creates the views `names` need: one over the files of each table, and the manifest's own views (`viewMap`, name to
- * SELECT) after the tables and views they read. Returns the names it created.
- */
-export async function ensureViews(
-  handle: DuckDbHandle,
-  tableMap: Map<string, string[]>,
-  names: string[],
-  viewMap: Map<string, string> = new Map(),
-): Promise<string[]> {
-  const registered = registeredViews.get(handle) ?? new Map<string, string>();
-  // The lake is re-exported hourly and the manifest refetched; a view over last hour's files would miss new rows or
-  // point at removed ones, so it is recreated whenever its file list (or a manifest view's SQL) changes.
-  const definition = (n: string) => {
-    const urls = tableMap.get(n);
-    if (urls) return urls.length > 0 ? `SELECT * FROM ${readParquetExpr(urls)}` : undefined;
-    return viewMap.get(n);
-  };
-  const toCreate = viewCreationOrder(names, tableMap, viewMap).filter((n) => {
-    const sql = definition(n);
-    return sql !== undefined && registered.get(n) !== sql;
-  });
-  if (toCreate.length === 0) return [];
-  const conn = await handle.db.connect();
-  try {
-    const create = async (n: string) => {
-      const sql = definition(n);
-      if (sql === undefined) return;
-      const schema = n.includes(".") ? n.slice(0, n.lastIndexOf(".")) : null;
-      if (schema) await conn.query(`CREATE SCHEMA IF NOT EXISTS ${quoteQualifiedName(schema)}`);
-      await conn.query(`CREATE OR REPLACE VIEW ${quoteQualifiedName(n)} AS ${sql}`);
-      registered.set(n, sql);
-    };
-    // Tables read only files, so they go in parallel; manifest views in order, each after what it reads.
-    await Promise.all(toCreate.filter((n) => tableMap.has(n)).map(create));
-    for (const n of toCreate.filter((name) => !tableMap.has(name))) {
-      // oxlint-disable-next-line no-await-in-loop -- a view is created after the views it reads
-      await create(n);
-    }
-  } finally {
-    await conn.close();
-  }
-  registeredViews.set(handle, registered);
-  return toCreate;
-}
-
-export function escapeSqlString(s: string): string {
+function escapeSqlString(s: string): string {
   return s.replace(/'/g, "''");
 }
 

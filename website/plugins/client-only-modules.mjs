@@ -12,7 +12,6 @@ import path from "node:path";
 const STUBS = {
   // Components, by source path: each export renders nothing.
   "src/components/features/heatmap/Heatmap3D.tsx": "export default function Heatmap3D() { return null; }",
-  "src/components/features/data-dumps/SqlPlayground.tsx": "export function SqlPlayground() { return null; }",
   "src/components/patterns/code/CodeEditor.tsx": "export function CodeEditor() { return null; }",
   "src/components/features/deadlockdle/TargetCursor.tsx": "export function TargetCursor() { return null; }",
   // Packages only loaded with a dynamic `import()` from browser code.
