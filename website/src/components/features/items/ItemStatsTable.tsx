@@ -54,6 +54,7 @@ import { Delta } from "~/components/ui/delta";
 import { anyValue } from "~/components/ui/hooks/any-selection";
 import { sortParams, useSort } from "~/components/ui/hooks/use-sort";
 import { NoValue } from "~/components/ui/no-value";
+import { DivergingBar } from "~/components/ui/rate-bar";
 import { SearchInput } from "~/components/ui/search-input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Stack } from "~/components/ui/stack";
@@ -185,6 +186,7 @@ interface ItemStatsTableRowProps {
   isIncluded: boolean;
   isExcluded: boolean;
   wpaState: WpaColumnState;
+  wpaScale: number;
   prevStatsMap?: Map<number, { winrate: number; pickrate: number; normalizedPickrate: number }>;
   onItemInclude: (item: number) => void;
   onItemExclude: (item: number) => void;
@@ -192,8 +194,8 @@ interface ItemStatsTableRowProps {
 }
 
 /**
- * Index, item, tier, win rate (with its difference to the tier and the WPA), pick rate (with its difference to the tier),
- * buy time, kept, confidence and the filter toggles; the expand toggle comes before them.
+ * Index, item, tier, WPA, win rate and pick rate (each with its difference to the tier), buy time, kept, confidence
+ * and the filter toggles; the expand toggle comes before them.
  */
 const COLUMN_COUNT = 12;
 
@@ -326,13 +328,30 @@ function formatPp(value: number) {
   return `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${Math.abs(value).toFixed(1)} pp`;
 }
 
-/** An item's WPA: colored where its interval leaves out zero, with the interval and grade in its tooltip. */
-function WpaCell({ wpa, state }: { wpa: ItemWpaStats | undefined; state: WpaColumnState }) {
-  if (state.status === "pending") return <Skeleton className="mx-auto h-4 w-12" />;
+/**
+ * The bar scale of the WPA column: the 95th percentile of the interval ends, in whole pp, so a few rare items with very
+ * wide intervals run off the edge instead of flattening every other band.
+ */
+function wpaScale(rows: readonly { wpa?: ItemWpaStats }[] | undefined): number {
+  const ends = (rows ?? [])
+    .flatMap((row) => (row.wpa ? [Math.abs(row.wpa.wpa_low), Math.abs(row.wpa.wpa_high)] : []))
+    .sort((a, b) => a - b);
+  if (ends.length === 0) return 1;
+  return Math.max(1, Math.ceil(ends[Math.min(ends.length - 1, Math.floor(ends.length * 0.95))]));
+}
+
+/**
+ * An item's WPA: the band is its range on the column's shared scale, the dot the value, the tick zero. Colored where the
+ * range leaves out zero; the tooltip gives the grade, range and purchases.
+ */
+function WpaCell({ wpa, state, scale }: { wpa: ItemWpaStats | undefined; state: WpaColumnState; scale: number }) {
+  if (state.status === "pending") return <Skeleton className="h-4 w-full" />;
   if (state.status === "unavailable") return <NoValue label="Not available for these filters" />;
   if (state.status === "error") return <NoValue label="Failed to load" />;
   if (!wpa) return <NoValue label="Too few purchases" />;
   const grade = WPA_GRADE_NAMES[wpa.grade];
+  const range = `${formatPp(wpa.wpa_low)} to ${formatPp(wpa.wpa_high)}`;
+  const significant = wpa.grade !== "unclear";
   return (
     <Tooltip
       content={
@@ -340,14 +359,23 @@ function WpaCell({ wpa, state }: { wpa: ItemWpaStats | undefined; state: WpaColu
           <TooltipHeader title={grade} subtitle="Win probability added" />
           <TooltipStats>
             <TooltipStat label="WPA" value={formatPp(wpa.wpa)} />
-            <TooltipStat label="Range" value={`${formatPp(wpa.wpa_low)} to ${formatPp(wpa.wpa_high)}`} />
+            <TooltipStat label="Range" value={range} />
             <TooltipStat label="Purchases" value={wpa.purchases.toLocaleString("en-US")} />
           </TooltipStats>
         </>
       }
     >
-      <TooltipTarget aria-label={`WPA ${formatPp(wpa.wpa)}, ${grade}`}>
-        <Delta value={wpa.wpa} format="number" unit=" pp" zero="visible" significant={wpa.grade !== "unclear"} />
+      <TooltipTarget display="block" aria-label={`WPA ${formatPp(wpa.wpa)}, range ${range}, ${grade}`}>
+        <Stack gap={1}>
+          <DivergingBar
+            value={wpa.wpa}
+            scale={scale}
+            interval={[wpa.wpa_low, wpa.wpa_high]}
+            tone={significant ? undefined : "muted"}
+            className="w-full"
+          />
+          <Delta value={wpa.wpa} format="number" unit=" pp" zero="visible" significant={significant} />
+        </Stack>
       </TooltipTarget>
     </Tooltip>
   );
@@ -364,6 +392,7 @@ const ItemStatsTableRow = memo(function ItemStatsTableRow({
   isIncluded,
   isExcluded,
   wpaState,
+  wpaScale,
   prevStatsMap,
   onItemInclude,
   onItemExclude,
@@ -402,6 +431,9 @@ const ItemStatsTableRow = memo(function ItemStatsTableRow({
       <TableCell className="hidden @md:table-cell">
         <div className="flex items-center gap-2">{row.item?.item_tier ?? "?"}</div>
       </TableCell>
+      <TableCell className="hidden @4xl:table-cell">
+        <WpaCell wpa={row.wpa} state={wpaState} scale={wpaScale} />
+      </TableCell>
       <TableCell>
         <ItemStatTrend
           params={trendParams}
@@ -426,9 +458,6 @@ const ItemStatsTableRow = memo(function ItemStatsTableRow({
             significant={row.confidenceLower > row.tierWinRate || row.confidenceUpper < row.tierWinRate}
           />
         </ItemTrendValue>
-      </TableCell>
-      <TableCell className="hidden text-center @4xl:table-cell">
-        <WpaCell wpa={row.wpa} state={wpaState} />
       </TableCell>
       <TableCell>
         <ItemStatTrend
@@ -537,7 +566,10 @@ function WpaDescription({ state }: { state: WpaColumnState }) {
         another item of the same tier in the same situation (hero, game time and how likely they were to win at that
         moment). Unlike the win rate, it does not credit an item for being bought by teams that were already winning.
       </p>
-      <p>Colored where the range leaves out zero. Recent days weigh more.</p>
+      <p>
+        The band is the range the value likely lies in, the dot the value, the tick zero. Colored where the range leaves
+        out zero. Recent days weigh more.
+      </p>
       {state.status === "ready" && state.clamped && <p>Covers the last {state.days} days of the period.</p>}
       {state.status === "unavailable" && <p>Not available for these filters: {state.reason}</p>}
     </Stack>
@@ -622,6 +654,9 @@ export function ItemStatsTable({
     rowSlots !== itemSlots ||
     rowMinPickRate !== minPickRate ||
     rowWinRateFloor !== winRateFloor;
+
+  // One scale for every row, from all of them, so a filter or search does not rescale the bands.
+  const wpaBarScale = useMemo(() => wpaScale(data), [data]);
 
   const processedData = useMemo(() => {
     if (!data) return [];
@@ -793,6 +828,16 @@ export function ItemStatsTable({
                     }
                   />
                   <SortableHeader
+                    label="WPA"
+                    sortKey="wpa"
+                    activeSortKey={sort.sortKey}
+                    sortDir={sort.dir}
+                    onSortChange={toggleSort}
+                    align="start"
+                    className="hidden w-1/10 whitespace-nowrap @4xl:table-cell"
+                    description={<WpaDescription state={wpaState} />}
+                  />
+                  <SortableHeader
                     label="Win Rate"
                     sortKey="winRate"
                     activeSortKey={sort.sortKey}
@@ -827,15 +872,6 @@ export function ItemStatsTable({
                     sortDir={sort.dir}
                     onSortChange={toggleSort}
                     className="hidden w-1/10 whitespace-nowrap @4xl:table-cell"
-                  />
-                  <SortableHeader
-                    label="WPA"
-                    sortKey="wpa"
-                    activeSortKey={sort.sortKey}
-                    sortDir={sort.dir}
-                    onSortChange={toggleSort}
-                    className="hidden w-1/10 whitespace-nowrap @4xl:table-cell"
-                    description={<WpaDescription state={wpaState} />}
                   />
                   <SortableHeader
                     // Relative to the most bought item, like the hero tables' normalized pick rate; the item page's
@@ -915,6 +951,7 @@ export function ItemStatsTable({
                     isIncluded={includeItems.has(row.item_id)}
                     isExcluded={excludeItems.has(row.item_id)}
                     wpaState={wpaState}
+                    wpaScale={wpaBarScale}
                     prevStatsMap={prevStatsMap}
                     onItemInclude={toggleInclude}
                     onItemExclude={toggleExclude}
