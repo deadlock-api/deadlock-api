@@ -7,11 +7,18 @@
 //! query (up to float rounding). Full days are read from it; the partial days at the edges of
 //! the requested window are aggregated from `match_player` on the fly.
 //!
-//! The table is rebuilt day by day by [`crate::services::cohort_agg_refresh`].
+//! Hero-filtered requests read `player_performance_curve_hero_agg` instead: the same sums with
+//! `hero_id` in the grain (~30x the rows). Without it, a 30-day single-hero curve read ~4M rows /
+//! ~6 GB of stats arrays through the hero projection (~28 CPU-s, 5-22 s); from the hero rollup a
+//! day of one hero is ~40k rows. Requests with other player-level filters keep the base table.
+//!
+//! Both tables are rebuilt day by day by [`crate::services::cohort_agg_refresh`].
 
 use itertools::Itertools as _;
 
-use super::common_filters::{MatchInfoFilters, is_non_empty, join_filters, rollup_badge_filters};
+use super::common_filters::{
+    MatchInfoFilters, id_list, is_non_empty, join_filters, rollup_badge_filters,
+};
 use super::player_performance_curve::{PlayerPerformanceCurveQuery, curve_metrics};
 use super::power_up_buffs::{PERMANENT_BUFF_TIMES, PERMANENT_BUFFS_AT_TICKS};
 use super::rollup_window::{DAY_S, DaySplit};
@@ -19,7 +26,10 @@ use crate::utils::match_modes::{GameMode, MatchMode};
 
 pub(crate) const AGG_TABLE: &str = "default.player_performance_curve_agg_v2";
 pub(crate) const AGG_STAGING: &str = "default.player_performance_curve_agg_v2_staging";
-/// Days the refresh job keeps; older days are dropped from the table.
+/// [`AGG_TABLE`] with `hero_id` in the grain, for hero-filtered requests.
+pub(crate) const HERO_AGG_TABLE: &str = "default.player_performance_curve_hero_agg";
+pub(crate) const HERO_AGG_STAGING: &str = "default.player_performance_curve_hero_agg_staging";
+/// Days the refresh job keeps in both tables; older days are dropped.
 pub(crate) const AGG_HORIZON_DAYS: u32 = 180;
 
 /// Width of a duration bucket. Duration filters that are multiples of it can be served.
@@ -91,7 +101,24 @@ fn sum_aggregates() -> String {
 /// Every tick appears twice: once under its absolute game time (only the sample points) and
 /// once under its percent of the match (`relative`).
 pub(crate) fn agg_select_body(since_clause: &str) -> String {
-    let arrays = tick_arrays(", game_mode, match_mode, start_time, average_badge");
+    rollup_rows(since_clause, false)
+}
+
+/// The rows of the hero agg table ([`HERO_AGG_TABLE`]) for the matches selected by
+/// `since_clause`, in its column order: [`agg_select_body`]'s, with `hero_id` after `day`.
+pub(crate) fn hero_agg_select_body(since_clause: &str) -> String {
+    rollup_rows(since_clause, true)
+}
+
+fn rollup_rows(since_clause: &str, by_hero: bool) -> String {
+    let (hero_array, hero_column, hero_key) = if by_hero {
+        (", hero_id", "\n    hero_id,", " hero_id,")
+    } else {
+        ("", "", "")
+    };
+    let arrays = tick_arrays(&format!(
+        "{hero_array}, game_mode, match_mode, start_time, average_badge"
+    ));
     let join = tick_array_join();
     let sums = sum_aggregates();
     let absolute = absolute_time_filter("t");
@@ -100,7 +127,7 @@ pub(crate) fn agg_select_body(since_clause: &str) -> String {
         "SELECT
     game_mode,
     match_mode,
-    toDate(start_time) AS day,
+    toDate(start_time) AS day,{hero_column}
     ifNull(average_badge, 0) AS least_badge,
     ifNull(average_badge, 65535) AS greatest_badge,
     toUInt16(intDiv(duration_s, {DURATION_BUCKET_S})) AS duration_bucket,
@@ -121,7 +148,7 @@ FROM (
 ARRAY JOIN [false, true] AS relative
 ARRAY JOIN if(relative, percent_times, absolute_times) AS game_time{join}
 WHERE game_time != {NO_TIME}
-GROUP BY game_mode, match_mode, day, least_badge, greatest_badge, duration_bucket, duration_on_edge, relative, game_time"
+GROUP BY game_mode, match_mode, day,{hero_key} least_badge, greatest_badge, duration_bucket, duration_on_edge, relative, game_time"
     )
 }
 
@@ -134,9 +161,20 @@ pub(super) struct AggPlan {
     pub(super) end_day: i64,
     /// Partial-day windows `[from, to]` (inclusive) read from `match_player`.
     edges: Vec<(i64, i64)>,
+    /// Whether the request filters by hero and reads [`HERO_AGG_TABLE`].
+    by_hero: bool,
 }
 
 impl AggPlan {
+    /// The agg table the full days are read from.
+    pub(super) const fn table(&self) -> &'static str {
+        if self.by_hero {
+            HERO_AGG_TABLE
+        } else {
+            AGG_TABLE
+        }
+    }
+
     /// Days the agg table must have been built for: every full day before today. Today's
     /// partition may still be missing right after midnight; it then simply lacks the newest
     /// matches, like any agg row between two refreshes.
@@ -150,12 +188,12 @@ impl AggPlan {
 }
 
 /// Splits `query` into full days for the agg table and edge windows for `match_player`, or
-/// `None` when the agg table cannot answer it: player-level or match id filters, match modes
-/// outside Ranked/Unranked, duration filters off the bucket grid, a window older than the
-/// horizon, or no full day in the window. Expects rounded timestamps.
+/// `None` when the agg tables cannot answer it: player-level filters other than heroes, match id
+/// filters, match modes outside Ranked/Unranked, duration filters off the bucket grid, a window
+/// older than the horizon, or no full day in the window. Hero filters read [`HERO_AGG_TABLE`].
+/// Expects rounded timestamps.
 pub(super) fn plan(query: &PlayerPerformanceCurveQuery, now: i64) -> Option<AggPlan> {
-    let has_player_filters = is_non_empty(query.hero_ids.as_deref())
-        || is_non_empty(query.account_ids.as_deref())
+    let has_player_filters = is_non_empty(query.account_ids.as_deref())
         || is_non_empty(query.include_item_ids.as_deref())
         || is_non_empty(query.exclude_item_ids.as_deref())
         || is_non_empty(query.ability_order_prefix.as_deref())
@@ -189,6 +227,7 @@ pub(super) fn plan(query: &PlayerPerformanceCurveQuery, now: i64) -> Option<AggP
         first_day,
         end_day,
         edges,
+        by_hero: is_non_empty(query.hero_ids.as_deref()),
     })
 }
 
@@ -250,14 +289,21 @@ pub(super) fn build_agg_query(query: &PlayerPerformanceCurveQuery, plan: &AggPla
         )
     };
     let relative = resolution != 0;
+    // Hero requests read only their heroes' rows, from the hero agg table and, for the edges,
+    // through the hero projection of `match_player`.
+    let hero_filter = match query.hero_ids.as_deref() {
+        Some(hero_ids) if plan.by_hero => format!(" AND hero_id IN ({})", id_list(hero_ids)),
+        _ => String::new(),
+    };
     let mut parts = vec![format!(
         "SELECT toUInt32({agg_time}) AS gt, {summed}, sum(agg.n * {agg_position}) AS position_sum
-        FROM {AGG_TABLE} AS agg
+        FROM {table} AS agg
         WHERE relative = {relative}
             AND day >= toDate({first_day}) AND day < toDate({end_day})
             AND {match_mode_filter}
-            AND {game_mode_filter}{filters}
+            AND {game_mode_filter}{filters}{hero_filter}
         GROUP BY gt",
+        table = plan.table(),
         first_day = plan.first_day,
         end_day = plan.end_day,
         filters = agg_filters(query),
@@ -298,7 +344,7 @@ pub(super) fn build_agg_query(query: &PlayerPerformanceCurveQuery, plan: &AggPla
             FROM match_player
             WHERE {match_mode_filter}
                 AND {game_mode_filter}
-                AND duration_s > 0{info_filters}
+                AND duration_s > 0{info_filters}{hero_filter}
         )
         ARRAY JOIN timestamp_s{join}
         {edge_filter}
@@ -306,6 +352,13 @@ pub(super) fn build_agg_query(query: &PlayerPerformanceCurveQuery, plan: &AggPla
         ));
     }
 
+    // Without a hero filter the planner would pick a hero-led projection for the edges and read
+    // all of it; with one, the hero projection is what keeps them cheap.
+    let settings = if plan.by_hero {
+        "log_comment = 'player_performance_curve_hero_agg', apply_patch_parts = 0"
+    } else {
+        "log_comment = 'player_performance_curve_agg', apply_patch_parts = 0, optimize_use_projections = 0"
+    };
     format!(
         "
     SELECT
@@ -322,17 +375,18 @@ pub(super) fn build_agg_query(query: &PlayerPerformanceCurveQuery, plan: &AggPla
         GROUP BY gt
     )
     ORDER BY game_time
-    SETTINGS log_comment = 'player_performance_curve_agg', apply_patch_parts = 0, optimize_use_projections = 0
+    SETTINGS {settings}
     ",
         parts = parts.join("\n        UNION ALL\n        "),
     )
 }
 
-/// Days in `[from, to)` (unix midnights) the refresh job has built, from its state table.
-pub(super) fn built_days_query(from: i64, to: i64) -> String {
+/// Days in `[from, to)` (unix midnights) the refresh job has built of `table`, from its state
+/// table.
+pub(super) fn built_days_query(table: &str, from: i64, to: i64) -> String {
     format!(
         "SELECT count() FROM {state} FINAL
-        WHERE table_name = '{AGG_TABLE}' AND day >= toDate({from}) AND day < toDate({to})
+        WHERE table_name = '{table}' AND day >= toDate({from}) AND day < toDate({to})
         SETTINGS log_comment = 'player_performance_curve_agg_coverage', apply_patch_parts = 0",
         state = crate::services::cohort_agg_refresh::STATE_TABLE,
     )
@@ -404,6 +458,7 @@ mod tests {
         assert!(plan(&query(Some(0), None), NOW).is_none());
         let mut q = query(Some(TODAY - 5 * DAY_S), None);
         q.hero_ids = Some(vec![7]);
+        q.account_ids = Some(vec![42]);
         assert!(plan(&q, NOW).is_none());
         let mut q = query(Some(TODAY - 5 * DAY_S), None);
         q.max_duration_s = Some(2000);
@@ -424,6 +479,42 @@ mod tests {
             let plan = plan(&q, NOW).unwrap();
             assert_valid_sql(&build_agg_query(&q, &plan));
         }
-        assert_valid_sql(&built_days_query(TODAY - DAY_S, TODAY));
+        assert_valid_sql(&built_days_query(AGG_TABLE, TODAY - DAY_S, TODAY));
+    }
+
+    #[test]
+    fn hero_requests_read_the_hero_agg_table() {
+        let mut q = query(Some(TODAY - 10 * DAY_S + 3600), Some(TODAY - DAY_S + 3600));
+        let hero_less = plan(&q, NOW).unwrap();
+        assert_eq!(hero_less.table(), AGG_TABLE);
+        let hero_less_sql = build_agg_query(&q, &hero_less);
+        assert!(!hero_less_sql.contains("hero_id"));
+        assert!(hero_less_sql.contains("optimize_use_projections = 0"));
+
+        q.hero_ids = Some(vec![7, 15]);
+        let by_hero = plan(&q, NOW).unwrap();
+        assert_eq!(by_hero.table(), HERO_AGG_TABLE);
+        assert_eq!(by_hero.edges, hero_less.edges);
+        let sql = build_agg_query(&q, &by_hero);
+        assert_valid_sql(&sql);
+        assert!(sql.contains(&format!("FROM {HERO_AGG_TABLE} AS agg")));
+        // The full days and both partial-day edges.
+        assert_eq!(sql.matches("AND hero_id IN (7, 15)").count(), 3);
+        // The edges read the hero projection.
+        assert!(!sql.contains("optimize_use_projections"));
+        assert!(sql.contains("log_comment = 'player_performance_curve_hero_agg'"));
+    }
+
+    #[test]
+    fn hero_rollup_rows_add_hero_id_after_day() {
+        let body = hero_agg_select_body("start_time >= now() - INTERVAL 1 DAY");
+        assert_parses(&body);
+        assert!(
+            body.contains("toDate(start_time) AS day,\n    hero_id,\n    ifNull(average_badge, 0)")
+        );
+        assert!(body.contains("GROUP BY game_mode, match_mode, day, hero_id, least_badge,"));
+        assert!(body.contains("SELECT duration_s, hero_id, game_mode, match_mode"));
+        let plain = agg_select_body("TRUE");
+        assert!(!plain.contains("hero_id"));
     }
 }

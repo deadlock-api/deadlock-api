@@ -1,6 +1,7 @@
 //! Refreshes every day-partitioned analytics rollup every 30 minutes, not just the cohort ones
 //! the name comes from: `item_stats_agg_v2`, the hero-less and cohort rollups by buy time and net
-//! worth, the enemy-hero rollup, `player_performance_curve_agg_v2`, the item-flow rollups (nodes, edges,
+//! worth, the enemy-hero rollup, `player_performance_curve_agg_v2` and its per-hero twin
+//! `player_performance_curve_hero_agg`, the item-flow rollups (nodes, edges,
 //! totals; of all players and per included upgrade), the item pair rollup, `hero_item_stats_agg`,
 //! `game_stats_agg`, `hero_pair_stats_agg` and `hero_stats_duration_agg`.
 //! Each run rebuilds only the days whose source matches grew past [`rebuild_threshold`] since
@@ -50,6 +51,12 @@ const PER_DAY_MAX_MEMORY_BYTES: u64 = 15_032_385_536;
 /// CPU-s (~4 min at 8 threads), so the first runs, which build the whole horizon, interleave with
 /// the other rollups' instead of holding them stale for ~5 h.
 const INCLUDE_ROLLUP_DAYS_PER_RUN: usize = 6;
+
+/// Days the per-hero curve rollup builds per run. A day takes ~230 CPU-s (~50 s at 8 threads,
+/// 7.6 GiB, 2026-12-05 on prod), so its first runs, which build the 180-day horizon newest day
+/// first, take ~7 min each instead of holding the other rollups stale for ~2.5 h. Its warm runs
+/// rebuild ~2 days.
+const HERO_CURVE_DAYS_PER_RUN: usize = 8;
 
 /// Slices a day of the cohort rollups and the normal-mode include edges rollup is built in. One
 /// INSERT expands each player row by every item it owns (cohort) or bought (include): ~930M rows
@@ -155,6 +162,8 @@ enum Source {
     EnemyHero,
     /// Sums every stats tick's metrics per time key (`player_performance_curve_agg_v2`).
     PerformanceCurve,
+    /// The same per hero (`player_performance_curve_hero_agg`).
+    PerformanceCurveByHero,
     /// One row per purchase, at the `item_stats_agg_v2` grain.
     ItemStats,
     /// One row per purchase, per item and buy minute or net worth step, without a hero.
@@ -215,6 +224,16 @@ const HERO_STATS_DURATION_SPEC: CohortSpec = CohortSpec {
         rebuild_after_days: 7,
         max_days_per_run: 300,
     }),
+};
+
+/// The per-hero curve rollup: ~4x the build cost of the hero-less one, so its runs build at most
+/// [`HERO_CURVE_DAYS_PER_RUN`] days.
+const HERO_CURVE_SPEC: CohortSpec = CohortSpec {
+    table: player_performance_curve_agg::HERO_AGG_TABLE,
+    staging: player_performance_curve_agg::HERO_AGG_STAGING,
+    source: Source::PerformanceCurveByHero,
+    horizon_days: player_performance_curve_agg::AGG_HORIZON_DAYS,
+    history: None,
 };
 
 // The cohort tables carry uniqCombined(12) player states (v3, 2026-11-13): at precision 14 (v2)
@@ -323,6 +342,8 @@ fn cohort_specs() -> Vec<CohortSpec> {
             }),
         },
         HERO_STATS_DURATION_SPEC,
+        // Last, with a per-run day cap.
+        HERO_CURVE_SPEC,
     ]
 }
 
@@ -387,6 +408,9 @@ fn select_body(spec: &CohortSpec, since_clause: &str, slice: Slice) -> String {
         Source::EnemyHero => return enemy_hero_select_body(since_clause, None),
         Source::PerformanceCurve => {
             return player_performance_curve_agg::agg_select_body(since_clause);
+        }
+        Source::PerformanceCurveByHero => {
+            return player_performance_curve_agg::hero_agg_select_body(since_clause);
         }
         Source::ItemStats => return item_stats::item_stats_agg_select_body(since_clause),
         Source::ItemBuckets(agg) => return agg.select_body(since_clause),
@@ -763,6 +787,14 @@ impl CohortSpec {
         }
     }
 
+    /// The most days a run rebuilds, or `None` for every stale day.
+    const fn max_days_per_run(&self) -> Option<usize> {
+        match self.source {
+            Source::PerformanceCurveByHero => Some(HERO_CURVE_DAYS_PER_RUN),
+            _ => None,
+        }
+    }
+
     /// Whether this is an include item-flow rollup (see [`include_rollup_due`]).
     const fn is_include_rollup(&self) -> bool {
         matches!(
@@ -823,7 +855,10 @@ async fn refresh(
     let stale = match &spec.history {
         Some(history) => history_rebuilds(ch_client, history, &source, stale, &stored).await?,
         None if spec.is_include_rollup() => include_rollup_due(&source, stale),
-        None => stale,
+        None => match spec.max_days_per_run() {
+            Some(max_days) => stale.into_iter().take(max_days).collect(),
+            None => stale,
+        },
     };
     // Newest first: recent days are read the most, and fill in from `match_player` until built.
     // Each day is recorded as soon as it is built, so a pass cut short (an error, a deploy) keeps

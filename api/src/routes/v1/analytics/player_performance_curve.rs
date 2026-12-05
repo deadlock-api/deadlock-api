@@ -530,16 +530,17 @@ fn build_query(query: &PlayerPerformanceCurveQuery) -> String {
     )
 }
 
-/// Whether the agg table holds every day in `[from, to)`. Days are built once and only
+/// Whether the agg table `table` holds every day in `[from, to)`. Days are built once and only
 /// rebuilt in place, so a positive answer stays true; a negative one is rechecked soon.
 #[cached(
     max_size = 1_000,
     ttl_secs = 600,
-    convert = "{ days }",
-    key = "(i64, i64)"
+    convert = "{ (table, days) }",
+    key = "(&'static str, (i64, i64))"
 )]
 async fn agg_days_built(
     ch_client: &clickhouse::Client,
+    table: &'static str,
     days: (i64, i64),
 ) -> clickhouse::error::Result<bool> {
     let (from, to) = days;
@@ -547,7 +548,9 @@ async fn agg_days_built(
         return Ok(true);
     }
     let built: u64 = ch_client
-        .query(&player_performance_curve_agg::built_days_query(from, to))
+        .query(&player_performance_curve_agg::built_days_query(
+            table, from, to,
+        ))
         .fetch_one_tracked()
         .await?;
     Ok(i64::try_from(built).is_ok_and(|built| built == to.saturating_sub(from) / 86_400))
@@ -564,7 +567,9 @@ async fn get_player_performance_curve(
     round_timestamps(&mut query.min_unix_timestamp, &mut query.max_unix_timestamp);
     let now = chrono::Utc::now().timestamp();
     let agg_plan = match player_performance_curve_agg::plan(&query, now) {
-        Some(plan) if agg_days_built(ch_client, plan.required_days(now)).await? => Some(plan),
+        Some(plan) if agg_days_built(ch_client, plan.table(), plan.required_days(now)).await? => {
+            Some(plan)
+        }
         _ => None,
     };
     let query_str = agg_plan.map_or_else(
