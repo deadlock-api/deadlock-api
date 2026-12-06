@@ -3,11 +3,11 @@
 # See with-sccache.sh for how the builds use it.
 set -eu
 
-version=0.20.0
+version=0.21.0
 arch=$(uname -m)
 case "$arch" in
-    x86_64) sha256=c3c5db9cd7e3be12b7bab350d8fe8ae7dcfb7269d5432b269e0dffa1a87c6ed2 ;;
-    aarch64) sha256=1bd78037804baeb9655f6baf8791f99c43388fae6d6b16944d3d93542fa5711a ;;
+    x86_64) sha256=178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80 ;;
+    aarch64) sha256=3665b29aa28a6bf40eb13cbc559a0597822d3cf6c868015de1dacd8372266918 ;;
     *) echo "install-sccache: no sccache build for $arch" >&2; exit 1 ;;
 esac
 

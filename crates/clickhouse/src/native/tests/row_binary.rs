@@ -7,7 +7,7 @@ use crate::native::{Block, Column, Layout, LayoutKind, block_encoder, to_row_bin
 use bytes::{Bytes, BytesMut};
 use clickhouse_types::DataTypeNode;
 use rand::rngs::SmallRng;
-use rand::{Rng as _, SeedableRng as _};
+use rand::{RngExt as _, SeedableRng as _};
 use std::collections::VecDeque;
 
 /// Types to test, with names as the server writes them.

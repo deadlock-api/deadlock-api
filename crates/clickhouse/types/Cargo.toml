@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 thiserror = "2.0"
-bytes = "1.10.1"
+bytes = "1.12.2"
 
 [lints]
 workspace = true

@@ -4,7 +4,12 @@ import { extendTailwindMerge } from "tailwind-merge";
 
 // The type sizes tokens.css adds to Tailwind's scale. Unknown to tailwind-merge, `text-caps` read as a color and was
 // dropped next to `text-muted-foreground`; named here, they merge as font sizes.
-const twMerge = extendTailwindMerge({ extend: { theme: { text: ["caps", "nav-current"] } } });
+// Since 3.7.2 tailwind-merge drops a `leading-*` that comes before a font size (Tailwind v3 behaviour). In v4 a
+// `leading-*` wins over the font size's own line height in any order, so the two must not conflict.
+const twMerge = extendTailwindMerge({
+  override: { conflictingClassGroups: { "font-size": [] } },
+  extend: { theme: { text: ["caps", "nav-current"] } },
+});
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));

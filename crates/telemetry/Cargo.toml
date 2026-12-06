@@ -12,13 +12,12 @@ process-memory = ["dep:metrics", "dep:tokio"]
 
 [dependencies]
 metrics = { workspace = true, optional = true }
-metrics-exporter-prometheus = { version = "0.18", optional = true }
+metrics-exporter-prometheus = { version = "0.18.3", optional = true }
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 opentelemetry-appender-tracing = { workspace = true, features = ["experimental_span_attributes"] }
 # Only for its `prefer-post-quantum` feature, see the workspace Cargo.toml.
-rustls = { workspace = true }
 thiserror = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["time"] }
 tracing = { workspace = true }

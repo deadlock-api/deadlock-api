@@ -24,7 +24,7 @@ strum = { version = "0.28.0", features = ["derive"] }
 haste = { workspace = true, features = ["async"] }
 async-stream = "0.3.6"
 thiserror = "2.0.21"
-serde-env = "0.3.0"
+serde-env = "0.3.1"
 steam-id = { workspace = true }
 bytes = "1.12.2"
 mimalloc = { workspace = true }

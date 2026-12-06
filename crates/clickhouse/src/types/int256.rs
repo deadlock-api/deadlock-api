@@ -101,11 +101,7 @@ impl UInt256 {
     // https://github.com/isaacholt100/bnum/discussions/54
     #[inline]
     const fn as_bnum(&self) -> bnum::types::U256 {
-        // `U256::from_le_bytes()` requires nightly:
-        // https://docs.rs/bnum/latest/bnum/struct.BUint.html#method.from_le_slice
-        //
-        // We don't just directly wrap `U256` because `to_le_bytes()` *also* requires nightly
-        bnum::types::U256::from_digits(le_digits(&self.le_bytes))
+        bnum::types::U256::from_le_bytes(self.le_bytes)
     }
 }
 
@@ -391,7 +387,7 @@ impl Int256 {
     // See comments on `UInt256::to_bnum()` above
     #[inline]
     const fn as_bnum(&self) -> bnum::types::I256 {
-        bnum::types::I256::from_bits(bnum::types::U256::from_digits(le_digits(&self.le_bytes)))
+        bnum::types::I256::from_le_bytes(self.le_bytes)
     }
 }
 
@@ -559,50 +555,6 @@ fn widen_from_le_bytes<const N: usize>(bytes: [u8; N]) -> [u8; 32] {
     }
 
     le_bytes
-}
-
-/// The four little-endian `u64` digits of `bnum`'s 256-bit integers.
-const fn le_digits(bytes: &[u8; 32]) -> [u64; 4] {
-    let [
-        a0,
-        a1,
-        a2,
-        a3,
-        a4,
-        a5,
-        a6,
-        a7,
-        b0,
-        b1,
-        b2,
-        b3,
-        b4,
-        b5,
-        b6,
-        b7,
-        c0,
-        c1,
-        c2,
-        c3,
-        c4,
-        c5,
-        c6,
-        c7,
-        d0,
-        d1,
-        d2,
-        d3,
-        d4,
-        d5,
-        d6,
-        d7,
-    ] = *bytes;
-    [
-        u64::from_le_bytes([a0, a1, a2, a3, a4, a5, a6, a7]),
-        u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]),
-        u64::from_le_bytes([c0, c1, c2, c3, c4, c5, c6, c7]),
-        u64::from_le_bytes([d0, d1, d2, d3, d4, d5, d6, d7]),
-    ]
 }
 
 #[inline]

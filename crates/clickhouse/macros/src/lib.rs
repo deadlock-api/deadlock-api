@@ -24,7 +24,9 @@ use serde_derive_internals::{
     Ctxt,
     attr::{Container, Default as SerdeDefault, Field},
 };
-use syn::{Data, DataStruct, DeriveInput, Error, Fields, Lifetime, Result, parse_macro_input};
+use syn::{
+    Data, DataStruct, DeriveInput, Error, Fields, Ident, Lifetime, Result, parse_macro_input,
+};
 
 mod attributes;
 
@@ -45,13 +47,17 @@ fn column_names(data: &DataStruct, cx: &Ctxt, container: &Container) -> Result<T
     Ok(match &data.fields {
         Fields::Named(fields) => {
             let rename_rule = container.rename_all_rules().deserialize;
+            // Only read for `with`-style paths, which a Row derive never generates.
+            let private = Ident::new("__private", Span::call_site());
             let column_names_iter = fields
                 .named
                 .iter()
                 .enumerate()
-                .map(|(index, field)| Field::from_ast(cx, index, field, None, &SerdeDefault::None))
+                .map(|(index, field)| {
+                    Field::from_ast(cx, index, field, None, &SerdeDefault::None, &private)
+                })
                 .filter(|field| !field.skip_serializing() && !field.skip_deserializing())
-                .map(|field| rename_rule.apply_to_field(field.name().serialize_name()));
+                .map(|field| rename_rule.apply_to_field(&field.name().serialize_name().value));
 
             quote! {
                 &[#( #column_names_iter,)*]
