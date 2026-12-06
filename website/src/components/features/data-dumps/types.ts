@@ -1,10 +1,12 @@
+import type { LakeFormat } from "./utils";
+
 export interface ColumnInfo {
   name: string;
   type: string;
   comment?: string;
 }
 
-// Shape of https://data.deadlock-api.com/v1/manifest.json (written by the API's data_dump service).
+// Shape of https://data.deadlock-api.com/v1/manifest.json and v2/manifest.json (written by the API's data_dump service).
 export type FileKind = "base" | "delta" | "residual" | "snapshot";
 
 export interface ManifestFile {
@@ -22,6 +24,17 @@ export interface ManifestFile {
   max_match_id?: number;
   min_start_time?: number;
   max_start_time?: number;
+  /** The table's column count when the file was written: files with the same count share a schema. */
+  columns?: number;
+}
+
+/** A small Parquet file of a Vortex table's first rows, for readers without a Vortex reader. */
+export interface ManifestSample {
+  key: string;
+  rows: number;
+  bytes: number;
+  columns: number;
+  built_at: string;
 }
 
 export interface ManifestTable {
@@ -34,6 +47,7 @@ export interface ManifestTable {
   building?: number;
   watermark_hi?: number;
   files: ManifestFile[];
+  sample?: ManifestSample;
 }
 
 /** A view of the catalog: its SELECT reads the tables and views by their unqualified names. */
@@ -49,6 +63,8 @@ export interface Manifest {
   version: number;
   generated_at: string | null;
   public_url: string;
+  /** Missing in manifests written before the Vortex lake: Parquet. */
+  format?: LakeFormat;
   catalog: string | null;
   duckdb_version: string | null;
   tables: Record<string, ManifestTable>;
@@ -79,6 +95,18 @@ export interface LakeTable extends ManifestTable {
   totalBytes: number;
   totalRows: number;
   lastBuiltAt: string | null;
+  /** Parquet files the in-browser preview reads: the table's own files, or the sample of a Vortex table. */
+  previewUrls: string[];
+}
+
+export function lakeFormat(manifest: Manifest): LakeFormat {
+  return manifest.format ?? "parquet";
+}
+
+/** Whether a lake can stand in for the other one: it has a catalog and every table is loaded. */
+export function isLakeComplete(manifest: Manifest): boolean {
+  const tables = Object.values(manifest.tables);
+  return manifest.catalog !== null && tables.length > 0 && tables.every((t) => t.status === "ready");
 }
 
 export function lakeTables(manifest: Manifest): LakeTable[] {
@@ -90,9 +118,12 @@ export function lakeTables(manifest: Manifest): LakeTable[] {
         .filter((f) => t.policy === "snapshot" || (f.generation ?? 0) === generation)
         .map((f) => Object.assign({ url: `${base}/${f.key}` }, f))
         .sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
+      const previewUrls =
+        lakeFormat(manifest) === "parquet" ? files.map((f) => f.url) : t.sample ? [`${base}/${t.sample.key}`] : [];
       const table: LakeTable = Object.assign({}, t, {
         name,
         files,
+        previewUrls,
         totalBytes: files.reduce((sum, f) => sum + f.bytes, 0),
         totalRows: files.reduce((sum, f) => sum + f.rows, 0),
         lastBuiltAt: files.reduce<string | null>(
