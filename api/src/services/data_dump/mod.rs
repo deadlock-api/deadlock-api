@@ -2,8 +2,13 @@
 //!
 //! One replica (redis lease) runs a tick every hour: hourly delta files for incremental
 //! tables, fresh snapshots for the small ones, a bounded amount of partition rebuilds
-//! (compaction), a `DuckLake` catalog, and finally a conditional write of `manifest.json`,
-//! the only state readers see. Any failure leaves the manifest untouched; the next tick
+//! (compaction), a catalog, and finally a conditional write of `manifest.json`, the only state
+//! readers see.
+//!
+//! There can be two lakes, each under its own key prefix with its own manifest, lease and
+//! checkpoint: the Parquet one with a `DuckLake` catalog (`v1`), and the Vortex one with a plain
+//! read-only `DuckDB` catalog of views over `read_vortex` (`v2`), which replaces it. Their
+//! ticks run one after the other. Any failure leaves the manifest untouched; the next tick
 //! resumes from the working manifest checkpointed after every export (`checkpoint`), or from
 //! the published one. Objects a published manifest dropped are swept at the start of the
 //! next tick, so they outlive it by less than an hour.
@@ -26,7 +31,10 @@ use tracing::{error, info, warn};
 
 use self::compaction::Params;
 use self::export::{Exporter, Increment};
-use self::manifest::{Column, FileEntry, FileKind, Manifest, PolicyKind, TableState, TableStatus};
+use self::manifest::{
+    Column, FileEntry, FileKind, LakeFormat, Manifest, PolicyKind, Sample, TableState, TableStatus,
+    column_count,
+};
 use self::policy::{Policy, TABLES, TablePolicy};
 use crate::SHUTDOWN_TOKEN;
 use crate::context::DataDumpConfig;
@@ -46,9 +54,11 @@ mod sweep;
 const TICK: Duration = Duration::from_secs(3600);
 const HOUR: i64 = 3600;
 const FOLD_EVERY: chrono::Duration = chrono::Duration::hours(20);
-const LEASE_KEY: &str = "data_dump:leader";
 /// Base files per tick whose missing `match_id` / `start_time` bounds are read.
 const BOUNDS_BACKFILL_PER_TICK: usize = 500;
+/// Rows in a table's sample file (Vortex lake), and how often it is rewritten.
+const SAMPLE_ROWS: u64 = 100;
+const SAMPLE_EVERY: chrono::Duration = chrono::Duration::hours(24);
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DumpError {
@@ -72,6 +82,8 @@ pub(crate) enum DumpError {
     ManifestConflict,
     #[error("unsupported manifest format version {0}")]
     ManifestFormat(u32),
+    #[error("{key} describes a {found:?} lake")]
+    LakeFormat { key: String, found: LakeFormat },
     #[error("shutting down")]
     Shutdown,
     #[error("catalog: {0} data files not under the public URL")]
@@ -80,6 +92,10 @@ pub(crate) enum DumpError {
 
 pub(crate) struct DataDump {
     pub(crate) config: DataDumpConfig,
+    /// Format of this lake's data files.
+    pub(crate) format: LakeFormat,
+    /// Key prefix of this lake inside the bucket (`config.prefix` or `config.vortex_prefix`).
+    pub(crate) prefix: String,
     /// `dump_user`: reads the `dump.*` views and writes to R2 through the named collection.
     pub(crate) ch_dump: clickhouse::Client,
     /// Admin client for the GDPR row policies.
@@ -88,7 +104,7 @@ pub(crate) struct DataDump {
     pub(crate) redis: ConnectionManager,
     pub(crate) feature_flags: FeatureFlags,
     pub(crate) store: Arc<dyn ObjectStore>,
-    /// The same bucket as `store`, for the catalog build's `DuckDB` reads.
+    /// The same bucket as `store`, for the `DuckLake` catalog build's `DuckDB` reads.
     pub(crate) footer_source: catalog::FooterSource,
     pub(crate) work_dir: PathBuf,
 }
@@ -111,6 +127,9 @@ struct PublishedCatalog {
 #[derive(Clone, Copy)]
 struct BaseExport<'a> {
     name: &'a str,
+    sink: &'a sql::Sink<'a>,
+    /// Number of the table's columns (see `FileEntry::columns`).
+    columns: u32,
     generation: u32,
     range: sql::BaseRange<'a>,
     watermark: &'a str,
@@ -123,6 +142,9 @@ struct BaseExport<'a> {
 #[derive(Clone, Copy)]
 struct ResidualExport<'a> {
     name: &'a str,
+    sink: &'a sql::Sink<'a>,
+    /// Number of the table's columns (see `FileEntry::columns`).
+    columns: u32,
     generation: u32,
     partition_expr: &'a str,
     watermark: &'a str,
@@ -169,8 +191,12 @@ fn shutdown_check() -> Result<(), DumpError> {
 }
 
 impl DataDump {
-    pub(crate) fn spawn(self) {
-        let this = Arc::new(self);
+    /// Runs the ticks of `dumps` (one per lake) every hour, one after the other, so the lakes
+    /// never export at the same time.
+    pub(crate) fn spawn_all(dumps: Vec<Self>) {
+        if dumps.is_empty() {
+            return;
+        }
         // Tracked, so a shutdown waits for the tick to give up its lease (see `tick`).
         crate::BACKGROUND_TASKS.spawn(async move {
             let mut tick = tokio::time::interval(TICK);
@@ -180,17 +206,45 @@ impl DataDump {
                 .await
                 .is_some()
             {
-                if !this.feature_flags.is_enabled(&DATA_DUMP) {
-                    info!("data dump: disabled by its feature flag; skipping tick");
-                    continue;
+                for dump in &dumps {
+                    if SHUTDOWN_TOKEN.is_cancelled() {
+                        break;
+                    }
+                    if !dump.feature_flags.is_enabled(&DATA_DUMP) {
+                        info!("data dump: disabled by its feature flag; skipping tick");
+                        break;
+                    }
+                    dump.tick().await;
                 }
-                this.tick().await;
             }
         });
     }
 
     fn key(&self, rest: &str) -> String {
-        format!("{}/{rest}", self.config.prefix.trim_matches('/'))
+        format!("{}/{rest}", self.prefix.trim_matches('/'))
+    }
+
+    /// The redis keys of this lake's lease and checkpoint. The Parquet lake keeps the names
+    /// from before there were two lakes, so a deploy does not lose its checkpoint.
+    fn redis_key(&self, name: &str) -> String {
+        match self.format {
+            LakeFormat::Parquet => format!("data_dump:{name}"),
+            LakeFormat::Vortex => format!("data_dump:{name}:vortex"),
+        }
+    }
+
+    fn checkpoint_key(&self) -> String {
+        self.redis_key("checkpoint")
+    }
+
+    /// The export target of a table with `columns`.
+    fn sink(&self, columns: &[Column]) -> sql::Sink<'_> {
+        sql::Sink::new(&self.config.named_collection, self.format, columns)
+    }
+
+    /// Key of a new data file: `tables/<rest>.<extension>` under this lake's prefix.
+    fn data_key(&self, rest: &str) -> String {
+        self.key(&format!("tables/{rest}.{}", self.format.extension()))
     }
 
     async fn tick(&self) {
@@ -202,7 +256,7 @@ impl DataDump {
             .collect();
         let lease = match Lease::acquire(
             self.redis.clone(),
-            LEASE_KEY,
+            &self.redis_key("leader"),
             &run_id,
             Duration::from_secs(self.config.lease_ttl_secs),
         )
@@ -210,7 +264,10 @@ impl DataDump {
         {
             Ok(Some(lease)) => lease,
             Ok(None) => {
-                info!("data dump: another replica holds the lease; skipping tick");
+                info!(
+                    prefix = self.prefix,
+                    "data dump: another replica holds the lease; skipping tick"
+                );
                 return;
             }
             Err(e) => {
@@ -218,7 +275,7 @@ impl DataDump {
                 return;
             }
         };
-        info!(run_id, "data dump tick started");
+        info!(run_id, prefix = self.prefix, "data dump tick started");
         let started = std::time::Instant::now();
         // Exports run for hours, longer than the shutdown grace period. Dropping one mid-way
         // is safe: its queries keep running server-side and the next leader kills them first
@@ -232,11 +289,13 @@ impl DataDump {
         match result {
             Ok(()) => info!(
                 run_id,
+                prefix = self.prefix,
                 secs = started.elapsed().as_secs(),
                 "data dump tick finished"
             ),
             Err(e) => error!(
                 run_id,
+                prefix = self.prefix,
                 secs = started.elapsed().as_secs(),
                 "data dump tick failed: {e}"
             ),
@@ -249,18 +308,30 @@ impl DataDump {
             ch: self.ch_dump.clone(),
             store: Arc::clone(&self.store),
             named_collection: self.config.named_collection.clone(),
+            format: self.format,
             run_id: run_id.to_owned(),
         };
+        if !self.can_write(&exporter).await? {
+            return Ok(());
+        }
         // Exports of a replaced container keep running server-side; nobody would record them.
+        // Both lakes' exports share the log comment, but their ticks never overlap.
         if let Err(e) = self.ch_dump.query(&sql::kill_orphans()).execute().await {
             warn!("data dump: could not kill orphaned queries: {e}");
         }
 
         let manifest_key = self.key("manifest.json");
+        let checkpoint_key = self.checkpoint_key();
         let manifest::LoadedManifest {
             mut manifest,
             e_tag,
-        } = manifest::load(&self.store, &manifest_key, &self.config.public_url).await?;
+        } = manifest::load(
+            &self.store,
+            &manifest_key,
+            &self.config.public_url,
+            self.format,
+        )
+        .await?;
         manifest.public_url = self.config.public_url.trim_end_matches('/').to_owned();
         // Readers re-read the manifest far more often than hourly (the MCP server every 5
         // minutes), so whatever the previous publish dropped can go before this tick uploads.
@@ -272,7 +343,7 @@ impl DataDump {
 
         // Resume an unfinished tick. Its uploads are newer than the published manifest, so the
         // sweep above left them alone.
-        if let Some(working) = checkpoint::load(&self.redis, &manifest).await {
+        if let Some(working) = checkpoint::load(&self.redis, &checkpoint_key, &manifest).await {
             info!(
                 version = manifest.version,
                 "data dump: resuming the unfinished tick from its checkpoint"
@@ -311,35 +382,29 @@ impl DataDump {
                 }
                 first_error.get_or_insert(e);
             }
-            checkpoint::save(&self.redis, &manifest).await;
+            if self.format == LakeFormat::Vortex {
+                self.refresh_sample(&exporter, &mut manifest, table.name)
+                    .await;
+            }
+            checkpoint::save(&self.redis, &checkpoint_key, &manifest).await;
         }
         if fold_due {
             manifest.last_fold_at = Some(Utc::now());
         }
 
         let next_version = manifest.version.saturating_add(1);
-        if manifest
-            .tables
-            .values()
-            .any(|t| t.status == TableStatus::Ready)
+        if let Err(e) = self
+            .update_catalog(&mut manifest, next_version, run_id)
+            .await
         {
-            match self.build_catalog(&manifest, next_version, run_id).await {
-                Ok(published) => {
-                    manifest.catalog = Some(published.key);
-                    manifest.duckdb_version = Some(published.duckdb_version);
-                    manifest.views = published.views;
-                }
-                Err(e) => {
-                    error!("data dump: catalog build failed, keeping the previous catalog: {e}");
-                    first_error.get_or_insert(e);
-                }
-            }
+            error!("data dump: catalog build failed, keeping the previous catalog: {e}");
+            first_error.get_or_insert(e);
         }
 
         manifest.version = next_version;
         manifest.generated_at = Some(Utc::now());
         manifest::publish(&self.store, &manifest_key, &manifest, e_tag.as_deref()).await?;
-        checkpoint::clear(&self.redis).await;
+        checkpoint::clear(&self.redis, &checkpoint_key).await;
         info!(
             version = manifest.version,
             url = manifest.url(&manifest_key),
@@ -351,6 +416,46 @@ impl DataDump {
             "data dump manifest published"
         );
         first_error.map_or(Ok(()), Err)
+    }
+
+    /// Builds the catalog of `manifest` (if any table is ready) and records it there.
+    async fn update_catalog(
+        &self,
+        manifest: &mut Manifest,
+        version: u64,
+        run_id: &str,
+    ) -> Result<(), DumpError> {
+        if !manifest
+            .tables
+            .values()
+            .any(|t| t.status == TableStatus::Ready)
+        {
+            return Ok(());
+        }
+        let published = self.build_catalog(manifest, version, run_id).await?;
+        manifest.catalog = Some(published.key);
+        manifest.duckdb_version = Some(published.duckdb_version);
+        manifest.views = published.views;
+        Ok(())
+    }
+
+    /// Whether `ClickHouse` can write this lake's files: the Vortex lake needs the
+    /// `output_format_vortex_compression` setting.
+    async fn can_write(&self, exporter: &Exporter) -> Result<bool, DumpError> {
+        if self.format == LakeFormat::Parquet {
+            return Ok(true);
+        }
+        let supported = exporter
+            .fetch_i64(sql::supports_vortex_compact(), "vortex-support")
+            .await?
+            > 0;
+        if !supported {
+            warn!(
+                "data dump: ClickHouse has no output_format_vortex_compression setting \
+                 (needs a release with vortex 0.95 and ClickHouse#138096); skipping the Vortex lake"
+            );
+        }
+        Ok(supported)
     }
 
     /// Deletes data files and catalogs `manifest`, published at `published_at`, no longer
@@ -424,7 +529,7 @@ impl DataDump {
             .get(name)
             .map_or(0, |s| s.files.iter().map(|f| f.bytes).sum());
         let files = self
-            .export_snapshot_files(exporter, name, chunk_column, estimate, now_hi)
+            .export_snapshot_files(exporter, name, &columns, chunk_column, estimate, now_hi)
             .await?;
         if files.is_empty() {
             warn!("data dump: {name} is empty; keeping the previous snapshot");
@@ -448,11 +553,13 @@ impl DataDump {
         &self,
         exporter: &Exporter,
         name: &str,
+        columns: &[Column],
         chunk_column: Option<&str>,
         estimate: u64,
         now_hi: i64,
     ) -> Result<Vec<FileEntry>, DumpError> {
         let step = format!("{name}-snapshot");
+        let sink = self.sink(columns);
         let mut todo = match chunk_column {
             Some(column) => {
                 self.split_snapshot(
@@ -473,17 +580,12 @@ impl DataDump {
         let mut seq = 0u32;
         while let Some(chunk) = todo.pop() {
             shutdown_check()?;
-            let key = self.key(&format!(
-                "tables/{name}/snapshot/{}-{}-{seq}.parquet",
+            let key = self.data_key(&format!(
+                "{name}/snapshot/{}-{}-{seq}",
                 ts(now_hi),
                 exporter.run_id
             ));
-            let sql = sql::snapshot_export(
-                &self.config.named_collection,
-                name,
-                &key,
-                chunk_column.map(|c| (c, chunk)),
-            );
+            let sql = sql::snapshot_export(&sink, name, &key, chunk_column.map(|c| (c, chunk)));
             let chunk_step = format!("{step}-{seq}");
             seq = seq.saturating_add(1);
             let Some(written) = exporter.export(&sql, &key, &chunk_step).await? else {
@@ -528,6 +630,7 @@ impl DataDump {
                 max_match_id: None,
                 min_start_time: None,
                 max_start_time: None,
+                columns: Some(column_count(columns)),
             });
         }
         Ok(files)
@@ -583,7 +686,7 @@ impl DataDump {
     async fn checkpoint(&self, manifest: &Manifest, name: &str, state: &TableState) {
         let mut working = manifest.clone();
         working.tables.insert(name.to_owned(), state.clone());
-        checkpoint::save(&self.redis, &working).await;
+        checkpoint::save(&self.redis, &self.checkpoint_key(), &working).await;
     }
 
     #[expect(clippy::too_many_lines, reason = "one sequential export pipeline")]
@@ -604,8 +707,9 @@ impl DataDump {
         else {
             return Ok(());
         };
-        let nc = self.config.named_collection.as_str();
         let name = table.name;
+        let sink = self.sink(&state.columns);
+        let columns = column_count(&state.columns);
         state.watermark = Some(watermark.to_owned());
         state.partition_expr = Some(partition_expr.to_owned());
         let generations: Vec<u32> = (state.generation > 0)
@@ -624,19 +728,20 @@ impl DataDump {
                     let hi = lo.saturating_add(HOUR).min(now_hi);
                     let mut entries = Vec::new();
                     for &generation in &generations {
-                        let key = self.key(&format!(
-                            "tables/{name}/g{generation}/delta/{}-{}-{}.parquet",
+                        let key = self.data_key(&format!(
+                            "{name}/g{generation}/delta/{}-{}-{}",
                             ts(lo),
                             ts(hi),
                             exporter.run_id
                         ));
-                        let sql = sql::delta_export(nc, name, &key, watermark, lo, hi);
+                        let sql = sql::delta_export(&sink, name, &key, watermark, lo, hi);
                         let step = format!("{name}-g{generation}-delta-{}", ts(hi));
                         let increment = Increment {
                             kind: FileKind::Delta,
                             generation,
                             lo,
                             hi,
+                            columns,
                         };
                         if let Some(entry) = exporter
                             .export_increment(&sql, key, &step, partition_expr, increment)
@@ -676,6 +781,8 @@ impl DataDump {
                 let cutoffs = compaction::residual_cutoffs(state, generation, fold.lo);
                 let residual = ResidualExport {
                     name,
+                    sink: &sink,
+                    columns,
                     generation,
                     partition_expr,
                     watermark,
@@ -715,6 +822,8 @@ impl DataDump {
             let p = rebuild.partition;
             let base = BaseExport {
                 name,
+                sink: &sink,
+                columns,
                 generation: target_gen,
                 range: sql::BaseRange {
                     partition_expr,
@@ -786,6 +895,8 @@ impl DataDump {
             let cutoffs = compaction::residual_cutoffs(state, generation, repack.lo);
             let residual = ResidualExport {
                 name,
+                sink: &sink,
+                columns,
                 generation,
                 partition_expr,
                 watermark,
@@ -868,6 +979,8 @@ impl DataDump {
     ) -> Result<Vec<FileEntry>, DumpError> {
         let ResidualExport {
             name,
+            sink,
+            columns,
             generation,
             partition_expr,
             watermark,
@@ -899,13 +1012,13 @@ impl DataDump {
         while let Some((lo, hi)) = todo.pop() {
             shutdown_check()?;
             let residual = window(lo, hi);
-            let key = self.key(&format!(
-                "tables/{name}/g{generation}/residual/{}-{}-{}.parquet",
+            let key = self.data_key(&format!(
+                "{name}/g{generation}/residual/{}-{}-{}",
                 ts(lo),
                 ts(hi),
                 exporter.run_id
             ));
-            let sql = sql::residual_export(&self.config.named_collection, name, &key, &residual);
+            let sql = sql::residual_export(sink, name, &key, &residual);
             let window_step = format!("{step}-{seq}");
             seq = seq.saturating_add(1);
             let Some(written) = exporter.export(&sql, &key, &window_step).await? else {
@@ -938,6 +1051,7 @@ impl DataDump {
                 generation,
                 lo,
                 hi,
+                columns,
             };
             files.push(
                 exporter
@@ -983,6 +1097,8 @@ impl DataDump {
     ) -> Result<Vec<FileEntry>, DumpError> {
         let BaseExport {
             name,
+            sink,
+            columns,
             generation,
             range,
             watermark,
@@ -1007,19 +1123,12 @@ impl DataDump {
         while let Some(chunk) = todo.pop() {
             shutdown_check()?;
             let range = sql::BaseRange { chunk, ..range };
-            let key = self.key(&format!(
-                "tables/{name}/g{generation}/base/part-{p}/{}-{}-{seq}.parquet",
+            let key = self.data_key(&format!(
+                "{name}/g{generation}/base/part-{p}/{}-{}-{seq}",
                 ts(watermark_hi),
                 exporter.run_id
             ));
-            let sql = sql::base_export(
-                &self.config.named_collection,
-                name,
-                &key,
-                &range,
-                watermark,
-                watermark_hi,
-            );
+            let sql = sql::base_export(sink, name, &key, &range, watermark, watermark_hi);
             let chunk_step = format!("{step}-{seq}");
             seq = seq.saturating_add(1);
             let Some(written) = exporter.export(&sql, &key, &chunk_step).await? else {
@@ -1062,6 +1171,7 @@ impl DataDump {
                 max_match_id: None,
                 min_start_time: None,
                 max_start_time: None,
+                columns: Some(columns),
             };
             if bounds {
                 entry.set_bounds(
@@ -1096,6 +1206,42 @@ impl DataDump {
         Ok(range.chunk.split(&bounds))
     }
 
+    /// Rewrites the sample file of table `name` when it has none, the table's columns changed
+    /// or it is a day old. Best effort: the sample only feeds previews.
+    async fn refresh_sample(&self, exporter: &Exporter, manifest: &mut Manifest, name: &str) {
+        let Some(state) = manifest.tables.get_mut(name) else {
+            return;
+        };
+        let columns = column_count(&state.columns);
+        if state.sample.as_ref().is_some_and(|s| {
+            s.columns == columns && Utc::now().signed_duration_since(s.built_at) < SAMPLE_EVERY
+        }) {
+            return;
+        }
+        let key = self.key(&format!(
+            "tables/{name}/sample/{}-{}.parquet",
+            ts(Utc::now().timestamp()),
+            exporter.run_id
+        ));
+        let sql = sql::sample_export(&self.config.named_collection, name, &key, SAMPLE_ROWS);
+        match exporter
+            .export_as(&sql, &key, &format!("{name}-sample"), LakeFormat::Parquet)
+            .await
+        {
+            Ok(Some(written)) => {
+                state.sample = Some(Sample {
+                    key,
+                    rows: written.rows,
+                    bytes: written.bytes,
+                    columns,
+                    built_at: Utc::now(),
+                });
+            }
+            Ok(None) => {}
+            Err(e) => warn!("data dump: {name} sample export failed: {e}"),
+        }
+    }
+
     /// Builds the catalog and uploads it as the versioned and the current object.
     async fn build_catalog(
         &self,
@@ -1108,15 +1254,20 @@ impl DataDump {
             let dir = dir.clone();
             let manifest = manifest.clone();
             let source = self.footer_source.clone();
-            move || catalog::build(&dir, &manifest, &source)
+            let format = self.format;
+            move || match format {
+                LakeFormat::Parquet => catalog::build(&dir, &manifest, &source),
+                LakeFormat::Vortex => catalog::build_vortex(&dir, &manifest),
+            }
         })
         .await?;
         let result = async {
             let built = built?;
             // Shared by both uploads without copying the file.
             let bytes = bytes::Bytes::from(tokio::fs::read(&built.path).await?);
-            let versioned = self.key(&format!("catalog/{version}.ducklake"));
-            let current = self.key("catalog.ducklake");
+            let extension = self.format.catalog_extension();
+            let versioned = self.key(&format!("catalog/{version}.{extension}"));
+            let current = self.key(&format!("catalog.{extension}"));
             for (key, cache_control) in [
                 (&versioned, "max-age=31536000, immutable"),
                 (&current, "max-age=60"),

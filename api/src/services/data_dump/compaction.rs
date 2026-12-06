@@ -448,6 +448,7 @@ mod tests {
             max_match_id: None,
             min_start_time: None,
             max_start_time: None,
+            columns: None,
         }
     }
 

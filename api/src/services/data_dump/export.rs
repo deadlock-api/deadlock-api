@@ -11,13 +11,15 @@ use serde::Deserialize;
 use tracing::info;
 
 use super::DumpError;
-use super::manifest::{FileBounds, FileEntry, FileKind};
+use super::manifest::{FileBounds, FileEntry, FileKind, LakeFormat};
 use super::sql::{self, LOG_COMMENT};
 
 pub(crate) struct Exporter {
     pub(crate) ch: clickhouse::Client,
     pub(crate) store: Arc<dyn ObjectStore>,
     pub(crate) named_collection: String,
+    /// Format of the files this exporter writes and reads back.
+    pub(crate) format: LakeFormat,
     pub(crate) run_id: String,
 }
 
@@ -32,6 +34,8 @@ pub(crate) struct Increment {
     pub(crate) generation: u32,
     pub(crate) lo: i64,
     pub(crate) hi: i64,
+    /// Number of the table's columns (see `FileEntry::columns`).
+    pub(crate) columns: u32,
 }
 
 #[derive(Row, Deserialize)]
@@ -64,7 +68,10 @@ impl Exporter {
     /// `match_id` / `start_time` bounds of an uploaded file.
     pub(crate) async fn file_bounds(&self, key: &str, step: &str) -> Result<FileBounds, DumpError> {
         Ok(self
-            .query(&sql::file_bounds(&self.named_collection, key), step)
+            .query(
+                &sql::file_bounds(&self.named_collection, self.format, key),
+                step,
+            )
             .fetch_one::<FileBounds>()
             .await?)
     }
@@ -96,6 +103,17 @@ impl Exporter {
         key: &str,
         step: &str,
     ) -> Result<Option<Exported>, DumpError> {
+        self.export_as(sql, key, step, self.format).await
+    }
+
+    /// [`Self::export`] of a file in `format`, which need not be the lake's (sample files).
+    pub(crate) async fn export_as(
+        &self,
+        sql: &str,
+        key: &str,
+        step: &str,
+        format: LakeFormat,
+    ) -> Result<Option<Exported>, DumpError> {
         let started = std::time::Instant::now();
         self.execute(sql, step).await?;
         let path = Path::from(key);
@@ -106,7 +124,7 @@ impl Exporter {
         };
         let rows = self
             .fetch_i64(
-                &sql::file_rows(&self.named_collection, key),
+                &sql::file_rows(&self.named_collection, format, key),
                 &format!("{step}-rows"),
             )
             .await?
@@ -154,7 +172,12 @@ impl Exporter {
     ) -> Result<FileEntry, DumpError> {
         let rows_by_partition = self
             .partition_counts(
-                &sql::file_partition_counts(&self.named_collection, &key, partition_expr),
+                &sql::file_partition_counts(
+                    &self.named_collection,
+                    self.format,
+                    &key,
+                    partition_expr,
+                ),
                 step,
             )
             .await?;
@@ -173,6 +196,7 @@ impl Exporter {
             max_match_id: None,
             min_start_time: None,
             max_start_time: None,
+            columns: Some(increment.columns),
         })
     }
 }
