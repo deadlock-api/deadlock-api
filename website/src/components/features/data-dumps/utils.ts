@@ -3,8 +3,20 @@ import { type CellType, formatDuckDbValue } from "~/lib/duckdb-format";
 import { formatUtcDateTime } from "~/lib/format";
 
 export const LAKE_URL = "https://data.deadlock-api.com";
-export const MANIFEST_URL = `${LAKE_URL}/v1/manifest.json`;
-export const CATALOG_URL = `${LAKE_URL}/v1/catalog.ducklake`;
+
+/** The file format of a lake: Parquet with a DuckLake catalog (v1), or Vortex with a plain DuckDB catalog (v2). */
+export type LakeFormat = "parquet" | "vortex";
+
+export const LAKES: Record<LakeFormat, { manifestUrl: string; catalogUrl: string }> = {
+  parquet: { manifestUrl: `${LAKE_URL}/v1/manifest.json`, catalogUrl: `${LAKE_URL}/v1/catalog.ducklake` },
+  vortex: { manifestUrl: `${LAKE_URL}/v2/manifest.json`, catalogUrl: `${LAKE_URL}/v2/catalog.duckdb` },
+};
+
+/** The lake the page describes before its manifest has loaded. Switch to "vortex" once v2 has replaced v1. */
+export const DEFAULT_LAKE_FORMAT: LakeFormat = "parquet";
+
+export const MANIFEST_URL = LAKES[DEFAULT_LAKE_FORMAT].manifestUrl;
+export const CATALOG_URL = LAKES[DEFAULT_LAKE_FORMAT].catalogUrl;
 
 /** A manifest timestamp (UTC, with or without its zone) in UTC: the same text on the server and in the browser. */
 export function formatTimestamp(s: string | null | undefined): string {
@@ -53,7 +65,7 @@ export function toCsv(columns: { name: string; cell?: CellType }[], rows: unknow
 export function deriveCsvFilename(urls: string[], fallback = "preview"): string {
   if (urls.length === 0) return `${fallback}.csv`;
   const first = urls[0].split("/").pop() ?? `${fallback}.parquet`;
-  const base = first.replace(/\.parquet$/i, "");
+  const base = first.replace(/\.(parquet|vortex)$/i, "");
   if (urls.length > 1) return `${base.replace(/_\d+$/, "")}.csv`;
   return `${base}.csv`;
 }
