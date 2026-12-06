@@ -1,5 +1,5 @@
 use core::ops::Range;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -40,6 +40,19 @@ const MAX_HANDOUTS: u32 = 5;
 /// A match that used up its handouts rests this long after its last one, then gets
 /// [`MAX_HANDOUTS`] more. Requested matches don't come back: they are marked done instead.
 const HANDOUT_TTL_SECS: u64 = 6 * 60 * 60;
+/// How often a match may be handed out, counted per match under `prefix` and forgotten
+/// `ttl_secs` after its last handout.
+#[derive(Debug, Clone, Copy)]
+struct HandoutLimit {
+    prefix: &'static str,
+    max: u32,
+    ttl_secs: u64,
+}
+const PENDING_HANDOUTS: HandoutLimit = HandoutLimit {
+    prefix: HANDOUT_PREFIX,
+    max: MAX_HANDOUTS,
+    ttl_secs: HANDOUT_TTL_SECS,
+};
 /// Walks `KEYS` as (claim key, handout key) pairs, claiming each match for the token `ARGV[1]`
 /// for `ARGV[2]` seconds unless another worker holds it or it was handed out `ARGV[3]` times
 /// already, until `ARGV[5]` are claimed. Counts every claim as a handout, kept for `ARGV[4]`
@@ -73,8 +86,8 @@ return 0";
 const CLAIM_LIST_PREFIX: &str = "matches_to_fetch:claim_list:";
 /// The requested ones among them, kept apart so the set above keeps its shape.
 const CLAIM_REQUESTED_PREFIX: &str = "matches_to_fetch:claim_list_requested:";
-/// The demo-salt matches among them (see [`demo_pool`]). Releasing a list leaves their claims
-/// in place, since a demo-salt claim also times the next attempt.
+/// The demo-salt matches among them (see [`demo_pool`]), kept apart since their handouts are
+/// counted under [`DEMO_HANDOUTS`].
 const CLAIM_DEMO_PREFIX: &str = "matches_to_fetch:claim_list_demo:";
 /// Carries a response's claim token, so the worker can release the list it was handed.
 const CLAIM_COOKIE: &str = "to_fetch_claim";
@@ -87,40 +100,19 @@ const DEMO_SALT_MAX_AGE: &str = "20 DAY";
 /// replay salt. Waiting longer gains nothing: on 2026-12-06, 92% of such matches still had no
 /// replay salt 3-10 days later, and the rest got theirs no sooner than 6 hours later.
 const DEMO_SALT_MIN_AGE_SECS: u32 = 60 * 60;
-const DEMO_POOL_LIMIT: usize = 200_000;
+/// Safety cap on the demo-salt pool; on 2026-12-06 it held ~1.2M matches (~10 MB).
+const DEMO_POOL_LIMIT: usize = 3_000_000;
 /// Salts uploaded for larger ids are junk, as in the `pending_matches_from_salts_mv` filter.
 const MAX_MATCH_ID: u64 = 4_294_967_295;
-/// How many times a demo-salt match is handed out, by `DEMO_ATTEMPTS_PREFIX` key.
-const DEMO_ATTEMPTS_PREFIX: &str = "matches_to_fetch:demo_attempts:";
-/// Outlives the window of [`DEMO_SALT_MAX_AGE`], so a match gets no more attempts than below.
-const DEMO_ATTEMPTS_TTL_SECS: u64 = 21 * 24 * 60 * 60;
-/// How long the claim of a demo-salt match's 1st, 2nd and 3rd attempt lasts. It isn't released
-/// when the worker is done, so it is also the backoff before the next attempt: a match whose
-/// replay salt arrived has left the pool by then. Each one outlasts [`CLAIM_TTL_SECS`], so the
-/// worker keeps its claim while working through its list. The length sets the number of
-/// attempts.
-const DEMO_ATTEMPT_CLAIM_SECS: [u64; 3] = [2 * 60 * 60, 8 * 60 * 60, 24 * 60 * 60];
-/// Walks `KEYS` as (claim key, attempts key) pairs, claiming each match for the token `ARGV[1]`
-/// unless another worker holds it or it used up its attempts, until `ARGV[3]` are claimed. The
-/// claim of the n-th attempt lasts `ARGV[3 + n]` seconds; there are as many attempts as such
-/// arguments. Counts the attempt, kept for `ARGV[2]` seconds. Returns the 1-based pair index of
-/// every claimed match.
-const DEMO_CLAIM_SCRIPT: &str = "
-local token, attempts_ttl, needed = ARGV[1], ARGV[2], tonumber(ARGV[3])
-local max_attempts = #ARGV - 3
-local claimed = {}
-for i = 1, #KEYS - 1, 2 do
-    if needed <= 0 then break end
-    local attempts = tonumber(redis.call('get', KEYS[i + 1]) or '0')
-    if attempts < max_attempts
-        and redis.call('set', KEYS[i], token, 'NX', 'EX', ARGV[4 + attempts]) then
-        redis.call('incr', KEYS[i + 1])
-        redis.call('expire', KEYS[i + 1], attempts_ttl)
-        claimed[#claimed + 1] = (i + 1) / 2
-        needed = needed - 1
-    end
-end
-return claimed";
+/// Demo-salt matches are handed out at most as often as its `max` within
+/// [`DEMO_SALT_MAX_AGE`]. Workers try ~1 in 5 matches of a list and almost never report
+/// which (2026-12-06: 164 reports for 538k handouts), so this allows a couple of real attempts
+/// before a match Steam won't give a replay salt for stops being handed out.
+const DEMO_HANDOUTS: HandoutLimit = HandoutLimit {
+    prefix: "matches_to_fetch:demo_attempts:",
+    max: 8,
+    ttl_secs: 21 * 24 * 60 * 60,
+};
 
 fn worklist(ids: impl Serialize) -> Response {
     (
@@ -158,7 +150,7 @@ struct ClaimList {
     /// The ones whose claim this list still held: claims that expired meanwhile may belong
     /// to other workers now.
     released: HashSet<u64>,
-    /// Demo-salt matches of the list, kept apart from `ids`: their claims are not released.
+    /// Demo-salt matches of the list, kept apart from `ids`. `released` covers them too.
     demo: Vec<u64>,
 }
 
@@ -180,10 +172,11 @@ async fn release_claim_list(
         .ignore()
         .query_async(conn)
         .await?;
-    let released = if ids.is_empty() {
+    let all: Vec<u64> = ids.iter().chain(&demo).copied().collect();
+    let released = if all.is_empty() {
         HashSet::new()
     } else {
-        release_claims(conn, &ids, &token.to_string()).await
+        release_claims(conn, &all, &token.to_string()).await
     };
     Ok(ClaimList {
         ids,
@@ -368,23 +361,21 @@ async fn pending_pool_for_account(
     Ok(Arc::new(ids))
 }
 
-/// One build of the demo-salt pool, and where the walks over it left off (see [`PendingPool`]).
-#[derive(Debug, Default)]
-struct DemoPool {
-    ids: Vec<u64>,
-    resume_at: AtomicUsize,
-}
+/// The match id just below which the next walk over the demo-salt pool starts. Kept across the
+/// pool's rebuilds, so the walks go through the whole pool, newest first, before they wrap
+/// around to the newest again: a match released untried comes back only after a full round,
+/// hours later, by when a fetched one has left the pool. 0 starts at the newest.
+static DEMO_RESUME_BELOW: AtomicU64 = AtomicU64::new(0);
 
 /// Matches that have salts but no replay (demo) salt, handed out once the pending pool is used
 /// up: most of their salts were uploaded from a client's cache, which holds only the metadata
-/// salt, so the workers fetch them again from Steam for the replay salt. Holds the newest
-/// [`DEMO_POOL_LIMIT`] started within [`DEMO_SALT_MAX_AGE`] whose first salts are at least
-/// [`DEMO_SALT_MIN_AGE_SECS`] old, newest first. A match with any replay salt is left out, even
-/// one whose demo couldn't be downloaded: Steam would only answer with the same salt.
-/// Rebuilt every 5 minutes: a build costs ~1.7 CPU-seconds, and a stale pool hands out
-/// nothing twice, since its matches stay claimed for hours once handed out.
+/// salt, so the workers fetch them again from Steam for the replay salt. Holds all started
+/// within [`DEMO_SALT_MAX_AGE`] whose first salts are at least [`DEMO_SALT_MIN_AGE_SECS`] old,
+/// newest first. A match with any replay salt is left out, even one whose demo couldn't be
+/// downloaded: Steam would only answer with the same salt. Rebuilt every 5 minutes, as a build
+/// costs ~3 CPU-seconds.
 #[cached(ttl_secs = 300, convert = "{ 0 }", key = "u8", sync_writes = "default")]
-async fn demo_pool(ch_client: &clickhouse::Client) -> clickhouse::error::Result<Arc<DemoPool>> {
+async fn demo_pool(ch_client: &clickhouse::Client) -> clickhouse::error::Result<Arc<Vec<u64>>> {
     let min_match_id = clickhouse_utils::fetch_min_match_id_started_within(
         ch_client,
         DEMO_SALT_MAX_AGE,
@@ -404,66 +395,39 @@ async fn demo_pool(ch_client: &clickhouse::Client) -> clickhouse::error::Result<
          SETTINGS log_comment = 'matches_to_fetch_demo_pool'"
     );
     let ids: Vec<u64> = ch_client.query(&query).fetch_all_tracked().await?;
-    Ok(Arc::new(DemoPool {
-        ids,
-        resume_at: AtomicUsize::new(0),
-    }))
+    Ok(Arc::new(ids))
 }
 
-/// Claims up to `needed` of the demo-salt matches `ids` for `token` in one script call,
-/// skipping matches another worker holds, that are waiting for their next attempt, or that
-/// used up their attempts. Returns each claimed match's index in `ids`, in pool order.
-async fn claim_demo_chunk(
-    conn: &mut redis::aio::ConnectionManager,
-    ids: &[u64],
-    token: &str,
-    needed: usize,
-) -> redis::RedisResult<Vec<usize>> {
-    let mut cmd = redis::cmd("EVAL");
-    cmd.arg(DEMO_CLAIM_SCRIPT).arg(ids.len().saturating_mul(2));
-    for id in ids {
-        cmd.arg(format!("{CLAIM_PREFIX}{id}"))
-            .arg(format!("{DEMO_ATTEMPTS_PREFIX}{id}"));
+/// Where a walk over the demo-salt pool `ids` (newest first) starts: at the first match
+/// below `resume_below`, or at the newest if that is 0.
+fn demo_walk_start(ids: &[u64], resume_below: u64) -> usize {
+    if resume_below == 0 {
+        0
+    } else {
+        ids.partition_point(|&id| id >= resume_below)
     }
-    cmd.arg(token).arg(DEMO_ATTEMPTS_TTL_SECS).arg(needed);
-    for secs in DEMO_ATTEMPT_CLAIM_SECS {
-        cmd.arg(secs);
-    }
-    let indexes: Vec<i64> = cmd.query_async(conn).await?;
-    Ok(indexes
-        .into_iter()
-        .filter_map(|index| usize::try_from(index).ok()?.checked_sub(1))
-        .filter(|&index| index < ids.len())
-        .collect())
 }
 
 /// Claims up to `needed` demo-salt matches for `token`, walking the pool from where the last
 /// walk left off. A failed chunk ends the walk with what was claimed so far.
 async fn claim_demo_matches(
     conn: &mut redis::aio::ConnectionManager,
-    pool: &DemoPool,
+    pool: &[u64],
     token: &str,
     needed: usize,
 ) -> Vec<u64> {
     let mut claimed = Vec::with_capacity(needed);
-    let mut resume_at = None;
-    for range in walk_chunks(pool.ids.len(), pool.resume_at.load(Ordering::Relaxed)) {
+    let start = demo_walk_start(pool, DEMO_RESUME_BELOW.load(Ordering::Relaxed));
+    for range in walk_chunks(pool.len(), start) {
         let still_needed = needed.saturating_sub(claimed.len());
         if still_needed == 0 {
             break;
         }
-        let Some(ids) = pool.ids.get(range.clone()) else {
+        let Some(ids) = pool.get(range) else {
             break;
         };
-        match claim_demo_chunk(conn, ids, token, still_needed).await {
-            Ok(indexes) => {
-                for index in indexes {
-                    if let Some(&id) = ids.get(index) {
-                        resume_at = Some(range.start.saturating_add(index).saturating_add(1));
-                        claimed.push(id);
-                    }
-                }
-            }
+        match claim_chunk(conn, ids, DEMO_HANDOUTS, token, still_needed).await {
+            Ok(claims) => claimed.extend(claims.iter().filter_map(|&(i, _)| ids.get(i))),
             Err(e) => {
                 // Release what the failed script may have claimed (see `matches_to_fetch`).
                 let _released = release_claims(conn, ids, token).await;
@@ -472,8 +436,9 @@ async fn claim_demo_matches(
             }
         }
     }
-    if let Some(resume_at) = resume_at {
-        pool.resume_at.store(resume_at, Ordering::Relaxed);
+    // Concurrent walks race here, as for the pending pool.
+    if let Some(&last) = claimed.last() {
+        DEMO_RESUME_BELOW.store(last, Ordering::Relaxed);
     }
     claimed
 }
@@ -488,25 +453,26 @@ pub(super) struct ToFetchQuery {
     limit: Option<usize>,
 }
 
-/// Claims up to `needed` of `entries` for `token` in one script call, skipping matches another
-/// worker holds or that used up their handouts. Returns each claimed entry's index in
-/// `entries` with its handout count, in pool order.
+/// Claims up to `needed` of `ids` for `token` in one script call, skipping matches another
+/// worker holds or that used up their handouts under `limit`. Returns each claimed match's
+/// index in `ids` with its handout count, in pool order.
 async fn claim_chunk(
     conn: &mut redis::aio::ConnectionManager,
-    entries: &[PoolEntry],
+    ids: &[u64],
+    limit: HandoutLimit,
     token: &str,
     needed: usize,
 ) -> redis::RedisResult<Vec<(usize, u32)>> {
     let mut cmd = redis::cmd("EVAL");
-    cmd.arg(CLAIM_SCRIPT).arg(entries.len().saturating_mul(2));
-    for entry in entries {
-        cmd.arg(format!("{CLAIM_PREFIX}{}", entry.match_id))
-            .arg(format!("{HANDOUT_PREFIX}{}", entry.match_id));
+    cmd.arg(CLAIM_SCRIPT).arg(ids.len().saturating_mul(2));
+    for id in ids {
+        cmd.arg(format!("{CLAIM_PREFIX}{id}"))
+            .arg(format!("{}{id}", limit.prefix));
     }
     cmd.arg(token)
         .arg(CLAIM_TTL_SECS)
-        .arg(MAX_HANDOUTS)
-        .arg(HANDOUT_TTL_SECS)
+        .arg(limit.max)
+        .arg(limit.ttl_secs)
         .arg(needed);
     let flat: Vec<i64> = cmd.query_async(conn).await?;
     Ok(flat
@@ -515,7 +481,7 @@ async fn claim_chunk(
         .iter()
         .filter_map(|&[index, handouts]| {
             let index = usize::try_from(index).ok()?.checked_sub(1)?;
-            (index < entries.len()).then(|| (index, u32::try_from(handouts).unwrap_or(u32::MAX)))
+            (index < ids.len()).then(|| (index, u32::try_from(handouts).unwrap_or(u32::MAX)))
         })
         .collect())
 }
@@ -529,9 +495,9 @@ async fn claim_chunk(
 /// [`HANDOUT_TTL_SECS`], and a requested one, which nothing proves is a public match, is
 /// marked done.
 ///
-/// A list the pending pool can't fill is topped up from the [`demo_pool`]. Each demo-salt match
-/// gets one attempt per entry of [`DEMO_ATTEMPT_CLAIM_SECS`], its claim lasting that long, so
-/// a match whose fetch brought no replay salt is retried a few times with growing pauses.
+/// A list the pending pool can't fill is topped up from the [`demo_pool`], walked in rounds so a
+/// demo-salt match that brought no replay salt is retried only after a full round, at most
+/// [`DEMO_HANDOUTS`] times.
 pub(super) async fn matches_to_fetch(
     Query(ToFetchQuery { account_id, limit }): Query<ToFetchQuery>,
     State(state): State<AppState>,
@@ -575,7 +541,8 @@ pub(super) async fn matches_to_fetch(
         let Some(entries) = pool.entries.get(range.clone()) else {
             break;
         };
-        match claim_chunk(&mut conn, entries, &token, needed).await {
+        let ids: Vec<u64> = entries.iter().map(|e| e.match_id).collect();
+        match claim_chunk(&mut conn, &ids, PENDING_HANDOUTS, &token, needed).await {
             Ok(chunk_claims) => {
                 for (index, handouts) in chunk_claims {
                     let Some(entry) = entries.get(index) else {
@@ -595,7 +562,6 @@ pub(super) async fn matches_to_fetch(
             Err(e) => {
                 // A script error doesn't undo the claims it made before; claims nobody is
                 // handed would hide those matches from every worker for `CLAIM_TTL_SECS`.
-                let ids: Vec<u64> = entries.iter().map(|e| e.match_id).collect();
                 let _released = release_claims(&mut conn, &ids, &token).await;
                 // The matches claimed so far are this worker's: hand them out.
                 if claimed.is_empty() {
@@ -736,8 +702,8 @@ fn report_outcome(list: &ClaimList, report: &ReleaseReport) -> ReportOutcome {
     outcome
 }
 
-/// The demo-salt matches of the released list the worker didn't try or got no answer for. They
-/// get their attempt back and are released, rather than waiting out their backoff.
+/// The demo-salt matches of the released list the worker reported it didn't try or got no
+/// answer for. They get their handout back.
 fn demo_retries(list: &ClaimList, report: &ReleaseReport) -> Vec<u64> {
     let results: HashMap<u64, AttemptResult> = report
         .attempts
@@ -759,7 +725,7 @@ fn demo_retries(list: &ClaimList, report: &ReleaseReport) -> Vec<u64> {
         .collect()
 }
 
-/// Best effort: gives back the attempt of each demo-salt match of `ids`.
+/// Best effort: gives back one handout of each demo-salt match of `ids`.
 async fn refund_demo_attempts(conn: &mut redis::aio::ConnectionManager, ids: &[u64]) {
     if ids.is_empty() {
         return;
@@ -767,7 +733,7 @@ async fn refund_demo_attempts(conn: &mut redis::aio::ConnectionManager, ids: &[u
     let mut cmd = redis::cmd("EVAL");
     cmd.arg(REFUND_SCRIPT).arg(ids.len());
     for id in ids {
-        cmd.arg(format!("{DEMO_ATTEMPTS_PREFIX}{id}"));
+        cmd.arg(format!("{}{id}", DEMO_HANDOUTS.prefix));
     }
     if let Err(e) = cmd.query_async::<()>(conn).await {
         warn!("Failed to refund attempts of demo-salt matches to fetch: {e}");
@@ -794,8 +760,7 @@ async fn refund_handouts(conn: &mut redis::aio::ConnectionManager, ids: &[u64]) 
 ///
 /// The worker can report how its attempts ended in a JSON [`ReleaseReport`] body. Without one,
 /// every match of the list keeps its handout; with one, only Steam's refusals do (see
-/// [`report_outcome`]). Demo-salt matches stay claimed, timing their next attempt, unless
-/// the report says they weren't tried or got no answer (see [`demo_retries`]).
+/// [`report_outcome`]); demo-salt matches get theirs back the same way (see [`demo_retries`]).
 pub(super) async fn release_matches_to_fetch(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -807,15 +772,11 @@ pub(super) async fn release_matches_to_fetch(
         if let Some(Json(report)) = report {
             let ReportOutcome { refunds, abandoned } = report_outcome(&list, &report);
             refund_handouts(&mut conn, &refunds).await;
-            let retries = demo_retries(&list, &report);
-            if !retries.is_empty() {
-                let released = release_claims(&mut conn, &retries, &token.to_string()).await;
-                let released: Vec<u64> = retries
-                    .into_iter()
-                    .filter(|id| released.contains(id))
-                    .collect();
-                refund_demo_attempts(&mut conn, &released).await;
-            }
+            let retries: Vec<u64> = demo_retries(&list, &report)
+                .into_iter()
+                .filter(|id| list.released.contains(id))
+                .collect();
+            refund_demo_attempts(&mut conn, &retries).await;
             if !abandoned.is_empty() {
                 debug!(
                     ?abandoned,
@@ -920,6 +881,7 @@ mod tests {
                 requested: i % 2 == 0,
             })
             .collect();
+        let match_ids: Vec<u64> = entries.iter().map(|e| e.match_id).collect();
         let ids = |claims: &[(usize, u32)]| -> Vec<u64> {
             claims.iter().map(|&(i, _)| entries[i].match_id).collect()
         };
@@ -938,22 +900,30 @@ mod tests {
             .unwrap();
 
         // Stops once `needed` are claimed.
-        let first = claim_chunk(&mut conn, &entries, "a", 1).await.unwrap();
+        let first = claim_chunk(&mut conn, &match_ids, PENDING_HANDOUTS, "a", 1)
+            .await
+            .unwrap();
         assert_eq!(ids(&first), [base + 2]);
         assert_eq!(first[0].1, 1);
-        let rest = claim_chunk(&mut conn, &entries, "b", 10).await.unwrap();
+        let rest = claim_chunk(&mut conn, &match_ids, PENDING_HANDOUTS, "b", 10)
+            .await
+            .unwrap();
         assert_eq!(ids(&rest), [base + 3]);
 
         // Released claims are handed out again, each time counted, until the handouts run out.
         for handouts in 2..=MAX_HANDOUTS {
             release_claims(&mut conn, &[base + 2], "a").await;
-            let again = claim_chunk(&mut conn, &entries, "a", 10).await.unwrap();
+            let again = claim_chunk(&mut conn, &match_ids, PENDING_HANDOUTS, "a", 10)
+                .await
+                .unwrap();
             assert_eq!(ids(&again), [base + 2]);
             assert_eq!(again[0].1, handouts);
         }
         release_claims(&mut conn, &[base + 2], "a").await;
         assert_eq!(
-            claim_chunk(&mut conn, &entries, "a", 10).await.unwrap(),
+            claim_chunk(&mut conn, &match_ids, PENDING_HANDOUTS, "a", 10)
+                .await
+                .unwrap(),
             Vec::<(usize, u32)>::new()
         );
         let ttl: i64 = redis::cmd("TTL")
@@ -985,6 +955,12 @@ mod tests {
                 .unwrap();
         }
         let demo_id = u64::from(u32::MAX) + 4;
+        let _: () = redis::cmd("SET")
+            .arg(format!("{CLAIM_PREFIX}{demo_id}"))
+            .arg(mine.to_string())
+            .query_async(&mut conn)
+            .await
+            .unwrap();
         store_claim_list(&mut conn, mine, &ids, &ids[..1], &[demo_id])
             .await
             .unwrap();
@@ -999,7 +975,7 @@ mod tests {
         let list = release_claim_list(&mut conn, mine).await.unwrap();
         assert_eq!(list.ids.len(), 3);
         assert_eq!(list.requested, HashSet::from([ids[0]]));
-        assert_eq!(list.released, HashSet::from([ids[0], ids[2]]));
+        assert_eq!(list.released, HashSet::from([ids[0], ids[2], demo_id]));
         assert_eq!(list.demo, [demo_id]);
 
         let claims: Vec<Option<String>> = redis::cmd("MGET")
@@ -1144,46 +1120,44 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "needs a throwaway Redis at TEST_REDIS_URL"]
-    async fn demo_claims_back_off_and_run_out() {
+    async fn demo_handouts_run_out_until_refunded() {
         let url = std::env::var("TEST_REDIS_URL").expect("TEST_REDIS_URL");
         let client = redis::Client::open(url).unwrap();
         let mut conn = client.get_connection_manager().await.unwrap();
         let id = u64::from(u32::MAX) + 3_000_000 + u64::from(rand_suffix());
-        let claim_key = format!("{CLAIM_PREFIX}{id}");
-        for (attempt, secs) in DEMO_ATTEMPT_CLAIM_SECS.iter().enumerate() {
+        for handouts in 1..=DEMO_HANDOUTS.max {
+            let claims = claim_demo_matches(&mut conn, &[id], "a", 10).await;
+            assert_eq!(claims, [id], "handout {handouts}");
             assert_eq!(
-                claim_demo_chunk(&mut conn, &[id], "a", 10).await.unwrap(),
-                [0],
-                "attempt {attempt}"
+                release_claims(&mut conn, &[id], "a").await,
+                HashSet::from([id])
             );
-            let ttl: i64 = redis::cmd("TTL")
-                .arg(&claim_key)
-                .query_async(&mut conn)
-                .await
-                .unwrap();
-            assert!(ttl > 0 && ttl <= i64::try_from(*secs).unwrap());
-            // Still claimed: the backoff holds it.
-            assert_eq!(
-                claim_demo_chunk(&mut conn, &[id], "b", 10).await.unwrap(),
-                Vec::<usize>::new()
-            );
-            // The backoff ran out.
-            let _: () = redis::cmd("DEL")
-                .arg(&claim_key)
-                .query_async(&mut conn)
-                .await
-                .unwrap();
         }
-        // Out of attempts until a refund.
         assert_eq!(
-            claim_demo_chunk(&mut conn, &[id], "a", 10).await.unwrap(),
-            Vec::<usize>::new()
+            claim_demo_matches(&mut conn, &[id], "a", 10).await,
+            Vec::<u64>::new()
         );
         refund_demo_attempts(&mut conn, &[id]).await;
-        assert_eq!(
-            claim_demo_chunk(&mut conn, &[id], "a", 10).await.unwrap(),
-            [0]
-        );
+        assert_eq!(claim_demo_matches(&mut conn, &[id], "a", 10).await, [id]);
+        let pending: Option<u32> = redis::cmd("GET")
+            .arg(format!("{HANDOUT_PREFIX}{id}"))
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(pending, None, "demo handouts are counted apart");
+    }
+
+    #[test]
+    fn demo_walks_start_below_the_last_claimed_match() {
+        let ids = [90, 70, 50, 30];
+        assert_eq!(demo_walk_start(&ids, 0), 0);
+        assert_eq!(demo_walk_start(&ids, 70), 2);
+        // The last claimed match left the pool meanwhile.
+        assert_eq!(demo_walk_start(&ids, 60), 2);
+        assert_eq!(demo_walk_start(&ids, 100), 0);
+        // Past the oldest: walk_chunks wraps around to the newest.
+        assert_eq!(demo_walk_start(&ids, 30), 4);
+        assert_eq!(walk_chunks(ids.len(), 4).next(), Some(0..4));
     }
 
     #[test]
