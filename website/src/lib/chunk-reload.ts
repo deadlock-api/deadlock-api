@@ -5,6 +5,8 @@ const CHUNK_ERROR_PATTERNS = [
   /ChunkLoadError/i,
   /Loading chunk [\w-]+ failed/i,
   /Loading CSS chunk [\w-]+ failed/i,
+  // Vite's own preload helper, when a route's stylesheet is gone after a deploy.
+  /Unable to preload CSS/i,
 ];
 
 const RELOAD_FLAG = "deadlock:chunk-reload-at";
