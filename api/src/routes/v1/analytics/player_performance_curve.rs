@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use axum::Json;
 use axum::extract::State;
 use axum::response::IntoResponse;
@@ -12,8 +10,8 @@ use tracing::debug;
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    MatchScope, PlayerFilters, account_match_prefilter, filter_protected_accounts, id_list,
-    join_filters, round_timestamps,
+    BucketQuery as CommonBucket, MatchScope, PlayerFilters, account_match_prefilter,
+    filter_protected_accounts, id_list, join_filters, round_timestamps,
 };
 use super::player_performance_curve_agg;
 use super::power_up_buffs::{PERMANENT_BUFF_TIMES, PERMANENT_BUFFS_AT_TICKS};
@@ -26,6 +24,39 @@ use crate::utils::sql::{cached_ch_query, impl_match_info};
 
 fn default_resolution() -> Option<u8> {
     10.into()
+}
+
+/// How to split the curve.
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(test, derive(proptest_derive::Arbitrary))]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BucketQuery {
+    /// No Bucketing: one curve.
+    #[default]
+    NoBucket,
+    /// Bucket By Average Badge Level (tier = first digits, subtier = last digit) of both teams
+    /// involved, 0 when unknown: one curve per badge, each point with the badge in `bucket`. See
+    /// more: <https://api.deadlock-api.com/v1/assets/ranks>
+    AvgBadge,
+}
+
+impl BucketQuery {
+    /// The bucket expression against `match_player`, `None` without bucketing.
+    pub(super) const fn base_expr(self) -> Option<&'static str> {
+        match self {
+            Self::NoBucket => None,
+            Self::AvgBadge => Some(CommonBucket::AvgBadge.base_expr()),
+        }
+    }
+
+    /// The bucket expression against the curve rollups (`least_badge`/`greatest_badge`),
+    /// `None` without bucketing.
+    pub(super) const fn agg_expr(self) -> Option<&'static str> {
+        match self {
+            Self::NoBucket => None,
+            Self::AvgBadge => CommonBucket::AvgBadge.mv_bucket_expr(),
+        }
+    }
 }
 
 /// Per-tick soul sources as (response name, `match_player` column), averaged per time bucket.
@@ -111,6 +142,11 @@ pub(super) fn curve_metrics() -> impl Iterator<Item = (&'static str, &'static st
 #[derive(Debug, Clone, Deserialize, IntoParams, Eq, PartialEq, Hash, Default)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(crate) struct PlayerPerformanceCurveQuery {
+    /// Split the curve by a field. With `avg_badge` the response holds one curve per average
+    /// badge, each point with the badge in `bucket`, ordered by badge and then `game_time`.
+    #[serde(default)]
+    #[param(inline)]
+    pub(super) bucket: BucketQuery,
     /// Resolution for relative game times in percent (0-100).
     /// **Default:** 10 (buckets of 10%).
     /// Set to **0** to use absolute game time (seconds).
@@ -215,162 +251,209 @@ pub(crate) struct PlayerPerformanceCurveQuery {
 
 impl_match_info!(PlayerPerformanceCurveQuery);
 
-#[derive(Debug, Clone, Row, Serialize, Deserialize, ToSchema)]
-pub struct PlayerPerformanceCurvePoint {
-    /// The time point of the data.
-    /// If `resolution` (default 10) is > 0, this is a percentage (0, 10, ..., 100).
-    /// If `resolution` is 0, this is the match time in seconds.
-    pub game_time: u32,
-    /// Average net worth at this time point
-    pub net_worth_avg: f64,
-    /// Standard deviation of net worth at this time point
-    pub net_worth_std: f64,
-    /// Average kills at this time point
-    pub kills_avg: f64,
-    /// Standard deviation of kills at this time point
-    pub kills_std: f64,
-    /// Average deaths at this time point
-    pub deaths_avg: f64,
-    /// Standard deviation of deaths at this time point
-    pub deaths_std: f64,
-    /// Average assists at this time point
-    pub assists_avg: f64,
-    /// Standard deviation of assists at this time point
-    pub assists_std: f64,
-    /// Average souls earned from hero kills at this time point, including assist souls
-    /// (see `gold_assists_avg`)
-    pub gold_player_avg: f64,
-    /// Standard deviation of `gold_player_avg` at this time point
-    pub gold_player_std: f64,
-    /// Average souls earned from secured hero-kill orbs at this time point
-    pub gold_player_orbs_avg: f64,
-    /// Standard deviation of `gold_player_orbs_avg` at this time point
-    pub gold_player_orbs_std: f64,
-    /// Average souls earned from lane creeps at this time point
-    pub gold_lane_creep_avg: f64,
-    /// Standard deviation of `gold_lane_creep_avg` at this time point
-    pub gold_lane_creep_std: f64,
-    /// Average souls earned from secured lane-creep orbs at this time point
-    pub gold_lane_creep_orbs_avg: f64,
-    /// Standard deviation of `gold_lane_creep_orbs_avg` at this time point
-    pub gold_lane_creep_orbs_std: f64,
-    /// Average souls earned from neutral (jungle) creeps at this time point
-    pub gold_neutral_creep_avg: f64,
-    /// Standard deviation of `gold_neutral_creep_avg` at this time point
-    pub gold_neutral_creep_std: f64,
-    /// Average souls earned from secured neutral-creep orbs at this time point
-    pub gold_neutral_creep_orbs_avg: f64,
-    /// Standard deviation of `gold_neutral_creep_orbs_avg` at this time point
-    pub gold_neutral_creep_orbs_std: f64,
-    /// Average souls earned from objectives at this time point
-    pub gold_boss_avg: f64,
-    /// Standard deviation of `gold_boss_avg` at this time point
-    pub gold_boss_std: f64,
-    /// Average souls earned from secured objective orbs at this time point
-    pub gold_boss_orb_avg: f64,
-    /// Standard deviation of `gold_boss_orb_avg` at this time point
-    pub gold_boss_orb_std: f64,
-    /// Average souls earned from the urn at this time point
-    pub gold_treasure_avg: f64,
-    /// Standard deviation of `gold_treasure_avg` at this time point
-    pub gold_treasure_std: f64,
-    /// Average souls denied to enemies at this time point
-    pub gold_denied_avg: f64,
-    /// Standard deviation of `gold_denied_avg` at this time point
-    pub gold_denied_std: f64,
-    /// Average souls lost on death at this time point
-    pub gold_death_loss_avg: f64,
-    /// Standard deviation of `gold_death_loss_avg` at this time point
-    pub gold_death_loss_std: f64,
-    /// Average souls earned from assists at this time point (part of `gold_player_avg`)
-    pub gold_assists_avg: f64,
-    /// Standard deviation of `gold_assists_avg` at this time point
-    pub gold_assists_std: f64,
-    /// Average souls earned from the team bonus at this time point
-    pub gold_team_bonus_avg: f64,
-    /// Standard deviation of `gold_team_bonus_avg` at this time point
-    pub gold_team_bonus_std: f64,
-    /// Average souls earned from breakables (crates, statues) at this time point
-    pub gold_breakable_avg: f64,
-    /// Standard deviation of `gold_breakable_avg` at this time point
-    pub gold_breakable_std: f64,
-    /// Average souls earned from the Assassinate ability at this time point
-    pub gold_ability_assassinate_avg: f64,
-    /// Standard deviation of `gold_ability_assassinate_avg` at this time point
-    pub gold_ability_assassinate_std: f64,
-    /// Average souls earned from the Trophy Collector item at this time point
-    pub gold_item_trophy_collector_avg: f64,
-    /// Standard deviation of `gold_item_trophy_collector_avg` at this time point
-    pub gold_item_trophy_collector_std: f64,
-    /// Average souls earned from the Cultist Sacrifice item at this time point
-    pub gold_item_cultist_sacrifice_avg: f64,
-    /// Standard deviation of `gold_item_cultist_sacrifice_avg` at this time point
-    pub gold_item_cultist_sacrifice_std: f64,
-    /// Average souls earned from the Golden Goose Egg item at this time point
-    pub gold_item_goose_egg_avg: f64,
-    /// Standard deviation of `gold_item_goose_egg_avg` at this time point
-    pub gold_item_goose_egg_std: f64,
-    /// Average damage dealt to enemy heroes at this time point
-    pub player_damage_avg: f64,
-    /// Standard deviation of `player_damage_avg` at this time point
-    pub player_damage_std: f64,
-    /// Average damage dealt to objectives at this time point
-    pub boss_damage_avg: f64,
-    /// Standard deviation of `boss_damage_avg` at this time point
-    pub boss_damage_std: f64,
-    /// Average damage dealt to neutral (jungle) creeps at this time point
-    pub neutral_damage_avg: f64,
-    /// Standard deviation of `neutral_damage_avg` at this time point
-    pub neutral_damage_std: f64,
-    /// Average damage dealt to lane creeps at this time point
-    pub creep_damage_avg: f64,
-    /// Standard deviation of `creep_damage_avg` at this time point
-    pub creep_damage_std: f64,
-    /// Average objectives killed (last hits) at this time point
-    pub boss_kills_avg: f64,
-    /// Standard deviation of `boss_kills_avg` at this time point
-    pub boss_kills_std: f64,
-    /// Average neutral (jungle) creeps killed at this time point
-    pub neutral_kills_avg: f64,
-    /// Standard deviation of `neutral_kills_avg` at this time point
-    pub neutral_kills_std: f64,
-    /// Average lane creeps killed (last hits) at this time point
-    pub creep_kills_avg: f64,
-    /// Standard deviation of `creep_kills_avg` at this time point
-    pub creep_kills_std: f64,
-    /// Average lane creeps denied at this time point
-    pub denies_avg: f64,
-    /// Standard deviation of `denies_avg` at this time point
-    pub denies_std: f64,
-    /// Average healing done at this time point
-    pub player_healing_avg: f64,
-    /// Standard deviation of `player_healing_avg` at this time point
-    pub player_healing_std: f64,
-    /// Average barrier (shield) provided at this time point
-    pub player_barriering_avg: f64,
-    /// Standard deviation of `player_barriering_avg` at this time point
-    pub player_barriering_std: f64,
-    /// Average self-inflicted damage at this time point
-    pub self_damage_avg: f64,
-    /// Standard deviation of `self_damage_avg` at this time point
-    pub self_damage_std: f64,
-    /// Average permanent buff (power-up) pickups collected up to this time point. Only
-    /// matches since build 6712 (2026-09-29) record pickup times, so only players with at
-    /// least one timed permanent pickup count; `null` when there are none.
-    pub permanent_buffs_avg: Option<f64>,
-    /// Standard deviation of `permanent_buffs_avg` at this time point; `null` when there are
-    /// no players with timed permanent pickups.
-    pub permanent_buffs_std: Option<f64>,
-    /// Where in the match the stats snapshots of this point were taken on average, in the
-    /// unit of `game_time`. Snapshots are taken every few minutes and at the end of the match,
-    /// so with `resolution` > 0 a point holds the snapshots from `game_time` up to the next
-    /// point and this is usually about half a bucket later than `game_time`. Percentages are
-    /// averaged from whole percents, so they can be off by a few tenths.
-    pub game_time_avg: f64,
-    /// Number of stats snapshots (one per player per snapshot time) averaged in this point.
-    /// Each match has a snapshot at 100%, but only some matches have one in any earlier
-    /// bucket, and longer matches more often.
-    pub samples: u64,
+/// Declares the response point [`PlayerPerformanceCurvePoint`] and the `ClickHouse` rows it is
+/// built from: [`CurveRow`] of an unbucketed query and [`CurveBucketRow`] of a bucketed one,
+/// which selects `bucket` before the point's columns. The rows have no `bucket` field or the
+/// bucket first, so an unbucketed query's SQL stays as it was before bucketing existed.
+macro_rules! curve_point {
+    (
+        pub struct $name:ident {
+            $($(#[$meta:meta])* pub $field:ident: $ty:ty,)*
+        }
+    ) => {
+        #[derive(Debug, Clone, Serialize, ToSchema)]
+        pub struct $name {
+            $($(#[$meta])* pub $field: $ty,)*
+            /// The point's bucket with `bucket` set: the average badge for `bucket=avg_badge`.
+            /// Absent without bucketing.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub bucket: Option<u32>,
+        }
+
+        /// A point of an unbucketed curve query.
+        #[derive(Debug, Clone, Row, Serialize, Deserialize)]
+        struct CurveRow {
+            $($field: $ty,)*
+        }
+
+        /// A point of a bucketed curve query, with its bucket.
+        #[derive(Debug, Clone, Row, Serialize, Deserialize)]
+        struct CurveBucketRow {
+            bucket: u32,
+            $($field: $ty,)*
+        }
+
+        impl CurveRow {
+            fn to_point(&self) -> $name {
+                $name { $($field: self.$field.clone(),)* bucket: None }
+            }
+        }
+
+        impl CurveBucketRow {
+            fn to_point(&self) -> $name {
+                $name { $($field: self.$field.clone(),)* bucket: Some(self.bucket) }
+            }
+        }
+    };
+}
+
+curve_point! {
+    pub struct PlayerPerformanceCurvePoint {
+        /// The time point of the data.
+        /// If `resolution` (default 10) is > 0, this is a percentage (0, 10, ..., 100).
+        /// If `resolution` is 0, this is the match time in seconds.
+        pub game_time: u32,
+        /// Average net worth at this time point
+        pub net_worth_avg: f64,
+        /// Standard deviation of net worth at this time point
+        pub net_worth_std: f64,
+        /// Average kills at this time point
+        pub kills_avg: f64,
+        /// Standard deviation of kills at this time point
+        pub kills_std: f64,
+        /// Average deaths at this time point
+        pub deaths_avg: f64,
+        /// Standard deviation of deaths at this time point
+        pub deaths_std: f64,
+        /// Average assists at this time point
+        pub assists_avg: f64,
+        /// Standard deviation of assists at this time point
+        pub assists_std: f64,
+        /// Average souls earned from hero kills at this time point, including assist souls
+        /// (see `gold_assists_avg`)
+        pub gold_player_avg: f64,
+        /// Standard deviation of `gold_player_avg` at this time point
+        pub gold_player_std: f64,
+        /// Average souls earned from secured hero-kill orbs at this time point
+        pub gold_player_orbs_avg: f64,
+        /// Standard deviation of `gold_player_orbs_avg` at this time point
+        pub gold_player_orbs_std: f64,
+        /// Average souls earned from lane creeps at this time point
+        pub gold_lane_creep_avg: f64,
+        /// Standard deviation of `gold_lane_creep_avg` at this time point
+        pub gold_lane_creep_std: f64,
+        /// Average souls earned from secured lane-creep orbs at this time point
+        pub gold_lane_creep_orbs_avg: f64,
+        /// Standard deviation of `gold_lane_creep_orbs_avg` at this time point
+        pub gold_lane_creep_orbs_std: f64,
+        /// Average souls earned from neutral (jungle) creeps at this time point
+        pub gold_neutral_creep_avg: f64,
+        /// Standard deviation of `gold_neutral_creep_avg` at this time point
+        pub gold_neutral_creep_std: f64,
+        /// Average souls earned from secured neutral-creep orbs at this time point
+        pub gold_neutral_creep_orbs_avg: f64,
+        /// Standard deviation of `gold_neutral_creep_orbs_avg` at this time point
+        pub gold_neutral_creep_orbs_std: f64,
+        /// Average souls earned from objectives at this time point
+        pub gold_boss_avg: f64,
+        /// Standard deviation of `gold_boss_avg` at this time point
+        pub gold_boss_std: f64,
+        /// Average souls earned from secured objective orbs at this time point
+        pub gold_boss_orb_avg: f64,
+        /// Standard deviation of `gold_boss_orb_avg` at this time point
+        pub gold_boss_orb_std: f64,
+        /// Average souls earned from the urn at this time point
+        pub gold_treasure_avg: f64,
+        /// Standard deviation of `gold_treasure_avg` at this time point
+        pub gold_treasure_std: f64,
+        /// Average souls denied to enemies at this time point
+        pub gold_denied_avg: f64,
+        /// Standard deviation of `gold_denied_avg` at this time point
+        pub gold_denied_std: f64,
+        /// Average souls lost on death at this time point
+        pub gold_death_loss_avg: f64,
+        /// Standard deviation of `gold_death_loss_avg` at this time point
+        pub gold_death_loss_std: f64,
+        /// Average souls earned from assists at this time point (part of `gold_player_avg`)
+        pub gold_assists_avg: f64,
+        /// Standard deviation of `gold_assists_avg` at this time point
+        pub gold_assists_std: f64,
+        /// Average souls earned from the team bonus at this time point
+        pub gold_team_bonus_avg: f64,
+        /// Standard deviation of `gold_team_bonus_avg` at this time point
+        pub gold_team_bonus_std: f64,
+        /// Average souls earned from breakables (crates, statues) at this time point
+        pub gold_breakable_avg: f64,
+        /// Standard deviation of `gold_breakable_avg` at this time point
+        pub gold_breakable_std: f64,
+        /// Average souls earned from the Assassinate ability at this time point
+        pub gold_ability_assassinate_avg: f64,
+        /// Standard deviation of `gold_ability_assassinate_avg` at this time point
+        pub gold_ability_assassinate_std: f64,
+        /// Average souls earned from the Trophy Collector item at this time point
+        pub gold_item_trophy_collector_avg: f64,
+        /// Standard deviation of `gold_item_trophy_collector_avg` at this time point
+        pub gold_item_trophy_collector_std: f64,
+        /// Average souls earned from the Cultist Sacrifice item at this time point
+        pub gold_item_cultist_sacrifice_avg: f64,
+        /// Standard deviation of `gold_item_cultist_sacrifice_avg` at this time point
+        pub gold_item_cultist_sacrifice_std: f64,
+        /// Average souls earned from the Golden Goose Egg item at this time point
+        pub gold_item_goose_egg_avg: f64,
+        /// Standard deviation of `gold_item_goose_egg_avg` at this time point
+        pub gold_item_goose_egg_std: f64,
+        /// Average damage dealt to enemy heroes at this time point
+        pub player_damage_avg: f64,
+        /// Standard deviation of `player_damage_avg` at this time point
+        pub player_damage_std: f64,
+        /// Average damage dealt to objectives at this time point
+        pub boss_damage_avg: f64,
+        /// Standard deviation of `boss_damage_avg` at this time point
+        pub boss_damage_std: f64,
+        /// Average damage dealt to neutral (jungle) creeps at this time point
+        pub neutral_damage_avg: f64,
+        /// Standard deviation of `neutral_damage_avg` at this time point
+        pub neutral_damage_std: f64,
+        /// Average damage dealt to lane creeps at this time point
+        pub creep_damage_avg: f64,
+        /// Standard deviation of `creep_damage_avg` at this time point
+        pub creep_damage_std: f64,
+        /// Average objectives killed (last hits) at this time point
+        pub boss_kills_avg: f64,
+        /// Standard deviation of `boss_kills_avg` at this time point
+        pub boss_kills_std: f64,
+        /// Average neutral (jungle) creeps killed at this time point
+        pub neutral_kills_avg: f64,
+        /// Standard deviation of `neutral_kills_avg` at this time point
+        pub neutral_kills_std: f64,
+        /// Average lane creeps killed (last hits) at this time point
+        pub creep_kills_avg: f64,
+        /// Standard deviation of `creep_kills_avg` at this time point
+        pub creep_kills_std: f64,
+        /// Average lane creeps denied at this time point
+        pub denies_avg: f64,
+        /// Standard deviation of `denies_avg` at this time point
+        pub denies_std: f64,
+        /// Average healing done at this time point
+        pub player_healing_avg: f64,
+        /// Standard deviation of `player_healing_avg` at this time point
+        pub player_healing_std: f64,
+        /// Average barrier (shield) provided at this time point
+        pub player_barriering_avg: f64,
+        /// Standard deviation of `player_barriering_avg` at this time point
+        pub player_barriering_std: f64,
+        /// Average self-inflicted damage at this time point
+        pub self_damage_avg: f64,
+        /// Standard deviation of `self_damage_avg` at this time point
+        pub self_damage_std: f64,
+        /// Average permanent buff (power-up) pickups collected up to this time point. Only
+        /// matches since build 6712 (2026-09-29) record pickup times, so only players with at
+        /// least one timed permanent pickup count; `null` when there are none.
+        pub permanent_buffs_avg: Option<f64>,
+        /// Standard deviation of `permanent_buffs_avg` at this time point; `null` when there are
+        /// no players with timed permanent pickups.
+        pub permanent_buffs_std: Option<f64>,
+        /// Where in the match the stats snapshots of this point were taken on average, in the
+        /// unit of `game_time`. Snapshots are taken every few minutes and at the end of the match,
+        /// so with `resolution` > 0 a point holds the snapshots from `game_time` up to the next
+        /// point and this is usually about half a bucket later than `game_time`. Percentages are
+        /// averaged from whole percents, so they can be off by a few tenths.
+        pub game_time_avg: f64,
+        /// Number of stats snapshots (one per player per snapshot time) averaged in this point.
+        /// Each match has a snapshot at 100%, but only some matches have one in any earlier
+        /// bucket, and longer matches more often.
+        pub samples: u64,
+    }
 }
 
 /// Hero-filtered requests read the hero-led `player_performance_curve_by_hero` projection
@@ -491,10 +574,15 @@ fn build_query(query: &PlayerPerformanceCurveQuery) -> String {
          notEmpty(buff_times) AS has_buff_timings"
     );
     let projection_setting = projection_setting(query);
+    // Without a bucket the SQL stays as it was before bucketing existed: the result cache keys on it.
+    let (bucket_column, bucket_passthrough, bucket_key) = query.bucket.base_expr().map_or_else(
+        || (String::new(), "", ""),
+        |expr| (format!(", {expr} AS bucket"), ", bucket", "bucket, "),
+    );
     format!(
         "
     WITH t_players AS (
-            SELECT stats.time_stamp_s as timestamp_s, stats.net_worth as net_worths, stats.kills as kills_arr, stats.deaths as deaths_arr, stats.assists as assists_arr{players_sources}{players_buffs}, duration_s
+            SELECT stats.time_stamp_s as timestamp_s, stats.net_worth as net_worths, stats.kills as kills_arr, stats.deaths as deaths_arr, stats.assists as assists_arr{players_sources}{players_buffs}, duration_s{bucket_column}
             FROM match_player
             WHERE {match_mode_filter}
                 AND {game_mode_filter}
@@ -503,12 +591,12 @@ fn build_query(query: &PlayerPerformanceCurveQuery) -> String {
                 {player_filters}
         ),
         t_data AS (
-            SELECT timestamp_s, net_worths as net_worth, kills_arr as kills, deaths_arr as deaths, assists_arr as assists{data_sources}, permanent_buffs_arr as permanent_buffs, has_buff_timings, duration_s
+            SELECT timestamp_s, net_worths as net_worth, kills_arr as kills, deaths_arr as deaths, assists_arr as assists{data_sources}, permanent_buffs_arr as permanent_buffs, has_buff_timings, duration_s{bucket_passthrough}
             FROM t_players
             ARRAY JOIN timestamp_s, net_worths, kills_arr, deaths_arr, assists_arr{array_join_sources}, permanent_buffs_arr
         )
     SELECT
-        {game_time_selection} AS game_time,
+        {bucket_key}{game_time_selection} AS game_time,
         avg(net_worth) AS net_worth_avg,
         std(net_worth) AS net_worth_std,
         avg(kills) AS kills_avg,
@@ -523,8 +611,8 @@ fn build_query(query: &PlayerPerformanceCurveQuery) -> String {
         count() AS samples
     FROM t_data
     {additional_filter}
-    GROUP BY game_time
-    ORDER BY game_time
+    GROUP BY {bucket_key}game_time
+    ORDER BY {bucket_key}game_time
     SETTINGS log_comment = 'player_performance_curve', apply_patch_parts = 0{projection_setting}
     "
     )
@@ -557,13 +645,17 @@ async fn agg_days_built(
 }
 
 cached_ch_query! {
-    fn run_query(3600) -> Vec<PlayerPerformanceCurvePoint>;
+    fn run_query(3600) -> Vec<CurveRow>;
+}
+
+cached_ch_query! {
+    fn run_bucket_query(3600) -> Vec<CurveBucketRow>;
 }
 
 async fn get_player_performance_curve(
     ch_client: &clickhouse::Client,
     mut query: PlayerPerformanceCurveQuery,
-) -> APIResult<Arc<Vec<PlayerPerformanceCurvePoint>>> {
+) -> APIResult<Vec<PlayerPerformanceCurvePoint>> {
     round_timestamps(&mut query.min_unix_timestamp, &mut query.max_unix_timestamp);
     let now = chrono::Utc::now().timestamp();
     let agg_plan = match player_performance_curve_agg::plan(&query, now) {
@@ -577,7 +669,19 @@ async fn get_player_performance_curve(
         |plan| player_performance_curve_agg::build_agg_query(&query, &plan),
     );
     debug!(?query_str);
-    Ok(run_query(ch_client, &query_str).await?)
+    Ok(if query.bucket == BucketQuery::NoBucket {
+        run_query(ch_client, &query_str)
+            .await?
+            .iter()
+            .map(CurveRow::to_point)
+            .collect()
+    } else {
+        run_bucket_query(ch_client, &query_str)
+            .await?
+            .iter()
+            .map(CurveBucketRow::to_point)
+            .collect()
+    })
 }
 
 #[utoipa::path(
@@ -593,6 +697,13 @@ async fn get_player_performance_curve(
     summary = "Player Performance Curve",
     description = super::describe("
 Retrieves player performance statistics (net worth, kills, deaths, assists, souls per source, damage and kills per target, healing, barriers and self damage) over time throughout matches.
+
+With `bucket=avg_badge` the response holds the curve of every average badge from one request, each
+point with an extra `bucket` field holding the badge. A curve for a range of badges costs about
+as much as all badges at once, so fetch the buckets once instead of one request per badge range.
+Wider ranges combine exactly from the buckets' points: with `n = samples`,
+`avg = Σ n·avg / Σ n` and `std = sqrt(Σ n·(std² + avg²) / Σ n − avg²)` (`permanent_buffs` only
+counts players with pickup timings, so it combines approximately).
 
 Results are cached for **1 hour** based on the unique combination of query parameters provided.
 
@@ -661,5 +772,74 @@ mod proptests {
         assert!(
             !build_query(&PlayerPerformanceCurveQuery::default()).contains("player_match_stats")
         );
+    }
+
+    #[test]
+    fn badge_bucket_groups_by_badge_then_game_time() {
+        assert!(!build_query(&PlayerPerformanceCurveQuery::default()).contains("bucket"));
+        for (resolution, game_time) in [
+            (Some(0), "toUInt32(timestamp_s)"),
+            (
+                None,
+                "toUInt32(floor((timestamp_s / duration_s) * (100 / 10)) * 10)",
+            ),
+        ] {
+            let sql = build_query(&PlayerPerformanceCurveQuery {
+                bucket: BucketQuery::AvgBadge,
+                resolution,
+                hero_ids: Some(vec![27]),
+                ..Default::default()
+            });
+            assert_valid_sql(&sql);
+            assert!(
+                sql.contains(", toUInt32(assumeNotNull(coalesce(average_badge, 0))) AS bucket\n")
+            );
+            assert!(sql.contains("has_buff_timings, duration_s, bucket\n"));
+            assert!(sql.contains(&format!(
+                "SELECT\n        bucket, {game_time} AS game_time,"
+            )));
+            assert!(sql.contains("GROUP BY bucket, game_time\n    ORDER BY bucket, game_time"));
+        }
+    }
+
+    #[test]
+    fn rows_map_to_points_with_a_bucket_only_when_bucketed() {
+        assert_eq!(<CurveRow as Row>::COLUMN_NAMES.first(), Some(&"game_time"));
+        assert_eq!(
+            <CurveBucketRow as Row>::COLUMN_NAMES.first(),
+            Some(&"bucket")
+        );
+        assert_eq!(
+            <CurveBucketRow as Row>::COLUMN_NAMES.get(1..),
+            Some(<CurveRow as Row>::COLUMN_NAMES)
+        );
+        let row = |bucket: Option<u32>| {
+            serde_json::Value::Object(
+                bucket
+                    .map(|b| ("bucket".to_owned(), serde_json::json!(b)))
+                    .into_iter()
+                    .chain(<CurveRow as Row>::COLUMN_NAMES.iter().map(|column| {
+                        let value = match *column {
+                            "game_time" => serde_json::json!(1200),
+                            "samples" => serde_json::json!(3),
+                            _ => serde_json::json!(0.0),
+                        };
+                        ((*column).to_owned(), value)
+                    }))
+                    .collect(),
+            )
+        };
+        let plain =
+            serde_json::to_value(CurveRow::deserialize(row(None)).unwrap().to_point()).unwrap();
+        assert!(plain.get("bucket").is_none());
+        assert_eq!(plain["game_time"], 1200);
+        let bucketed = serde_json::to_value(
+            CurveBucketRow::deserialize(row(Some(45)))
+                .unwrap()
+                .to_point(),
+        )
+        .unwrap();
+        assert_eq!(bucketed["bucket"], 45);
+        assert_eq!(bucketed["game_time"], 1200);
     }
 }

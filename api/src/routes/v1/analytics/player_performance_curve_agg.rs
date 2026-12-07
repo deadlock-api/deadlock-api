@@ -295,20 +295,72 @@ pub(super) fn build_agg_query(query: &PlayerPerformanceCurveQuery, plan: &AggPla
         Some(hero_ids) if plan.by_hero => format!(" AND hero_id IN ({})", id_list(hero_ids)),
         _ => String::new(),
     };
+    // Without a bucket the SQL stays as it was before bucketing existed: the result cache keys on it.
+    let agg_bucket = query
+        .bucket
+        .agg_expr()
+        .map_or_default(|expr| format!("{expr} AS bucket, "));
+    let bucket_key = if query.bucket.agg_expr().is_some() {
+        "bucket, "
+    } else {
+        ""
+    };
     let mut parts = vec![format!(
-        "SELECT toUInt32({agg_time}) AS gt, {summed}, sum(agg.n * {agg_position}) AS position_sum
+        "SELECT {agg_bucket}toUInt32({agg_time}) AS gt, {summed}, sum(agg.n * {agg_position}) AS position_sum
         FROM {table} AS agg
         WHERE relative = {relative}
             AND day >= toDate({first_day}) AND day < toDate({end_day})
             AND {match_mode_filter}
             AND {game_mode_filter}{filters}{hero_filter}
-        GROUP BY gt",
+        GROUP BY {bucket_key}gt",
         table = plan.table(),
         first_day = plan.first_day,
         end_day = plan.end_day,
         filters = agg_filters(query),
     )];
 
+    parts.extend(edge_parts(query, plan, resolution, &hero_filter));
+
+    // Without a hero filter the planner would pick a hero-led projection for the edges and read
+    // all of it; with one, the hero projection is what keeps them cheap.
+    let settings = if plan.by_hero {
+        "log_comment = 'player_performance_curve_hero_agg', apply_patch_parts = 0"
+    } else {
+        "log_comment = 'player_performance_curve_agg', apply_patch_parts = 0, optimize_use_projections = 0"
+    };
+    format!(
+        "
+    SELECT
+    {bucket_key}toUInt32(gt) AS game_time{output},
+    if(permanent_buffs_n = 0, NULL, permanent_buffs_sum / permanent_buffs_n) AS permanent_buffs_avg,
+    if(permanent_buffs_n = 0, NULL, sqrt(greatest(permanent_buffs_sq / permanent_buffs_n - pow(permanent_buffs_sum / permanent_buffs_n, 2), 0))) AS permanent_buffs_std,
+    position_sum / n AS game_time_avg,
+    n AS samples
+    FROM (
+        SELECT {bucket_key}gt, {summed}, sum(position_sum) AS position_sum
+        FROM (
+        {parts}
+        )
+        GROUP BY {bucket_key}gt
+    )
+    ORDER BY {bucket_key}game_time
+    SETTINGS {settings}
+    ",
+        parts = parts.join("\n        UNION ALL\n        "),
+    )
+}
+
+/// The `match_player` parts of [`build_agg_query`] for the partial-day edges of `plan`, in the
+/// columns of the agg table's part.
+fn edge_parts(
+    query: &PlayerPerformanceCurveQuery,
+    plan: &AggPlan,
+    resolution: u8,
+    hero_filter: &str,
+) -> Vec<String> {
+    let game_mode_filter = GameMode::sql_filter(query.game_mode);
+    let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
+    let mut parts = Vec::with_capacity(plan.edges.len());
     let (edge_time, edge_position, edge_filter) = if resolution == 0 {
         (
             "timestamp_s".to_owned(),
@@ -325,6 +377,10 @@ pub(super) fn build_agg_query(query: &PlayerPerformanceCurveQuery, plan: &AggPla
             String::new(),
         )
     };
+    let (edge_bucket, bucket_key) = query.bucket.base_expr().map_or_else(
+        || (String::new(), ""),
+        |expr| (format!(", {expr} AS bucket"), "bucket, "),
+    );
     let arrays = tick_arrays(", stats.time_stamp_s AS timestamp_s");
     let join = tick_array_join();
     let sums = sum_aggregates();
@@ -338,9 +394,9 @@ pub(super) fn build_agg_query(query: &PlayerPerformanceCurveQuery, plan: &AggPla
         }
         .build();
         parts.push(format!(
-            "SELECT toUInt32({edge_time}) AS gt, {sums}, sum({edge_position}) AS position_sum
+            "SELECT {bucket_key}toUInt32({edge_time}) AS gt, {sums}, sum({edge_position}) AS position_sum
         FROM (
-            SELECT duration_s{arrays}
+            SELECT duration_s{edge_bucket}{arrays}
             FROM match_player
             WHERE {match_mode_filter}
                 AND {game_mode_filter}
@@ -348,37 +404,10 @@ pub(super) fn build_agg_query(query: &PlayerPerformanceCurveQuery, plan: &AggPla
         )
         ARRAY JOIN timestamp_s{join}
         {edge_filter}
-        GROUP BY gt"
+        GROUP BY {bucket_key}gt"
         ));
     }
-
-    // Without a hero filter the planner would pick a hero-led projection for the edges and read
-    // all of it; with one, the hero projection is what keeps them cheap.
-    let settings = if plan.by_hero {
-        "log_comment = 'player_performance_curve_hero_agg', apply_patch_parts = 0"
-    } else {
-        "log_comment = 'player_performance_curve_agg', apply_patch_parts = 0, optimize_use_projections = 0"
-    };
-    format!(
-        "
-    SELECT
-    toUInt32(gt) AS game_time{output},
-    if(permanent_buffs_n = 0, NULL, permanent_buffs_sum / permanent_buffs_n) AS permanent_buffs_avg,
-    if(permanent_buffs_n = 0, NULL, sqrt(greatest(permanent_buffs_sq / permanent_buffs_n - pow(permanent_buffs_sum / permanent_buffs_n, 2), 0))) AS permanent_buffs_std,
-    position_sum / n AS game_time_avg,
-    n AS samples
-    FROM (
-        SELECT gt, {summed}, sum(position_sum) AS position_sum
-        FROM (
-        {parts}
-        )
-        GROUP BY gt
-    )
-    ORDER BY game_time
-    SETTINGS {settings}
-    ",
-        parts = parts.join("\n        UNION ALL\n        "),
-    )
+    parts
 }
 
 /// Days in `[from, to)` (unix midnights) the refresh job has built of `table`, from its state
@@ -503,6 +532,37 @@ mod tests {
         // The edges read the hero projection.
         assert!(!sql.contains("optimize_use_projections"));
         assert!(sql.contains("log_comment = 'player_performance_curve_hero_agg'"));
+    }
+
+    #[test]
+    fn badge_bucket_groups_by_badge_then_game_time() {
+        use crate::routes::v1::analytics::player_performance_curve::BucketQuery;
+
+        for hero_ids in [None, Some(vec![27])] {
+            let mut q = query(Some(TODAY - 10 * DAY_S + 3600), Some(TODAY - DAY_S + 3600));
+            q.hero_ids = hero_ids;
+            let unbucketed = build_agg_query(&q, &plan(&q, NOW).unwrap());
+            assert!(!unbucketed.contains("bucket"));
+            q.bucket = BucketQuery::AvgBadge;
+            let sql = build_agg_query(&q, &plan(&q, NOW).unwrap());
+            assert_valid_sql(&sql);
+            assert!(sql.contains(
+                "SELECT toUInt32(if(greatest_badge = 65535, 0, greatest_badge)) AS bucket, toUInt32(game_time) AS gt"
+            ));
+            // Both partial-day edges carry the badge from `match_player`.
+            assert_eq!(
+                sql.matches("SELECT bucket, toUInt32(timestamp_s) AS gt")
+                    .count(),
+                2
+            );
+            assert_eq!(
+                sql.matches("SELECT duration_s, toUInt32(assumeNotNull(coalesce(average_badge, 0))) AS bucket, stats.time_stamp_s").count(),
+                2
+            );
+            assert_eq!(sql.matches("GROUP BY bucket, gt").count(), 4);
+            assert!(sql.contains("SELECT\n    bucket, toUInt32(gt) AS game_time"));
+            assert!(sql.contains("ORDER BY bucket, game_time"));
+        }
     }
 
     #[test]
