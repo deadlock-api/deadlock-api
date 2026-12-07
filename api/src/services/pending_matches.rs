@@ -12,8 +12,6 @@ use tracing::{debug, warn};
 use crate::context::AppState;
 use crate::utils::sql::id_list;
 
-/// Matches below this id are not tracked.
-pub(crate) const MIN_MATCH_ID: u64 = 31_247_321;
 /// Matches from `active_matches` are pending while still being played; their salts only exist
 /// once the match ended.
 pub(crate) const MIN_AGE_SECS: u32 = 2 * 60 * 60;
@@ -76,10 +74,10 @@ async fn newest_match_id(ch_client: &clickhouse::Client) -> clickhouse::error::R
         .await
 }
 
-/// Whether `match_id` is one `pending_matches` tracks: not too old and not newer than
-/// any match seen being played.
+/// Whether `match_id` is one `pending_matches` tracks: not newer than any match seen being
+/// played.
 async fn is_trackable(state: &AppState, match_id: u64) -> bool {
-    if match_id < MIN_MATCH_ID {
+    if match_id == 0 {
         return false;
     }
     match newest_match_id(&state.ch_client_ro).await {
@@ -92,7 +90,8 @@ async fn is_trackable(state: &AppState, match_id: u64) -> bool {
 }
 
 /// How far below a requested id the start time estimate looks for a match with metadata.
-/// Every 1000 ids since `MIN_MATCH_ID` hold one, except the newest, not fetched yet.
+/// Every 1000 ids since 2025 hold one, except the newest, not fetched yet. Older ids without
+/// one in reach count as requested now.
 const START_TIME_ID_WINDOW: u64 = 1000;
 
 #[derive(Debug, Clone, Row, Deserialize)]
@@ -204,7 +203,7 @@ pub(crate) async fn queue_live_match(state: &AppState, match_id: u64) {
 
 /// Marks a match Steam says does not exist as done, taking it out of the to-fetch pool.
 pub(crate) async fn resolve_invalid_match(state: &AppState, match_id: u64) {
-    if (MIN_MATCH_ID..u64::from(u32::MAX)).contains(&match_id) {
+    if (1..u64::from(u32::MAX)).contains(&match_id) {
         let row = PendingMatchRow::invalid(match_id);
         state.batchers.pending_match_insert.try_insert(vec![row]);
     }
@@ -217,7 +216,7 @@ pub(crate) async fn resolve_invalid_match(state: &AppState, match_id: u64) {
 pub(crate) fn abandon_requested_matches(state: &AppState, match_ids: &[u64]) {
     let rows: Vec<PendingMatchRow> = match_ids
         .iter()
-        .filter(|id| (MIN_MATCH_ID..u64::from(u32::MAX)).contains(id))
+        .filter(|id| (1..u64::from(u32::MAX)).contains(id))
         .map(|&id| PendingMatchRow::invalid(id))
         .collect();
     if !rows.is_empty() {

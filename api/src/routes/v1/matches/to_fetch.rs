@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
 use crate::services::ch_cost::TrackedQuery as _;
-use crate::services::pending_matches::{MIN_AGE_SECS, MIN_MATCH_ID, abandon_requested_matches};
+use crate::services::pending_matches::{MIN_AGE_SECS, abandon_requested_matches};
 use crate::utils::request::header_str;
 use crate::utils::sql::id_list;
 
@@ -305,17 +305,14 @@ async fn pending_pool(
         "SELECT toUInt64(0) AS match_id WHERE 0".to_owned()
     } else {
         let ids = id_list(prioritized);
-        format!(
-            "SELECT match_id FROM player_match_history \
-             WHERE account_id IN ({ids}) AND match_id >= {MIN_MATCH_ID}"
-        )
+        format!("SELECT match_id FROM player_match_history WHERE account_id IN ({ids})")
     };
     let query = format!(
         "WITH prio AS ({prio})
          SELECT match_id, match_mode = 'Invalid' AS requested FROM (
              SELECT match_id, match_id IN prio AS is_prio, start_time, match_mode, game_mode, badge
              FROM pending_matches FINAL
-             WHERE state = 'pending' AND match_id >= {MIN_MATCH_ID}
+             WHERE state = 'pending'
                AND start_time < now() - INTERVAL {MIN_AGE_SECS} SECOND
              ORDER BY is_prio DESC, match_id DESC LIMIT {POOL_LIMIT}
          )
@@ -351,9 +348,9 @@ async fn pending_pool_for_account(
     // more than it saves on this query (benchmarked 58ms -> 19ms without).
     let query = format!(
         "SELECT match_id FROM pending_matches FINAL \
-         WHERE state = 'pending' AND match_id >= {MIN_MATCH_ID} \
+         WHERE state = 'pending' \
            AND match_id IN (SELECT match_id FROM player_match_history \
-               WHERE account_id = {account_id} AND match_id >= {MIN_MATCH_ID}) \
+               WHERE account_id = {account_id}) \
          ORDER BY match_id DESC LIMIT {BATCH_SIZE} \
          SETTINGS log_comment = 'matches_to_fetch_pool_account', use_statistics = 0"
     );

@@ -8,5 +8,4 @@ AS SELECT
     match_id,
     'done' AS state,
     now() AS updated_at
-FROM default.match_player
-WHERE match_id >= 31247321;
+FROM default.match_player;

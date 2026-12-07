@@ -9,4 +9,4 @@ AS SELECT
     'done' AS state,
     created_at AS updated_at
 FROM default.match_salts
-WHERE (match_id >= 31247321) AND (match_id < 4294967295);
+WHERE (match_id > 0) AND (match_id < 4294967295);
