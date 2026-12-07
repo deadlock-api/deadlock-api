@@ -82,6 +82,36 @@ for i = 1, #KEYS do
     end
 end
 return 0";
+/// Rounds of [`MAX_HANDOUTS`] a requested match gets after its first before it is given up
+/// on. Workers try only some of the matches they are handed and rarely report which: on
+/// 2026-12-07 ~40% of the pre-2025 backfill ran out of handouts while the 151 reports that day
+/// held no refusal from Steam, so a single round mostly counts handouts nobody tried.
+const REQUESTED_RETRIES: u32 = 3;
+/// How often a requested match was given new handouts, in hashes of [`RETRY_BUCKET`] matches
+/// each (small enough for Redis' compact listpack encoding: ~5 MB per million matches), kept
+/// [`RETRY_TTL_SECS`] after the bucket's last retry. The pre-2025 backfill takes weeks.
+const RETRY_PREFIX: &str = "matches_to_fetch:retries:";
+const RETRY_BUCKET: u64 = 100;
+const RETRY_TTL_SECS: u64 = 60 * 24 * 60 * 60;
+/// Walks `KEYS` as (retry hash, handout key) pairs, the match id of pair n in `ARGV[2 + n]`.
+/// Counts a retry of each match; one still under `ARGV[1]` retries gets its handouts back,
+/// the others are forgotten. The hashes expire `ARGV[2]` seconds after their last retry.
+/// Returns the 1-based pair indexes of the matches out of retries.
+const RETRY_SCRIPT: &str = "
+local max_retries, ttl = tonumber(ARGV[1]), ARGV[2]
+local give_up = {}
+for i = 1, #KEYS - 1, 2 do
+    local n = (i + 1) / 2
+    local field = ARGV[2 + n]
+    if redis.call('hincrby', KEYS[i], field, 1) > max_retries then
+        redis.call('hdel', KEYS[i], field)
+        give_up[#give_up + 1] = n
+    else
+        redis.call('expire', KEYS[i], ttl)
+        redis.call('del', KEYS[i + 1])
+    end
+end
+return give_up";
 /// Set of the match ids one to-fetch response claimed, keyed by its claim token.
 const CLAIM_LIST_PREFIX: &str = "matches_to_fetch:claim_list:";
 /// The requested ones among them, kept apart so the set above keeps its shape.
@@ -489,8 +519,9 @@ async fn claim_chunk(
 ///
 /// A match handed out [`MAX_HANDOUTS`] times is one the workers can't fetch, such as a private
 /// or bot lobby Steam won't show them, and they don't report refusals. It is left out for
-/// [`HANDOUT_TTL_SECS`], and a requested one, which nothing proves is a public match, is
-/// marked done.
+/// [`HANDOUT_TTL_SECS`]. A requested one, which nothing proves is a public match, gets
+/// [`REQUESTED_RETRIES`] more rounds of handouts (see [`retry_exhausted`]) and is then marked
+/// done.
 ///
 /// A list the pending pool can't fill is topped up from the [`demo_pool`], walked in rounds so a
 /// demo-salt match that brought no replay salt is retried only after a full round, at most
@@ -527,7 +558,7 @@ pub(super) async fn matches_to_fetch(
     let token = token_id.to_string();
     let mut claimed: Vec<u64> = Vec::with_capacity(limit);
     let mut claimed_requested: Vec<u64> = Vec::new();
-    let mut abandoned: Vec<u64> = Vec::new();
+    let mut exhausted: Vec<u64> = Vec::new();
     let mut resume_at = None;
     let start = pool.resume_at.load(Ordering::Relaxed);
     for range in walk_chunks(pool.entries.len(), start) {
@@ -552,7 +583,7 @@ pub(super) async fn matches_to_fetch(
                     }
                     // This is its last handout: the worker it goes to still tries it.
                     if entry.requested && handouts >= MAX_HANDOUTS {
-                        abandoned.push(entry.match_id);
+                        exhausted.push(entry.match_id);
                     }
                 }
             }
@@ -574,6 +605,7 @@ pub(super) async fn matches_to_fetch(
     if let Some(resume_at) = resume_at {
         pool.resume_at.store(resume_at, Ordering::Relaxed);
     }
+    let abandoned = retry_exhausted(&mut conn, &exhausted).await;
     if !abandoned.is_empty() {
         debug!(?abandoned, "giving up on requested matches");
         abandon_requested_matches(&state, &abandoned);
@@ -734,6 +766,33 @@ async fn refund_demo_attempts(conn: &mut redis::aio::ConnectionManager, ids: &[u
     }
     if let Err(e) = cmd.query_async::<()>(conn).await {
         warn!("Failed to refund attempts of demo-salt matches to fetch: {e}");
+    }
+}
+
+/// The requested matches of `ids`, which used up their handouts, to give up on: those retried
+/// [`REQUESTED_RETRIES`] times already. The others get their handouts back. If Redis fails,
+/// none is given up on: they rest [`HANDOUT_TTL_SECS`] and are handed out again.
+async fn retry_exhausted(conn: &mut redis::aio::ConnectionManager, ids: &[u64]) -> Vec<u64> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let mut cmd = redis::cmd("EVAL");
+    cmd.arg(RETRY_SCRIPT).arg(ids.len().saturating_mul(2));
+    for id in ids {
+        let bucket = id.checked_div(RETRY_BUCKET).unwrap_or_default();
+        cmd.arg(format!("{RETRY_PREFIX}{bucket}"))
+            .arg(format!("{HANDOUT_PREFIX}{id}"));
+    }
+    cmd.arg(REQUESTED_RETRIES).arg(RETRY_TTL_SECS).arg(ids);
+    match cmd.query_async::<Vec<i64>>(conn).await {
+        Ok(give_up) => give_up
+            .into_iter()
+            .filter_map(|n| ids.get(usize::try_from(n).ok()?.checked_sub(1)?).copied())
+            .collect(),
+        Err(e) => {
+            warn!("Failed to retry requested matches to fetch: {e}");
+            Vec::new()
+        }
     }
 }
 
@@ -1029,6 +1088,43 @@ mod tests {
             .await
             .unwrap();
         assert!(ttl > 0, "a refund keeps the counter's expiry");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a throwaway Redis at TEST_REDIS_URL"]
+    async fn exhausted_requested_matches_get_retries_then_are_given_up() {
+        let url = std::env::var("TEST_REDIS_URL").expect("TEST_REDIS_URL");
+        let client = redis::Client::open(url).unwrap();
+        let mut conn = client.get_connection_manager().await.unwrap();
+        let base = u64::from(u32::MAX) + 3_000_000 + u64::from(rand_suffix());
+        let ids = [base, base + 1];
+        let handouts = |id: u64| format!("{HANDOUT_PREFIX}{id}");
+        for round in 1..=REQUESTED_RETRIES {
+            for &id in &ids {
+                let _: () = redis::cmd("SET")
+                    .arg(handouts(id))
+                    .arg(MAX_HANDOUTS)
+                    .query_async(&mut conn)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(
+                retry_exhausted(&mut conn, &ids).await,
+                Vec::<u64>::new(),
+                "round {round}"
+            );
+            let left: Vec<Option<u32>> = redis::cmd("MGET")
+                .arg([handouts(base), handouts(base + 1)].to_vec())
+                .query_async(&mut conn)
+                .await
+                .unwrap();
+            assert_eq!(left, [None, None], "a retry gives the handouts back");
+        }
+        // A match retried less often than the other is still retried.
+        assert_eq!(retry_exhausted(&mut conn, &[base]).await, [base]);
+        assert_eq!(retry_exhausted(&mut conn, &[base + 1]).await, [base + 1]);
+        // Given up on, a match is forgotten: queued again, it starts over.
+        assert_eq!(retry_exhausted(&mut conn, &ids).await, Vec::<u64>::new());
     }
 
     #[test]
