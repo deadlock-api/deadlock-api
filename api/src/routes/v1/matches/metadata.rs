@@ -22,7 +22,6 @@ use object_store::{GetResult, ObjectStore, ObjectStoreExt as _};
 use prost::Message as _;
 use serde::Deserialize;
 use tokio::io::AsyncReadExt as _;
-use tokio::sync::OnceCell;
 use tracing::{debug, error, warn};
 use utoipa::IntoParams;
 use valveprotos::deadlock::{
@@ -32,7 +31,6 @@ use valveprotos::deadlock::{
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
 use crate::routes::v1::matches::salts::{self, SteamFallback, fetch_match_salts};
-use crate::services::ch_cost::TrackedQuery as _;
 use crate::services::feature_flags::METADATA_PACKS_READ;
 use crate::services::rate_limiter::extractor::RateLimitKey;
 use crate::services::rate_limiter::{DOCUMENTED_DEFAULT, Quota, RateLimit, Scope, describe};
@@ -101,7 +99,11 @@ struct MatchMetadataResponse {
     banned_hero_ids: Vec<u8>,
 }
 
-static MIN_MATCH_ID_IN_CACHE: OnceCell<u64> = OnceCell::const_new();
+/// Prefix of the loose metadata files in the main bucket that are not packed yet.
+const STAGING_PREFIX: &str = "processed/metadata/";
+
+/// The longest the work-queue lookup may take before the loose objects get their GETs anyway.
+const STAGED_LOOKUP_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Negative cache of match IDs whose metadata fetch from Valve's replay CDN recently failed.
 /// Lets retry storms short-circuit instead of repeatedly re-hitting S3 and the (often
@@ -132,14 +134,32 @@ fn metadata_not_found() -> APIError {
     APIError::status_msg(StatusCode::NOT_FOUND, "Match metadata not found.")
 }
 
-async fn min_cache_match_id(ch_client: &clickhouse::Client) -> &u64 {
-    MIN_MATCH_ID_IN_CACHE
-        .get_or_init(|| async { ch_client
-            .query("SELECT min(match_id) FROM match_player WHERE start_time > now() - INTERVAL 2 WEEK SETTINGS log_comment = 'metadata_min_cache_match_id', apply_patch_parts = 0")
-            .fetch_one_tracked()
-            .await
-            .unwrap_or_default() })
-        .await
+/// Whether `match_id` may have a loose file in staging, so its two GETs are worth sending.
+///
+/// The work queue lists every loose file once the packer's inventory saw it (every 10 minutes).
+/// Files younger than that were written to the file cache by the downloader or hltv-scraper in
+/// the same step, and the file cache was checked before. Without an answer from the queue (no
+/// packs configured, or a failed or slow lookup) this says `true`.
+async fn may_be_staged(state: &AppState, match_id: u64) -> bool {
+    let Some(packs) = state.metadata_packs.as_ref() else {
+        return true;
+    };
+    let keys = [
+        format!("{STAGING_PREFIX}{match_id}.meta.bz2"),
+        format!("{STAGING_PREFIX}{match_id}.meta_hltv.bz2"),
+    ];
+    let lookup = packs.index().staged(state.config.s3_bucket(), &keys);
+    let (staged, result) = match tokio::time::timeout(STAGED_LOOKUP_TIMEOUT, lookup).await {
+        Ok(Ok(true)) => (true, "staged"),
+        Ok(Ok(false)) => (false, "absent"),
+        Ok(Err(e)) => {
+            warn!(match_id, "Looking up staged metadata failed: {e}");
+            (true, "error")
+        }
+        Err(_) => (true, "timeout"),
+    };
+    counter!("metadata.staged_lookup", "result" => result).increment(1);
+    staged
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -205,10 +225,10 @@ async fn fetch_match_metadata_raw(
         ));
     }
 
-    // Try to fetch from the cache first. The `s3-cache` metric label predates the file cache and is
-    // kept so dashboards keep their history.
-    if match_id >= *min_cache_match_id(&state.ch_client).await
-        && let Some(file_cache) = file_cache
+    // Try to fetch from the cache first, for any match id: old matches are downloaded too, and
+    // `may_be_staged` relies on every fresh file being found here. The `s3-cache` metric label
+    // predates the file cache and is kept so dashboards keep their history.
+    if let Some(file_cache) = file_cache
         && let Some(data) = fetch_salt_or_hltv(match_id, "", "s3-cache", |key| {
             fetch_from_s3(file_cache, key)
         })
@@ -222,15 +242,18 @@ async fn fetch_match_metadata_raw(
         .check(rate_limit_key, S3_RATE_LIMIT)
         .await?;
 
-    // If not in cache, fetch from the packs, then the loose objects in S3.
+    // If not in cache, fetch from the packs, then the loose objects in S3. With the packs first,
+    // the loose objects are only asked for when the work queue lists one (most misses here are
+    // matches nobody stored, which would cost two GETs each).
     let packs_first = state.feature_flags.is_enabled(&METADATA_PACKS_READ);
     if packs_first && let Some(data) = fetch_from_packs(state, match_id).await {
         return Ok(data);
     }
-    if let Some(data) = fetch_salt_or_hltv(match_id, "processed/metadata/", "hetzner", |key| {
-        fetch_from_s3(s3, key)
-    })
-    .await
+    if (!packs_first || may_be_staged(state, match_id).await)
+        && let Some(data) = fetch_salt_or_hltv(match_id, STAGING_PREFIX, "hetzner", |key| {
+            fetch_from_s3(s3, key)
+        })
+        .await
     {
         return Ok(data);
     }
@@ -359,7 +382,6 @@ pub(super) async fn metadata_raw(
     }
 
     if let Some(file_cache) = &state.file_cache
-        && match_id >= *min_cache_match_id(&state.ch_client).await
         && let Some(data) = fetch_salt_or_hltv(match_id, "", "s3-cache", |key| {
             fetch_from_s3_stream(file_cache, key)
         })

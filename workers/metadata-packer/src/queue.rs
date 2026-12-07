@@ -196,6 +196,25 @@ pub(crate) async fn due_deletions(
     .await
 }
 
+/// Removes up to `limit` rows of files deleted, or found vanished, more than `after_s` ago. They
+/// are history only: a key that shows up in a listing again is queued as pending either way.
+pub(crate) async fn purge_done(pg: &PgPool, after_s: u64, limit: usize) -> sqlx::Result<u64> {
+    let result = sqlx::query(
+        "DELETE FROM metadata_pack_sources WHERE ctid = ANY(ARRAY(
+            SELECT ctid FROM metadata_pack_sources
+            WHERE (state = $1 AND packed_at < now() - make_interval(secs => $3))
+               OR (state = $2 AND discovered_at < now() - make_interval(secs => $3))
+            LIMIT $4))",
+    )
+    .bind(DELETED)
+    .bind(VANISHED)
+    .bind(f64::from(u32::try_from(after_s).unwrap_or(u32::MAX)))
+    .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+    .execute(pg)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 /// Logs and exports the queue's size per state every 30 minutes (a scan of the whole queue).
 pub(crate) async fn stats_loop(ctx: Arc<Ctx>, shutdown: CancellationToken) {
     let mut tick = tokio::time::interval(core::time::Duration::from_mins(30));

@@ -311,6 +311,11 @@ impl Config {
     pub(super) fn from_env() -> Result<Self, serde_env::Error> {
         serde_env::from_env()
     }
+
+    /// The bucket that holds the loose metadata files not packed yet (`S3_BUCKET`).
+    pub(crate) fn s3_bucket(&self) -> &str {
+        &self.s3.bucket
+    }
 }
 
 #[cfg(test)]

@@ -153,6 +153,20 @@ impl Index {
         .await
     }
 
+    /// Whether one of `keys` in `bucket` is a loose file the work queue still lists as present:
+    /// pending (0), packed but within the delete grace period (1), or kept as a conflict (5).
+    /// Files written since the packer's last inventory are not listed yet.
+    pub async fn staged(&self, bucket: &str, keys: &[String]) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM metadata_pack_sources
+                            WHERE bucket = $1 AND key = ANY($2) AND state IN (0, 1, 5))",
+        )
+        .bind(bucket)
+        .bind(keys)
+        .fetch_one(&self.pg)
+        .await
+    }
+
     /// A fresh pack id.
     pub async fn next_pack_id(&self) -> sqlx::Result<u64> {
         let id: i64 = sqlx::query_scalar("SELECT nextval('metadata_packs_pack_id_seq')")

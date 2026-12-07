@@ -1,9 +1,11 @@
 //! Deletes loose files whose pack was published at least `delete_grace` ago, behind the
 //! `metadata_packer_delete` flag. A row is deleted only while the index still has an entry for
-//! its match and kind (`queue::due_deletions`), so every deleted file stays readable.
+//! its match and kind (`queue::due_deletions`), so every deleted file stays readable. Once an
+//! hour it also drops the queue rows of files deleted more than a day ago.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use futures::StreamExt as _;
 use metrics::counter;
@@ -16,13 +18,24 @@ use crate::{Ctx, queue};
 const BATCH: usize = 5000;
 /// Keys per `DeleteObjects` request.
 const KEYS_PER_REQUEST: usize = 1000;
+/// Rows of deleted (or vanished) files are kept this long, for debugging, then purged.
+const PURGE_AFTER_S: u64 = 24 * 3600;
+/// How often the purge runs (each run scans the queue).
+const PURGE_EVERY: core::time::Duration = core::time::Duration::from_secs(3600);
+/// Rows per purge statement.
+const PURGE_BATCH: usize = 50_000;
 
 pub(crate) async fn delete_loop(ctx: Arc<Ctx>, shutdown: CancellationToken) {
     let mut tick = tokio::time::interval(core::time::Duration::from_secs(20));
+    let mut last_purge: Option<Instant> = None;
     loop {
         tokio::select! {
             () = shutdown.cancelled() => return,
             _ = tick.tick() => {}
+        }
+        if last_purge.is_none_or(|t| t.elapsed() >= PURGE_EVERY) {
+            last_purge = Some(Instant::now());
+            purge(&ctx, &shutdown).await;
         }
         if !ctx.flag(queue::FLAG_DELETE).await {
             continue;
@@ -40,6 +53,23 @@ pub(crate) async fn delete_loop(ctx: Arc<Ctx>, shutdown: CancellationToken) {
                 break;
             }
         }
+    }
+}
+
+async fn purge(ctx: &Ctx, shutdown: &CancellationToken) {
+    let mut purged = 0_u64;
+    while !shutdown.is_cancelled() {
+        match queue::purge_done(ctx.pg(), PURGE_AFTER_S, PURGE_BATCH).await {
+            Ok(0) => break,
+            Ok(n) => purged = purged.saturating_add(n),
+            Err(e) => {
+                warn!("Purging deleted queue rows failed: {e}");
+                break;
+            }
+        }
+    }
+    if purged > 0 {
+        info!("Purged {purged} queue rows of deleted files");
     }
 }
 
