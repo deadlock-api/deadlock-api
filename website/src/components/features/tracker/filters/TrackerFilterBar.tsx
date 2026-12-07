@@ -81,7 +81,12 @@ export function TrackerFilterBar({
         <div className="flex flex-col gap-1">
           <Filter.Root>
             {/* The two popover cells sit together so a phone pairs them on one row, ahead of the full-width toggles. */}
-            <Filter.SeasonPatchDate value={period} onValueChange={onPeriodChange} defaultValue={defaultPeriod} />
+            <Filter.SeasonPatchDate
+              value={period}
+              onValueChange={onPeriodChange}
+              defaultValue={defaultPeriod}
+              allowAllTime
+            />
             <Filter.Hero value={heroId} onValueChange={onHeroChange} heroOrder={heroOrder} allowNull />
             <ModeSelector value={mode} onValueChange={onModeChange} defaultValue={TRACKER_DEFAULT_MODE} />
             <FilterToggleCell label="Result" value={result} defaultValue="all" onValueChange={onResultChange}>

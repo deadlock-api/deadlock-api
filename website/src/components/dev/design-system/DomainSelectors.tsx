@@ -336,7 +336,7 @@ export function DomainSelectors() {
       <Specimen
         name="SeasonPatchDatePicker"
         source="domain/selectors/SeasonPatchDatePicker"
-        note="A Period picked as a ranked season, a patch (the /v2/patches list, hero releases marked) or custom dates; onValueChange(period, action) says which tab picked it, or the reset. useDateRangeState turns the period into request bounds. Filter.SeasonPatchDate is this component; defaultValue is the period the reset returns to."
+        note="A Period picked as a ranked season, a patch (the /v2/patches list, hero releases marked) or custom dates; onValueChange(period, action) says which tab picked it, or the reset. useDateRangeState turns the period into request bounds. Filter.SeasonPatchDate is this component; defaultValue is the period the reset returns to. allowAllTime leads the season list with All Time (no bounds), for views over one player's matches such as the tracker."
       >
         <Variants>
           <SeasonPatchDatePicker
@@ -345,6 +345,9 @@ export function DomainSelectors() {
             defaultTab="patch"
             defaultValue={LATEST_PATCH}
           />
+        </Variants>
+        <Variants label="allowAllTime">
+          <SeasonPatchDatePicker value={period} onValueChange={setPeriod} defaultValue={LATEST_PATCH} allowAllTime />
         </Variants>
       </Specimen>
     </>

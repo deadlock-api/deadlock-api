@@ -38,6 +38,11 @@ interface SeasonPatchDatePickerProps extends Omit<
   /** The picked period, and how: a season, a patch, custom dates, or the reset. */
   onValueChange?: (value: Period, action: DateFilterAction) => void;
   defaultTab?: PickerTab;
+  /**
+   * Leads the season list with "All Time": every match, no bounds. For views that hold all of a player's matches anyway
+   * (the tracker); an aggregate over every match of everyone is too costly to offer as one tap.
+   */
+  allowAllTime?: boolean;
 }
 
 interface PatchGroup {
@@ -70,6 +75,7 @@ export function SeasonPatchDatePicker({
   defaultValue,
   onValueChange,
   defaultTab = DEFAULT_DATE_FILTER,
+  allowAllTime = false,
   className,
   ...props
 }: SeasonPatchDatePickerProps) {
@@ -85,8 +91,10 @@ export function SeasonPatchDatePicker({
     // Browsing the tabs is not a navigation: Back should not step through them.
     parseAsStringLiteral(TABS).withOptions({ history: "replace" }),
   );
+  const isAllTime = periodsEqual(value, ALL_TIME);
+  // All time opens on the season tab when that tab lists it.
   const valueTab: PickerTab | undefined =
-    value.kind !== "custom" ? value.kind : value.start || value.end ? "custom" : undefined;
+    value.kind !== "custom" ? value.kind : !isAllTime ? "custom" : allowAllTime ? "season" : undefined;
   const tab = queryTab ?? valueTab ?? defaultTab;
 
   const emit = (next: Period, action: DateFilterAction) => {
@@ -133,6 +141,11 @@ export function SeasonPatchDatePicker({
 
         {tab === "season" && (
           <div className="flex flex-col gap-1.5">
+            {allowAllTime && (
+              <OptionRow selected={isAllTime} onClick={() => emit(ALL_TIME, "custom")}>
+                All Time
+              </OptionRow>
+            )}
             {seasonsPending ? (
               <Skeleton className="h-9" />
             ) : seasons.length === 0 ? (

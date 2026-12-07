@@ -1,4 +1,5 @@
 import { MinusIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
 
 import { FilterCell, type FilterCellPassthroughProps } from "~/components/patterns/filter-bar/FilterCell";
 import { Button } from "~/components/ui/button";
@@ -14,9 +15,21 @@ interface NumberSelectorBareProps extends Omit<React.ComponentProps<"div">, "onC
   /** The value as it reads: "30%" for 30. */
   format?: (value: number) => string;
   disabled?: boolean;
+  /** Names the typed field for assistive technology. */
+  label?: string;
 }
 
-/** A stepper: the value between a minus and a plus button. */
+/** The whole number typed into the field, kept within bounds; null for nothing to read ("", "abc"). */
+function parseTyped(text: string, min: number, max: number): number | null {
+  const digits = text.replace(/[^\d]/g, "");
+  if (digits === "") return null;
+  return Math.min(max, Math.max(min, Number(digits)));
+}
+
+/**
+ * A stepper: the value between a minus and a plus button. The value is a field too: a tap or click selects it for typing
+ * any number, which applies on Enter or when the field loses focus.
+ */
 function NumberSelectorBare({
   value,
   onValueChange,
@@ -25,9 +38,18 @@ function NumberSelectorBare({
   max = Number.POSITIVE_INFINITY,
   format = String,
   disabled = false,
+  label = "Value",
   className,
   ...props
 }: NumberSelectorBareProps) {
+  // What is being typed, while the field has focus; otherwise the field shows the formatted value.
+  const [draft, setDraft] = useState<string | null>(null);
+  // Applies what was typed; the value now in force, which is the old one when nothing readable was typed.
+  const apply = (text: string) => {
+    const next = parseTyped(text, min, max);
+    if (next !== null && next !== value) onValueChange?.(next);
+    return next ?? value;
+  };
   return (
     <div
       data-slot="number-selector"
@@ -49,7 +71,36 @@ function NumberSelectorBare({
       >
         <MinusIcon />
       </Button>
-      <output className="min-w-8 flex-1 text-center font-medium tabular-nums select-none">{format(value)}</output>
+      <input
+        type="text"
+        inputMode="numeric"
+        enterKeyHint="done"
+        autoComplete="off"
+        aria-label={label}
+        disabled={disabled}
+        value={draft ?? format(value)}
+        // The bare number while typing: "30", not "30%".
+        onFocus={(event) => {
+          setDraft(String(value));
+          const field = event.currentTarget;
+          // After React writes the bare number, so the whole of it is selected and the first key replaces it.
+          requestAnimationFrame(() => field.select());
+        }}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        onBlur={(event) => {
+          apply(event.currentTarget.value);
+          setDraft(null);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          // Applied, and the field shows it (clamped, or the old value back) for further typing.
+          setDraft(String(apply(event.currentTarget.value)));
+        }}
+        // iOS zooms the page into a focused field under 16px; a coarse pointer gets 16px. The frame around the stepper
+        // draws the focus ring (`has-focus-visible`), so the field itself draws none.
+        className="w-0 min-w-8 flex-1 bg-transparent text-center font-medium tabular-nums focus-visible:outline-none pointer-coarse:text-base"
+      />
       <Button
         variant="ghost"
         size="icon-xs"
@@ -127,6 +178,7 @@ export function ThresholdMenu({
           min={min}
           max={max}
           format={format}
+          label={label}
         />
       </div>
     </div>
