@@ -3,7 +3,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { CACHE_DURATIONS } from "~/constants/cache";
 import { api } from "~/lib/api";
 import type { GameMode } from "~/lib/game-mode";
-import type { Side } from "~/lib/team-builder/analysis";
+import type { Side, SoulSample } from "~/lib/team-builder/analysis";
 import { lanesOf, slotsOfLane, TEAM_SIZE } from "~/lib/team-builder/lanes";
 import { fetchRawMatchMetadata, type RawMatchMetadata } from "~/lib/tracker/match-metadata";
 
@@ -14,6 +14,8 @@ export interface ImportedPlayer {
   slot: number;
   heroId: number;
   accountId: number;
+  /** Net worth at each stat sample, for the lane cards' line of what the match actually did. */
+  souls: SoulSample[];
 }
 
 export interface ImportedMatch {
@@ -30,6 +32,7 @@ interface RawPlayer {
   hero_id: number;
   team: number;
   assigned_lane: number;
+  souls: SoulSample[];
 }
 
 /** `game_mode` as the match endpoints number it (`ECitadelGameMode`: Normal 1, StreetBrawl 4). */
@@ -54,7 +57,7 @@ function toSlots(players: RawPlayer[], side: Side, gameMode: GameMode): Imported
   const leftovers: RawPlayer[] = [];
 
   const place = (slot: number, player: RawPlayer) => {
-    placed[slot] = { side, slot, heroId: player.hero_id, accountId: player.account_id };
+    placed[slot] = { side, slot, heroId: player.hero_id, accountId: player.account_id, souls: player.souls };
   };
 
   for (const player of players) {
@@ -79,9 +82,17 @@ function toSlots(players: RawPlayer[], side: Side, gameMode: GameMode): Imported
 /** Applies a board orientation to raw metadata. Pure, so flipping sides costs no request. */
 export function parseImportedMatch(metadata: RawMatchMetadata, allyTeam: 0 | 1): ImportedMatch {
   const info = metadata.match_info;
-  const raw: RawPlayer[] = (info?.players ?? []).flatMap(({ account_id, hero_id, team, assigned_lane }) =>
+  const raw: RawPlayer[] = (info?.players ?? []).flatMap(({ account_id, hero_id, team, assigned_lane, stats }) =>
     hero_id && hero_id > 0 && team != null
-      ? [{ account_id: account_id ?? 0, hero_id, team, assigned_lane: assigned_lane ?? 0 }]
+      ? [
+          {
+            account_id: account_id ?? 0,
+            hero_id,
+            team,
+            assigned_lane: assigned_lane ?? 0,
+            souls: (stats ?? []).map((stat) => ({ timeS: stat.time_stamp_s ?? 0, netWorth: stat.net_worth ?? 0 })),
+          },
+        ]
       : [],
   );
   const enemyTeam = allyTeam === 0 ? 1 : 0;

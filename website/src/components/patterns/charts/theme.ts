@@ -231,6 +231,13 @@ export const CHART_QUARTILE_LINE = { stroke: "var(--chart-axis)", strokeDasharra
 export const CHART_AVERAGE_LINE = { stroke: "var(--primary)", strokeDasharray: "3 3", strokeWidth: 1.5 } as const;
 
 /**
+ * One real case drawn over the average it is read against, such as a match's own soul lead over the mean curve: ink,
+ * so it stands apart from an average drawn in good/bad colors, and dashed, so it is told apart without color. Its
+ * legend key is `dashed` in `CHART_COLOR.ink`; give its dots `CHART_COLOR.ink` too.
+ */
+export const CHART_INSTANCE_LINE = { stroke: CHART_COLOR.ink, strokeDasharray: "4 3", strokeWidth: 1.5 } as const;
+
+/**
  * The rim between the segments of a stacked bar, in the surface color: neighbouring segments whose hues are close for
  * a color-blind eye still read as separate parts. Spread it on every `Bar` with a `stackId`.
  */

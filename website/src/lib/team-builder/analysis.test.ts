@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { AnalyticsHeroStats, HeroCounterStats, LaneMatchupStats } from "deadlock_api_client";
 
-import { analyzeDraft, laneRows, StatsIndex } from "./analysis";
+import { analyzeDraft, laneRows, matchLaneLead, StatsIndex } from "./analysis";
 
 const draft = {
   gameMode: "normal" as const,
@@ -65,4 +65,47 @@ test("a one-against-one board is a guess, wider than a full one", () => {
   assert.ok(oneEach.predicted !== undefined && full.predicted !== undefined);
   assert.ok((oneEach.margin ?? 0) > 10, `margin ${oneEach.margin}`);
   assert.ok((full.margin ?? Infinity) < (oneEach.margin ?? 0), `margin ${full.margin}`);
+});
+
+test("a match's lane lead sums each duo at the shared samples and skips times a laner lacks", () => {
+  const player = (side: "ally" | "enemy", heroId: number, souls: [number, number][]) => ({
+    side,
+    heroId,
+    souls: souls.map(([timeS, netWorth]) => ({ timeS, netWorth })),
+  });
+  const players = [
+    player("ally", 1, [
+      [180, 1000],
+      [360, 2000],
+      [540, 3000],
+    ]),
+    player("ally", 2, [
+      [180, 900],
+      [360, 2100],
+      [540, 3500],
+    ]),
+    player("enemy", 3, [
+      [180, 1200],
+      [360, 2500],
+    ]),
+    player("enemy", 4, [
+      [180, 800],
+      [360, 1500],
+      [540, 2500],
+    ]),
+    player("enemy", 5, [
+      [180, 5000],
+      [360, 9000],
+      [540, 9000],
+    ]),
+  ];
+  assert.deepEqual(matchLaneLead(players, [1, 2], [3, 4], [180, 360, 540]), [
+    { timeS: 180, diff: -100 },
+    { timeS: 360, diff: 100 },
+  ]);
+});
+
+test("a match's lane lead is empty when a board hero did not play in it", () => {
+  const players = [{ side: "ally" as const, heroId: 1, souls: [{ timeS: 180, netWorth: 1000 }] }];
+  assert.deepEqual(matchLaneLead(players, [1, 2], [3, 4], [180]), []);
 });

@@ -456,6 +456,7 @@ function TeamBuilderPage() {
                   curveStatus={soulCurveQuery.isFetching ? "loading" : soulCurveQuery.isError ? "error" : "success"}
                   onCurveRetry={() => void soulCurveQuery.refetch()}
                   emptyCurveLabel={emptyCurveLabel}
+                  matchPlayers={imported?.players}
                 />
               )}
 

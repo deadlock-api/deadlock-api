@@ -147,6 +147,51 @@ export class SoulCurves {
   }
 }
 
+/** One player's net worth at one stat sample of a match. */
+export interface SoulSample {
+  timeS: number;
+  netWorth: number;
+}
+
+/** The lead a lane's ally duo actually held over its enemy duo in one match. */
+export interface MatchLanePoint {
+  timeS: number;
+  diff: number;
+}
+
+/**
+ * The ally duo's summed net worth minus the enemy duo's in one match, at each of `times` (the average curve's
+ * samples, which the match metadata records on the same grid). A time where any laner has no sample is left out:
+ * a missing sample says nothing about the souls held. Empty unless every hero of both duos is in `players`.
+ */
+export function matchLaneLead(
+  players: readonly { side: Side; heroId: number; souls: readonly SoulSample[] }[],
+  ally: readonly number[],
+  enemy: readonly number[],
+  times: readonly number[],
+): MatchLanePoint[] {
+  const laners = (side: Side, heroes: readonly number[]) =>
+    players.filter((player) => player.side === side && heroes.includes(player.heroId));
+  const allyLaners = laners("ally", ally);
+  const enemyLaners = laners("enemy", enemy);
+  if (allyLaners.length !== ally.length || enemyLaners.length !== enemy.length || ally.length === 0) return [];
+
+  const total = (list: typeof players, timeS: number) => {
+    let souls = 0;
+    for (const player of list) {
+      const sample = player.souls.find((s) => s.timeS === timeS);
+      if (!sample) return undefined;
+      souls += sample.netWorth;
+    }
+    return souls;
+  };
+  return times.flatMap((timeS) => {
+    const own = total(allyLaners, timeS);
+    const other = total(enemyLaners, timeS);
+    return own === undefined || other === undefined ? [] : [{ timeS, diff: own - other }];
+  });
+}
+
 /** Every hero-pair / matchup number the model needs, indexed for O(1) lookup during recompute. */
 export class StatsIndex {
   private readonly hero = new Map<number, Sample>();

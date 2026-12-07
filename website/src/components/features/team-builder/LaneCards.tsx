@@ -1,4 +1,5 @@
 import { HeroImage } from "~/components/domain/assets/HeroImage";
+import { ChartLegend, ChartLegendItem } from "~/components/patterns/charts/ChartLegend";
 import { CHART_COLOR } from "~/components/patterns/charts/theme";
 import { ErrorState } from "~/components/patterns/states/ErrorState";
 import { Card } from "~/components/ui/card";
@@ -7,10 +8,11 @@ import { SplitBar } from "~/components/ui/rate-bar";
 import { Separator } from "~/components/ui/separator";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Inline, Stack } from "~/components/ui/stack";
-import { type LaneRow, type Side, type SoulCurves, type StatsIndex } from "~/lib/team-builder/analysis";
+import { type LaneRow, matchLaneLead, type Side, type SoulCurves, type StatsIndex } from "~/lib/team-builder/analysis";
 import { autoScale, formatCount, formatRate, NO_DATA } from "~/lib/team-builder/format";
 import { SIDE_RING } from "~/lib/team-builder/lanes";
 import { cn } from "~/lib/utils";
+import type { ImportedPlayer } from "~/queries/match-import-query";
 
 import { LaneSoulCurve } from "./LaneSoulCurve";
 import { MatchupGrid } from "./MatchupGrid";
@@ -82,6 +84,7 @@ export function LaneCards({
   curveStatus,
   onCurveRetry,
   emptyCurveLabel,
+  matchPlayers,
 }: {
   lanes: LaneRow[];
   index: StatsIndex;
@@ -92,12 +95,24 @@ export function LaneCards({
   onCurveRetry: () => void;
   /** Shown where a lane has no curve; names the filters, since games outside them are not counted. */
   emptyCurveLabel: string;
+  /** The imported match's players, while the board mirrors it: each lane's curve gains that match's own lead. */
+  matchPlayers?: ImportedPlayer[];
 }) {
   return (
     <div className="grid items-start gap-3 lg:grid-cols-3">
       {lanes.map((row) => {
         const pending = loading || !row.complete || row.winRate === undefined;
         const curve = row.complete ? soulCurves.get(row.lane.id, row.ally, row.enemy) : undefined;
+        const hasCurve = curve !== undefined && curve.length > 1;
+        const actual =
+          hasCurve && matchPlayers
+            ? matchLaneLead(
+                matchPlayers,
+                row.ally,
+                row.enemy,
+                curve.map((p) => p.timeS),
+              )
+            : [];
         return (
           <Card
             key={row.lane.id}
@@ -162,10 +177,19 @@ export function LaneCards({
                   {/* Always laid out, even with nothing to draw yet: the curve resolves after the rest
                     of the card, and leaving the column out until then shifted the matrix sideways. */}
                   <Stack gap={1} className="flex-1">
-                    <div className="text-xs font-semibold">Soul lead</div>
+                    <Inline align="center" justify="between" wrap="nowrap">
+                      <div className="text-xs font-semibold">Soul lead</div>
+                      {actual.length > 0 && (
+                        <ChartLegend size="sm" label="Soul lead legend">
+                          <ChartLegendItem color={CHART_COLOR.ink} shape="dashed">
+                            This match
+                          </ChartLegendItem>
+                        </ChartLegend>
+                      )}
+                    </Inline>
                     <div className="min-h-0 flex-1">
-                      {curve && curve.length > 1 ? (
-                        <LaneSoulCurve points={curve} />
+                      {hasCurve ? (
+                        <LaneSoulCurve points={curve} actual={actual} />
                       ) : curveStatus === "loading" ? (
                         <Skeleton className="h-full min-h-16 w-full" />
                       ) : curveStatus === "error" ? (
