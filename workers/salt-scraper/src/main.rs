@@ -152,7 +152,7 @@ async fn main() -> Result<(), Error> {
                   AND match_mode IN ('Ranked', 'Unranked')
                   AND start_time + match_duration_s
                         < now() - INTERVAL {MIN_MINUTES_SINCE_END} MINUTE
-                  AND match_id >= 31247321 AND match_id < {MAX_VALID_MATCH_ID}
+                  AND match_id > 0 AND match_id < {MAX_VALID_MATCH_ID}
             ),
             ingested AS (SELECT match_id FROM player_match_stats WHERE account_id IN ?),
             covered AS (
@@ -169,7 +169,6 @@ async fn main() -> Result<(), Error> {
               AND pmh.match_mode IN ('Ranked', 'Unranked')
               AND pmh.start_time + pmh.match_duration_s
                     < now() - INTERVAL {MIN_MINUTES_SINCE_END} MINUTE
-              AND pmh.match_id >= 31247321
               AND pmh.match_id NOT IN ingested
               AND pmh.match_id NOT IN covered
             GROUP BY pmh.match_id

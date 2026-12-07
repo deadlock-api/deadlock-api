@@ -17,4 +17,4 @@ AS SELECT
     game_mode,
     toUInt32(111) AS badge
 FROM default.active_matches
-WHERE (match_mode IN ('Ranked', 'Unranked')) AND (match_id >= 31247321);
+WHERE (match_mode IN ('Ranked', 'Unranked')) AND (match_id > 0);

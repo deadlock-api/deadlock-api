@@ -17,4 +17,4 @@ AS SELECT
     game_mode,
     coalesce(ranked_display_badge, 0) AS badge
 FROM default.player_match_history
-WHERE (match_mode IN ('Ranked', 'Unranked')) AND (match_id >= 31247321);
+WHERE (match_mode IN ('Ranked', 'Unranked')) AND (match_id > 0);
