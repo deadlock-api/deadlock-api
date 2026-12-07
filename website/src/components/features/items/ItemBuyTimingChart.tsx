@@ -4,6 +4,8 @@ import { parseAsBoolean, parseAsStringLiteral, useQueryState } from "nuqs";
 import { Fragment, useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis } from "recharts";
 
+import type { PurchaseMetric } from "~/components/features/items/ItemPurchaseMetricFilter";
+import { ItemWpaTimingPlot } from "~/components/features/items/ItemWpaTimingPlot";
 import { ChartCard } from "~/components/patterns/charts/ChartCard";
 import { ChartLegend, ChartLegendItem, ChartSwatch } from "~/components/patterns/charts/ChartLegend";
 import { ChartLoading } from "~/components/patterns/charts/ChartStates";
@@ -32,6 +34,7 @@ import { SwitchField } from "~/components/ui/switch-field";
 import { TooltipCard, TooltipHeader, TooltipProvider, TooltipStat, TooltipStats } from "~/components/ui/tooltip";
 import { formatRange } from "~/lib/format";
 import { hasSoulEconomy } from "~/lib/game-mode";
+import { itemWpaRequest, WPA_MAX_WINDOW_DAYS } from "~/lib/item-wpa";
 import { wilsonScoreInterval } from "~/lib/wilson";
 import { itemUpgradesQueryOptions } from "~/queries/asset-queries";
 import { itemStatsQueryOptions } from "~/queries/item-stats-query";
@@ -197,6 +200,11 @@ interface ItemBuyTimingChartProps {
   rowTotalMatches?: number;
   /** The control that picks `itemIds`, at the end of the chart's header. */
   itemPicker?: React.ReactNode;
+  /**
+   * What the y axis shows: the win rate (by net worth, time or relative time), or the win probability added, which the
+   * API measures by game time alone.
+   */
+  metric?: PurchaseMetric;
 }
 
 export function ItemBuyTimingChart({
@@ -204,7 +212,9 @@ export function ItemBuyTimingChart({
   baseQueryOptions,
   rowTotalMatches,
   itemPicker,
+  metric = "winrate",
 }: ItemBuyTimingChartProps) {
+  const wpa = metric === "wpa";
   // In the URL like the page's filters, so a reload or a shared link keeps the chart as it was set.
   const [showFineGrainedIntervals, setShowFineGrainedIntervals] = useQueryState(
     "buy_fine",
@@ -248,7 +258,25 @@ export function ItemBuyTimingChart({
     data: fresh,
     isLoading,
     isPlaceholderData,
-  } = useQuery({ ...itemStatsQueryOptions(queryOptions), placeholderData: keepPreviousData });
+  } = useQuery({ ...itemStatsQueryOptions(queryOptions), placeholderData: keepPreviousData, enabled: !wpa });
+
+  // The same filters as the WPA endpoint takes them; the enemy filter is not among them (the page hides it in WPA).
+  const wpaRequest = useMemo(
+    () =>
+      itemWpaRequest({
+        minUnixTimestamp: baseQueryOptions.minUnixTimestamp ?? 0,
+        maxUnixTimestamp: baseQueryOptions.maxUnixTimestamp ?? undefined,
+        minAverageBadge: baseQueryOptions.minAverageBadge ?? undefined,
+        maxAverageBadge: baseQueryOptions.maxAverageBadge ?? undefined,
+        heroId: baseQueryOptions.heroId,
+        minPurchases: baseQueryOptions.minMatches,
+        minBoughtAtS: baseQueryOptions.minBoughtAtS ?? undefined,
+        maxBoughtAtS: baseQueryOptions.maxBoughtAtS ?? undefined,
+        gameMode: baseQueryOptions.gameMode,
+        matchMode: baseQueryOptions.matchMode,
+      }),
+    [baseQueryOptions],
+  );
   const [shown, setShown] = useState({ data: fresh, bucketType });
   if (!isPlaceholderData && (fresh !== shown.data || bucketType !== shown.bucketType)) {
     setShown({ data: fresh, bucketType });
@@ -310,38 +338,57 @@ export function ItemBuyTimingChart({
 
   return (
     <TooltipProvider>
-      <ChartCard title="Purchase Analysis" actions={itemPicker} className="w-full">
-        <PanelBody size="sm">
-          <Inline className="gap-x-4 gap-y-2">
-            {/* The choices wrap under their label where the card is narrower than the row. */}
-            <Field label="View by" orientation="horizontal" className="flex-wrap">
-              <Segmented value={bucketType} onValueChange={setBucketType} width="hug">
-                {viewOptions.map((option) => (
-                  <SegmentedItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SegmentedItem>
-                ))}
-              </Segmented>
-            </Field>
-            <SwitchField
-              size="sm"
-              checked={useWilsonInterval}
-              onCheckedChange={setUseWilsonInterval}
-              className="items-center"
-              label="Conservative win rate"
-            />
-            {rowTotalMatches != null && rowTotalMatches > 0 && (
-              <SwitchField
-                size="sm"
-                checked={showFineGrainedIntervals}
-                onCheckedChange={setShowFineGrainedIntervals}
-                className="items-center"
-                label="Show fine grained intervals"
-              />
-            )}
-          </Inline>
-        </PanelBody>
-        <Separator />
+      <ChartCard
+        title="Purchase Analysis"
+        description={
+          wpa
+            ? `Win probability added by purchase time${wpaRequest.status === "ready" && wpaRequest.clamped ? ` · last ${WPA_MAX_WINDOW_DAYS} days` : ""}`
+            : undefined
+        }
+        footer={
+          wpa &&
+          "How much more often the buyer's team won than with other items bought in the same situation (tier, hero, game " +
+            "time, win chance). The band is the range of each value; steps with a range wider than ±5 pp are left out."
+        }
+        actions={itemPicker}
+        className="w-full"
+      >
+        {/* WPA comes by game time alone and has no conservative estimate: none of these controls apply to it. */}
+        {!wpa && (
+          <>
+            <PanelBody size="sm">
+              <Inline className="gap-x-4 gap-y-2">
+                {/* The choices wrap under their label where the card is narrower than the row. */}
+                <Field label="View by" orientation="horizontal" className="flex-wrap">
+                  <Segmented value={bucketType} onValueChange={setBucketType} width="hug">
+                    {viewOptions.map((option) => (
+                      <SegmentedItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SegmentedItem>
+                    ))}
+                  </Segmented>
+                </Field>
+                <SwitchField
+                  size="sm"
+                  checked={useWilsonInterval}
+                  onCheckedChange={setUseWilsonInterval}
+                  className="items-center"
+                  label="Conservative win rate"
+                />
+                {rowTotalMatches != null && rowTotalMatches > 0 && (
+                  <SwitchField
+                    size="sm"
+                    checked={showFineGrainedIntervals}
+                    onCheckedChange={setShowFineGrainedIntervals}
+                    className="items-center"
+                    label="Show fine grained intervals"
+                  />
+                )}
+              </Inline>
+            </PanelBody>
+            <Separator />
+          </>
+        )}
         {/* Nothing picked needs no data: the server, which never fetches it here, shows the same prompt. */}
         {/* The legend names the picked items whatever the chart's state, so it stays put while the chart loads. */}
         {itemIds.length > 0 && (
@@ -356,6 +403,13 @@ export function ItemBuyTimingChart({
         <div>
           {itemIds.length === 0 ? (
             <EmptyState variant="plain" title="Pick one or more items" />
+          ) : wpa ? (
+            <ItemWpaTimingPlot
+              itemIds={itemIds}
+              request={wpaRequest}
+              itemNames={itemNameMap}
+              seriesColor={seriesColor}
+            />
           ) : isLoading ? (
             <div className="p-2">
               <ChartLoading label="purchase analysis" size="lg" />

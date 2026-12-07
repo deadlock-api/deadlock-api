@@ -30,7 +30,7 @@ export const ITEM_PAGES: RegisteredPage[] = [
     title: "Item Purchase Timing",
     description:
       "when to buy an item: its win rate by purchase time or by souls at purchase, optionally on one hero and against " +
-      "enemy heroes: what to buy against heroes",
+      "enemy heroes: what to buy against heroes; or its win probability added (WPA) by purchase time",
     path: "/analytics/items/item-purchase-analysis",
     search: { item_ids: itemIds(), hero: heroId(), enemy: enemyHeroIds() },
     filters: ALL,

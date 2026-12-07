@@ -4,6 +4,7 @@ import { useMemo } from "react";
 
 import { ItemSelector } from "~/components/domain/selectors/ItemSelector";
 import { ItemBuyTimingChart } from "~/components/features/items/ItemBuyTimingChart";
+import type { PurchaseMetric } from "~/components/features/items/ItemPurchaseMetricFilter";
 import type { Dayjs } from "~/dayjs";
 import { useNormalizedTimeRange } from "~/hooks/useNormalizedTimeRange";
 import { enemyHeroFilter } from "~/lib/enemy-heroes";
@@ -24,6 +25,7 @@ export function ItemPurchaseAnalysis({
   maxBoughtAtS,
   gameMode,
   matchMode,
+  metric,
 }: {
   minRankId?: number;
   maxRankId?: number;
@@ -37,6 +39,8 @@ export function ItemPurchaseAnalysis({
   maxBoughtAtS?: number;
   gameMode?: GameMode;
   matchMode?: MatchMode;
+  /** What the chart plots against purchase time. */
+  metric?: PurchaseMetric;
 }) {
   const [itemIds, setItemIds] = useQueryState("item_ids", parseAsSetOf(parseAsInteger).withDefault(new Set()));
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(minDate, maxDate);
@@ -75,6 +79,7 @@ export function ItemPurchaseAnalysis({
     <ItemBuyTimingChart
       itemIds={Array.from(itemIds)}
       baseQueryOptions={queryStatOptions}
+      metric={metric}
       itemPicker={
         <ItemSelector
           selection="multiple"

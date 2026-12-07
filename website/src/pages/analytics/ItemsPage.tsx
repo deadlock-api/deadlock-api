@@ -3,6 +3,7 @@ import { lazy, startTransition, Suspense } from "react";
 
 import { Filter } from "~/components/domain/filters";
 import { ItemCombFilters } from "~/components/features/items/ItemCombFilters";
+import { ItemPurchaseMetricFilter, useItemPurchaseMetric } from "~/components/features/items/ItemPurchaseMetricFilter";
 import { Disclosure } from "~/components/patterns/content/Disclosure";
 import { ResponsiveTab, ResponsiveTabsList } from "~/components/patterns/navigation/ResponsiveTabsList";
 import { PageHeader } from "~/components/patterns/page/PageHeader";
@@ -17,7 +18,8 @@ import { useKnownHeroId } from "~/hooks/useAssetById";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
 import { useModeState } from "~/hooks/useModeState";
 import { analyticsTabPath, ANALYTICS_VIEWS } from "~/lib/analytics-tabs";
-import { DEFAULT_MODE, getEffectiveRankRange } from "~/lib/game-mode";
+import { DEFAULT_MODE, getEffectiveRankRange, MODES } from "~/lib/game-mode";
+import { WPA_MODES } from "~/lib/item-wpa";
 import { DEFAULT_RANK_RANGE } from "~/lib/rank-utils";
 
 const ItemPurchaseAnalysis = lazy(() =>
@@ -60,6 +62,11 @@ export function ItemsPage() {
   const [tab, setTab] = useAnalyticsTab("items");
   // Build Designer and Item Combos do not take a purchase window; a filter there would silently do nothing.
   const purchaseWindowTab = tab === "item-stats" || tab === "item-purchase-analysis";
+  const { metric, setMetric } = useItemPurchaseMetric();
+  // The purchase analysis in WPA offers only the filters WPA can answer: no enemy heroes, Normal ranked or all matches.
+  // A hand-made URL in another mode keeps every mode on offer, and the chart says why WPA cannot show it.
+  const wpaView = tab === "item-purchase-analysis" && metric === "wpa";
+  const offeredModes = wpaView && WPA_MODES.includes(mode) ? WPA_MODES : MODES;
 
   return (
     <PageShell>
@@ -94,6 +101,7 @@ export function ItemsPage() {
             allowNull
           />
           <Filter.ModeWithRank
+            modes={offeredModes}
             value={{ mode, rank: [minRankId, maxRankId] }}
             defaultValue={{ mode: DEFAULT_MODE, rank: [DEFAULT_RANK_RANGE.min, DEFAULT_RANK_RANGE.max] }}
             onValueChange={(next) => {
@@ -108,11 +116,21 @@ export function ItemsPage() {
           />
           <Filter.SeasonPatchDate value={period} onValueChange={handlePeriodChange} defaultValue={defaultPeriod} />
           {tab === "item-combos" && <ItemCombFilters />}
+          {tab === "item-purchase-analysis" && (
+            <ItemPurchaseMetricFilter
+              value={metric}
+              onValueChange={(next) => {
+                // WPA covers Normal matches with ranked ones among them: another mode moves to the default.
+                if (next === "wpa" && !WPA_MODES.includes(mode)) setMode(DEFAULT_MODE);
+                startTransition(() => void setMetric(next, together));
+              }}
+            />
+          )}
           <Disclosure title="Advanced" variant="inline" className="w-full">
             <Inline>
-              {/* Only the purchase analysis reads the item win rates the enemy filter narrows: WPA, in the item table,
-                  cannot take it. */}
-              {tab === "item-purchase-analysis" && (
+              {/* Only the purchase analysis in win rate reads the item win rates the enemy filter narrows: WPA, in the
+                  item table and as the purchase analysis's metric, cannot take it. */}
+              {tab === "item-purchase-analysis" && !wpaView && (
                 <Filter.Hero
                   selection="multiple"
                   label="Against"
@@ -183,6 +201,7 @@ export function ItemsPage() {
                   maxBoughtAtS={maxBoughtAtS ?? undefined}
                   gameMode={gameMode}
                   matchMode={matchMode}
+                  metric={metric}
                 />
               </Suspense>
             </ChunkErrorBoundary>
