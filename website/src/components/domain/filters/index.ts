@@ -1,4 +1,6 @@
+import { BuildGeneratedFilter } from "~/components/domain/filters/BuildGeneratedFilter";
 import { BuildLanguageFilter } from "~/components/domain/filters/BuildLanguageFilter";
+import { BuildNotesFilter } from "~/components/domain/filters/BuildNotesFilter";
 import { BuildTagFilter } from "~/components/domain/filters/BuildTagFilter";
 import { BuildUpdatedFilter } from "~/components/domain/filters/BuildUpdatedFilter";
 import { MatchDurationFilter } from "~/components/domain/filters/MatchDurationFilter";
@@ -22,4 +24,6 @@ export const Filter = {
   BuildTags: BuildTagFilter,
   BuildLanguage: BuildLanguageFilter,
   BuildUpdated: BuildUpdatedFilter,
+  BuildNotes: BuildNotesFilter,
+  BuildGenerated: BuildGeneratedFilter,
 };

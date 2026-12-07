@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Specimen, Variants } from "~/components/dev/design-system/Specimen";
 import { Filter } from "~/components/domain/filters";
 import type { TriState } from "~/components/patterns/filter-bar/TriStateSelector";
+import type { GeneratedBuildsFilter } from "~/lib/build-stats";
 import { PATCHES } from "~/lib/constants";
 import type { Mode } from "~/lib/game-mode";
 import type { Period } from "~/lib/period";
@@ -20,6 +21,8 @@ export function DomainFilters() {
   const [tagStates, setTagStates] = useState(new Map<number, TriState>());
   const [language, setLanguage] = useState<number | null>(null);
   const [updated, setUpdated] = useState<number | null>(null);
+  const [minNotes, setMinNotes] = useState<number | null>(null);
+  const [generated, setGenerated] = useState<GeneratedBuildsFilter | null>("hide");
   const [period, setPeriod] = useState<Period>(DEFAULT_PERIOD);
   const [duration, setDuration] = useState<TimeRange>([undefined, undefined]);
 
@@ -29,7 +32,7 @@ export function DomainFilters() {
     <Specimen
       name="Filter namespace"
       source="domain/filters"
-      note="Filter.Root is FilterBar; the members are the game's filters, each a FilterCell. Pages own the URL state and pass value and onValueChange. Filter.ModeWithRank hides the rank range in Brawl, which is never ranked. Filter.BuildTags, BuildLanguage and BuildUpdated filter builds by what they are; the page passes the tags and languages its builds use, most used first."
+      note="Filter.Root is FilterBar; the members are the game's filters, each a FilterCell. Pages own the URL state and pass value and onValueChange. Filter.ModeWithRank hides the rank range in Brawl, which is never ranked. Filter.BuildTags, BuildLanguage, BuildUpdated, BuildNotes and BuildGenerated filter builds by what they are; the page passes the tags and languages its builds use, most used first."
     >
       <Variants label="Hero · ModeWithRank · MinMatches · Item (tri-state) · SeasonPatchDate · MatchDuration">
         <Filter.Root>
@@ -47,12 +50,14 @@ export function DomainFilters() {
           <Filter.MatchDuration value={duration} onValueChange={([min, max]) => setDuration([min, max])} />
         </Filter.Root>
       </Variants>
-      <Variants label="BuildTags · BuildLanguage · BuildUpdated">
+      <Variants label="BuildTags · BuildLanguage · BuildUpdated · BuildNotes · BuildGenerated">
         <Filter.Root>
           {/* Power Surge (an ability) and Toxic Bullets (an item), as a Seven build tags them. */}
           <Filter.BuildTags tagIds={[539192269, 3696726732]} value={tagStates} onValueChange={setTagStates} />
           <Filter.BuildLanguage languages={[0, 8, 6]} value={language} onValueChange={setLanguage} />
           <Filter.BuildUpdated value={updated} onValueChange={setUpdated} />
+          <Filter.BuildNotes value={minNotes} onValueChange={setMinNotes} />
+          <Filter.BuildGenerated value={generated} onValueChange={setGenerated} />
         </Filter.Root>
       </Variants>
       <Variants label="TimeRange (the kill heatmap's bar)">

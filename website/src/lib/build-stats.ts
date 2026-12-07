@@ -1,3 +1,4 @@
+import { type BuildNoteStats, humanNoteShare, isGeneratedBuild } from "~/lib/build-notes";
 import { wilsonScoreInterval } from "~/lib/wilson";
 
 /** One published build as the hero build stats count it: the build a player had selected when the match started. */
@@ -32,6 +33,8 @@ export interface BuildMeta {
   categories: BuildCategory[];
   /** Ability ids, one per point spent, unlocks included: the columns of a skill order grid. */
   abilityOrder: number[];
+  /** Who wrote the build and its item notes: a person, or a tool working from match stats (`~/lib/build-notes`). */
+  noteStats: BuildNoteStats;
 }
 
 export interface BuildRow extends BuildStatRow {
@@ -287,13 +290,25 @@ export interface BuildMetaFilters {
   language: number | null;
   /** Unix seconds: builds last updated before it are left out. Null for any. */
   updatedSince: number | null;
+  /**
+   * The share of its items, in percent, a build must have notes a person wrote on (generated notes left out); 1 asks
+   * for at least one such note. Null for any.
+   */
+  minNotesPercent: number | null;
+  /** Builds a tool generated (the AI badge): left out (`hide`), the only ones listed (`only`), or either (null). */
+  generated: GeneratedBuildsFilter | null;
 }
+
+export const GENERATED_BUILDS_FILTERS = ["hide", "only"] as const;
+export type GeneratedBuildsFilter = (typeof GENERATED_BUILDS_FILTERS)[number];
 
 export const NO_BUILD_META_FILTERS: BuildMetaFilters = {
   withTags: [],
   withoutTags: [],
   language: null,
   updatedSince: null,
+  minNotesPercent: null,
+  generated: null,
 };
 
 export function hasBuildMetaFilters(filters: BuildMetaFilters): boolean {
@@ -301,13 +316,16 @@ export function hasBuildMetaFilters(filters: BuildMetaFilters): boolean {
     filters.withTags.length > 0 ||
     filters.withoutTags.length > 0 ||
     filters.language !== null ||
-    filters.updatedSince !== null
+    filters.updatedSince !== null ||
+    filters.minNotesPercent !== null ||
+    filters.generated !== null
   );
 }
 
 /**
- * Whether a build carries every tag of `withTags` and none of `withoutTags`, is in `language` and was updated since
- * `updatedSince`. A build whose contents are not known (`meta` missing) cannot qualify while a filter is set.
+ * Whether a build carries every tag of `withTags` and none of `withoutTags`, is in `language`, was updated since
+ * `updatedSince` and passes the two note filters. A build whose contents are not known (`meta` missing) cannot qualify
+ * while a filter is set.
  */
 export function buildMatchesMeta(meta: BuildMeta | null | undefined, filters: BuildMetaFilters): boolean {
   if (!hasBuildMetaFilters(filters)) return true;
@@ -317,7 +335,10 @@ export function buildMatchesMeta(meta: BuildMeta | null | undefined, filters: Bu
     filters.withTags.every((tag) => tags.has(tag)) &&
     !filters.withoutTags.some((tag) => tags.has(tag)) &&
     (filters.language === null || meta.language === filters.language) &&
-    (filters.updatedSince === null || meta.updatedAt >= filters.updatedSince)
+    (filters.updatedSince === null || meta.updatedAt >= filters.updatedSince) &&
+    (filters.minNotesPercent === null ||
+      (meta.noteStats.humanItems > 0 && humanNoteShare(meta.noteStats) * 100 >= filters.minNotesPercent)) &&
+    (filters.generated === null || isGeneratedBuild(meta.noteStats) === (filters.generated === "only"))
   );
 }
 

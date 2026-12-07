@@ -3,6 +3,7 @@ import type { AnalyticsApiHeroBuildStatsByHeroesRequest, AnalyticsApiItemStatsRe
 
 import { CACHE_DURATIONS } from "~/constants/cache";
 import { api } from "~/lib/api";
+import { buildNoteStats } from "~/lib/build-notes";
 import { type BuildPerformanceTotals, PERFORMANCE_TOTAL_KEYS } from "~/lib/build-performance";
 import { buildAbilityOrder, type BuildItemPurchase, type BuildMeta, type BuildStatRow } from "~/lib/build-stats";
 import { API_ORIGIN } from "~/lib/constants";
@@ -96,6 +97,7 @@ interface GraphqlBuild {
   hero_build: {
     hero_build_id: number;
     name: string;
+    description: string | null;
     author_account_id: number;
     version: number;
     last_updated_timestamp: number;
@@ -115,7 +117,7 @@ interface GraphqlBuild {
 }
 
 const BUILD_FIELDS =
-  "hero_build{hero_build_id name author_account_id version last_updated_timestamp language tags " +
+  "hero_build{hero_build_id name description author_account_id version last_updated_timestamp language tags " +
   "details{mod_categories{name description mods{ability_id annotation}} ability_order{currency_changes{ability_id currency_type delta}}}}";
 
 /**
@@ -145,31 +147,35 @@ export function heroBuildMetaQueryOptions(heroId: number, buildIds: readonly num
       const result: Record<number, BuildMeta | null> = {};
       for (const id of buildIds) {
         const build = body.data[`b${id}`]?.[0]?.hero_build;
-        result[id] = build
-          ? {
-              buildId: build.hero_build_id,
-              name: build.name.trim() || `Build ${build.hero_build_id}`,
-              authorId: build.author_account_id,
-              version: build.version,
-              updatedAt: build.last_updated_timestamp,
-              language: build.language,
-              // The game pads the list with zeros.
-              tags: [...new Set((build.tags ?? []).filter((tag) => tag !== 0))],
-              categories: (build.details?.mod_categories ?? []).map((category) => ({
-                name: category.name ?? "",
-                description: category.description?.trim() || null,
-                notes: Object.fromEntries(
-                  (category.mods ?? []).flatMap((mod) => {
-                    const note = mod.annotation?.trim();
-                    return note ? [[mod.ability_id, note]] : [];
-                  }),
-                ),
-                // An item listed twice in one category is shown once.
-                itemIds: [...new Set((category.mods ?? []).map((mod) => mod.ability_id))],
-              })),
-              abilityOrder: buildAbilityOrder(build.details?.ability_order?.currency_changes),
-            }
-          : null;
+        if (!build) {
+          result[id] = null;
+          continue;
+        }
+        const categories = (build.details?.mod_categories ?? []).map((category) => ({
+          name: category.name ?? "",
+          description: category.description?.trim() || null,
+          notes: Object.fromEntries(
+            (category.mods ?? []).flatMap((mod) => {
+              const note = mod.annotation?.trim();
+              return note ? [[mod.ability_id, note]] : [];
+            }),
+          ),
+          // An item listed twice in one category is shown once.
+          itemIds: [...new Set((category.mods ?? []).map((mod) => mod.ability_id))],
+        }));
+        result[id] = {
+          buildId: build.hero_build_id,
+          name: build.name.trim() || `Build ${build.hero_build_id}`,
+          authorId: build.author_account_id,
+          version: build.version,
+          updatedAt: build.last_updated_timestamp,
+          language: build.language,
+          // The game pads the list with zeros.
+          tags: [...new Set((build.tags ?? []).filter((tag) => tag !== 0))],
+          categories,
+          abilityOrder: buildAbilityOrder(build.details?.ability_order?.currency_changes),
+          noteStats: buildNoteStats(categories, build),
+        };
       }
       return result;
     },

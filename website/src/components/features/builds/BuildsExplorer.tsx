@@ -395,7 +395,7 @@ function BuildsExplorerView({
         title="No builds in these matches"
         description={
           hasBuildMetaFilters(metaFilters)
-            ? "No build with these tags, language and update date reached the minimum matches and players. Lower a minimum or widen the filters."
+            ? "No build matching these build filters reached the minimum matches and players. Lower a minimum or widen the filters."
             : "No published build reached the minimum matches and players. Lower a minimum or widen the filters."
         }
         action={
@@ -435,7 +435,7 @@ function BuildsExplorerView({
           <AlertTitle>Build {buildId} is not in this list</AlertTitle>
           <AlertDescription>
             {hasBuildMetaFilters(metaFilters)
-              ? `Its tags, language or update date do not match, or it has fewer than ${minMatches} matches${minPlayers > 1 ? ` or ${minPlayers} players` : ""} under these filters.`
+              ? `It does not match the build filters (tags, language, update date, notes), or it has fewer than ${minMatches} matches${minPlayers > 1 ? ` or ${minPlayers} players` : ""} under these filters.`
               : `It has fewer than ${minMatches} matches${minPlayers > 1 ? ` or ${minPlayers} players` : ""} under these filters, or none.`}
             {onMinMatchesChange && minMatches > 1 && (
               <Button variant="outline" size="sm" onClick={() => onMinMatchesChange(1)}>

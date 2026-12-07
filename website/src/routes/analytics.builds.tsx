@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { parseAsArrayOf, parseAsInteger, throttle, useQueryState, useQueryStates } from "nuqs";
+import { parseAsArrayOf, parseAsInteger, parseAsStringLiteral, throttle, useQueryState, useQueryStates } from "nuqs";
 import { startTransition, Suspense } from "react";
 
 import { Filter } from "~/components/domain/filters";
@@ -15,6 +15,7 @@ import { useKnownHeroId } from "~/hooks/useAssetById";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
 import { useModeState } from "~/hooks/useModeState";
 import { designerBuildFromGame, designerHref, stageNames } from "~/lib/build-designer-code";
+import { GENERATED_BUILDS_FILTERS } from "~/lib/build-stats";
 import {
   DEFAULT_MATCH_MODE,
   DEFAULT_MODE,
@@ -168,6 +169,8 @@ function BuildsPage() {
   });
   const [language, setLanguage] = useQueryState("lang", parseAsInteger);
   const [updatedDays, setUpdatedDays] = useQueryState("updated", parseAsInteger);
+  const [minNotesPercent, setMinNotesPercent] = useQueryState("min_notes", parseAsInteger);
+  const [generated, setGenerated] = useQueryState("ai", parseAsStringLiteral(GENERATED_BUILDS_FILTERS));
   const tagStates = new Map<number, TriState>([
     ...tagParams.with_tags.map((id): [number, TriState] => [id, "included"]),
     ...tagParams.without_tags.map((id): [number, TriState] => [id, "excluded"]),
@@ -178,6 +181,8 @@ function BuildsPage() {
     language,
     // From the start of the day (UTC), so the server and the browser draw the same list.
     updatedSince: updatedDays === null ? null : day.utc().startOf("day").subtract(updatedDays, "day").unix(),
+    minNotesPercent,
+    generated,
   };
   const facets = useBuildFacets({
     heroId,
@@ -254,6 +259,14 @@ function BuildsPage() {
           languages={facets.languages}
           value={language}
           onValueChange={(next) => startTransition(() => void setLanguage(next, together))}
+        />
+        <Filter.BuildNotes
+          value={minNotesPercent}
+          onValueChange={(next) => startTransition(() => void setMinNotesPercent(next, together))}
+        />
+        <Filter.BuildGenerated
+          value={generated}
+          onValueChange={(next) => startTransition(() => void setGenerated(next, together))}
         />
         <Filter.MinMatches
           label="Players"
