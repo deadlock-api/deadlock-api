@@ -280,6 +280,20 @@ struct PoolEntry {
     match_id: u64,
     /// Only known because the API was asked for it; nothing proves it is a public match.
     requested: bool,
+    /// A match of a prioritized account.
+    is_prio: bool,
+}
+
+/// The pending pool split by when its matches are handed out: `current` before the
+/// [`demo_pool`], `older` only once that is used up.
+#[derive(Debug, Default)]
+struct PendingPools {
+    /// Prioritized accounts' matches, and the others started within [`DEMO_SALT_MAX_AGE`].
+    current: PendingPool,
+    /// The others: started before Steam stopped handing out their replay salts, so nothing
+    /// expires while they wait. Mostly the pre-2025 backfill queued on 2026-12-07, which had
+    /// left the demo-salt pool without a single handout for a day.
+    older: PendingPool,
 }
 
 /// One build of the pending pool, and where the walks over it left off.
@@ -314,12 +328,25 @@ fn pool_key(prioritized: &[u32]) -> u64 {
     BuildHasherDefault::<std::hash::DefaultHasher>::default().hash_one(prioritized)
 }
 
+/// The first match id started within [`DEMO_SALT_MAX_AGE`], or 0 if none is: matches below it
+/// are past the replay salts' window. Costs ~0.3 CPU-seconds.
+#[cached(ttl_secs = 300, convert = "{ 0 }", key = "u8", sync_writes = "default")]
+async fn replay_window_start(ch_client: &clickhouse::Client) -> clickhouse::error::Result<u64> {
+    clickhouse_utils::fetch_min_match_id_started_within(
+        ch_client,
+        DEMO_SALT_MAX_AGE,
+        "matches_to_fetch_demo_pool_bound",
+    )
+    .await
+}
+
 /// Pending matches in fetch order: prioritized accounts' matches first, then newest day first;
 /// within a day matches requested from the API (dated by an estimate from their id; older
 /// requests without one count as today's), then ranked, unranked, street brawl and everything
 /// else; within those a higher-badge player (any one player's badge at that match) first, then
 /// the newest.
-/// Holds every pending prioritized match plus the newest others, up to `POOL_LIMIT`.
+/// Holds every pending prioritized match plus the newest others, up to `POOL_LIMIT`, split into
+/// [`PendingPools`] by [`replay_window_start`] (all `current` if that fails).
 #[cached(
     max_size = 2,
     ttl_secs = 60,
@@ -330,7 +357,7 @@ fn pool_key(prioritized: &[u32]) -> u64 {
 async fn pending_pool(
     ch_client: &clickhouse::Client,
     prioritized: &[u32],
-) -> clickhouse::error::Result<Arc<PendingPool>> {
+) -> clickhouse::error::Result<Arc<PendingPools>> {
     let prio = if prioritized.is_empty() {
         "SELECT toUInt64(0) AS match_id WHERE 0".to_owned()
     } else {
@@ -339,7 +366,7 @@ async fn pending_pool(
     };
     let query = format!(
         "WITH prio AS ({prio})
-         SELECT match_id, match_mode = 'Invalid' AS requested FROM (
+         SELECT match_id, match_mode = 'Invalid' AS requested, is_prio FROM (
              SELECT match_id, match_id IN prio AS is_prio, start_time, match_mode, game_mode, badge
              FROM pending_matches FINAL
              WHERE state = 'pending'
@@ -358,10 +385,89 @@ async fn pending_pool(
          SETTINGS log_comment = 'matches_to_fetch_pool'"
     );
     let entries: Vec<PoolEntry> = ch_client.query(&query).fetch_all_tracked().await?;
-    Ok(Arc::new(PendingPool {
-        entries,
-        resume_at: AtomicUsize::new(0),
+    let window_start = replay_window_start(ch_client).await.unwrap_or_else(|e| {
+        warn!("Failed to load where the replay salts' window starts: {e}");
+        0
+    });
+    let (current, older) = entries
+        .into_iter()
+        .partition(|e| e.is_prio || e.match_id >= window_start);
+    Ok(Arc::new(PendingPools {
+        current: PendingPool {
+            entries: current,
+            resume_at: AtomicUsize::new(0),
+        },
+        older: PendingPool {
+            entries: older,
+            resume_at: AtomicUsize::new(0),
+        },
     }))
+}
+
+/// The pending matches one response claimed.
+#[derive(Debug, Default)]
+struct PendingClaims {
+    claimed: Vec<u64>,
+    /// The requested ones among them.
+    requested: Vec<u64>,
+    /// The requested ones handed out for the last time.
+    exhausted: Vec<u64>,
+}
+
+/// Claims matches of `pool` for `token` until `claims` holds `limit`, walking it in priority
+/// order from where the last walk left off and skipping matches another worker has claimed.
+/// A failed chunk ends the walk: its claims are released and the error returned.
+async fn claim_pending(
+    conn: &mut redis::aio::ConnectionManager,
+    pool: &PendingPool,
+    token: &str,
+    limit: usize,
+    claims: &mut PendingClaims,
+) -> redis::RedisResult<()> {
+    let mut result = Ok(());
+    let mut resume_at = None;
+    let start = pool.resume_at.load(Ordering::Relaxed);
+    for range in walk_chunks(pool.entries.len(), start) {
+        let needed = limit.saturating_sub(claims.claimed.len());
+        if needed == 0 {
+            break;
+        }
+        let Some(entries) = pool.entries.get(range.clone()) else {
+            break;
+        };
+        let ids: Vec<u64> = entries.iter().map(|e| e.match_id).collect();
+        match claim_chunk(conn, &ids, PENDING_HANDOUTS, token, needed).await {
+            Ok(chunk_claims) => {
+                for (index, handouts) in chunk_claims {
+                    let Some(entry) = entries.get(index) else {
+                        continue;
+                    };
+                    resume_at = Some(range.start.saturating_add(index).saturating_add(1));
+                    claims.claimed.push(entry.match_id);
+                    if entry.requested {
+                        claims.requested.push(entry.match_id);
+                    }
+                    // This is its last handout: the worker it goes to still tries it.
+                    if entry.requested && handouts >= MAX_HANDOUTS {
+                        claims.exhausted.push(entry.match_id);
+                    }
+                }
+            }
+            Err(e) => {
+                // A script error doesn't undo the claims it made before; claims nobody is
+                // handed would hide those matches from every worker for `CLAIM_TTL_SECS`.
+                let _released = release_claims(conn, &ids, token).await;
+                result = Err(e);
+                break;
+            }
+        }
+    }
+    // Concurrent walks race here; whichever stores last wins, which at worst re-checks a
+    // stretch of held matches.
+    if let Some(resume_at) = resume_at {
+        pool.resume_at.store(resume_at, Ordering::Relaxed);
+    }
+    result
 }
 
 #[cached(
@@ -403,12 +509,7 @@ static DEMO_RESUME_BELOW: AtomicU64 = AtomicU64::new(0);
 /// costs ~3 CPU-seconds.
 #[cached(ttl_secs = 300, convert = "{ 0 }", key = "u8", sync_writes = "default")]
 async fn demo_pool(ch_client: &clickhouse::Client) -> clickhouse::error::Result<Arc<Vec<u64>>> {
-    let min_match_id = clickhouse_utils::fetch_min_match_id_started_within(
-        ch_client,
-        DEMO_SALT_MAX_AGE,
-        "matches_to_fetch_demo_pool_bound",
-    )
-    .await?;
+    let min_match_id = replay_window_start(ch_client).await?;
     if min_match_id == 0 {
         return Ok(Arc::default());
     }
@@ -523,9 +624,10 @@ async fn claim_chunk(
 /// [`REQUESTED_RETRIES`] more rounds of handouts (see [`retry_exhausted`]) and is then marked
 /// done.
 ///
-/// A list the pending pool can't fill is topped up from the [`demo_pool`], walked in rounds so a
-/// demo-salt match that brought no replay salt is retried only after a full round, at most
-/// [`DEMO_HANDOUTS`] times.
+/// A list the current pending matches can't fill is topped up from the [`demo_pool`], walked in
+/// rounds so a demo-salt match that brought no replay salt is retried only after a full round, at
+/// most [`DEMO_HANDOUTS`] times, and then from the older pending matches (see [`PendingPools`]).
+/// The list holds them in that order.
 pub(super) async fn matches_to_fetch(
     Query(ToFetchQuery { account_id, limit }): Query<ToFetchQuery>,
     State(state): State<AppState>,
@@ -549,77 +651,51 @@ pub(super) async fn matches_to_fetch(
     }
 
     let prioritized = prioritized_account_ids(&state.pg_client).await;
-    let pool = pending_pool(&state.ch_client_ro, prioritized.as_slice()).await?;
+    let pools = pending_pool(&state.ch_client_ro, prioritized.as_slice()).await?;
 
-    // Walk the pool in priority order from where the last walk left off, skipping matches
-    // another worker has claimed. The claims carry this request's token, so a failed chunk
-    // can release exactly its own.
+    // Matches whose salts can't expire wait for the demo-salt pool: the claims carry this
+    // request's token, so a failed chunk can release exactly its own.
     let token_id = Uuid::new_v4();
     let token = token_id.to_string();
-    let mut claimed: Vec<u64> = Vec::with_capacity(limit);
-    let mut claimed_requested: Vec<u64> = Vec::new();
-    let mut exhausted: Vec<u64> = Vec::new();
-    let mut resume_at = None;
-    let start = pool.resume_at.load(Ordering::Relaxed);
-    for range in walk_chunks(pool.entries.len(), start) {
-        let needed = limit.saturating_sub(claimed.len());
-        if needed == 0 {
-            break;
+    let mut pending = PendingClaims::default();
+    if let Err(e) = claim_pending(&mut conn, &pools.current, &token, limit, &mut pending).await {
+        // The matches claimed so far are this worker's: hand them out.
+        if pending.claimed.is_empty() {
+            return Err(e.into());
         }
-        let Some(entries) = pool.entries.get(range.clone()) else {
-            break;
-        };
-        let ids: Vec<u64> = entries.iter().map(|e| e.match_id).collect();
-        match claim_chunk(&mut conn, &ids, PENDING_HANDOUTS, &token, needed).await {
-            Ok(chunk_claims) => {
-                for (index, handouts) in chunk_claims {
-                    let Some(entry) = entries.get(index) else {
-                        continue;
-                    };
-                    resume_at = Some(range.start.saturating_add(index).saturating_add(1));
-                    claimed.push(entry.match_id);
-                    if entry.requested {
-                        claimed_requested.push(entry.match_id);
-                    }
-                    // This is its last handout: the worker it goes to still tries it.
-                    if entry.requested && handouts >= MAX_HANDOUTS {
-                        exhausted.push(entry.match_id);
-                    }
-                }
-            }
-            Err(e) => {
-                // A script error doesn't undo the claims it made before; claims nobody is
-                // handed would hide those matches from every worker for `CLAIM_TTL_SECS`.
-                let _released = release_claims(&mut conn, &ids, &token).await;
-                // The matches claimed so far are this worker's: hand them out.
-                if claimed.is_empty() {
-                    return Err(e.into());
-                }
-                warn!("Failed to claim more matches to fetch: {e}");
-                break;
-            }
-        }
-    }
-    // Concurrent walks race here; whichever stores last wins, which at worst re-checks a
-    // stretch of held matches.
-    if let Some(resume_at) = resume_at {
-        pool.resume_at.store(resume_at, Ordering::Relaxed);
-    }
-    let abandoned = retry_exhausted(&mut conn, &exhausted).await;
-    if !abandoned.is_empty() {
-        debug!(?abandoned, "giving up on requested matches");
-        abandon_requested_matches(&state, &abandoned);
+        warn!("Failed to claim more matches to fetch: {e}");
     }
 
-    // Spare capacity goes to fetching the replay salts of matches that have salts without one.
+    // Then the replay salts of matches that have salts without one, before they expire.
     let mut claimed_demo = Vec::new();
-    let needed = limit.saturating_sub(claimed.len());
+    let needed = limit.saturating_sub(pending.claimed.len());
     if needed > 0 {
         match demo_pool(&state.ch_client_ro).await {
             Ok(demo) => claimed_demo = claim_demo_matches(&mut conn, &demo, &token, needed).await,
             Err(e) => warn!("Failed to load the demo-salt pool: {e}"),
         }
     }
+
+    // Spare capacity goes to the matches past the replay salts' window.
+    let current_count = pending.claimed.len();
+    let older_limit = limit.saturating_sub(claimed_demo.len());
+    if pending.claimed.len() < older_limit
+        && let Err(e) =
+            claim_pending(&mut conn, &pools.older, &token, older_limit, &mut pending).await
+    {
+        warn!("Failed to claim older matches to fetch: {e}");
+    }
+
+    let abandoned = retry_exhausted(&mut conn, &pending.exhausted).await;
+    if !abandoned.is_empty() {
+        debug!(?abandoned, "giving up on requested matches");
+        abandon_requested_matches(&state, &abandoned);
+    }
+    let PendingClaims {
+        claimed,
+        requested: claimed_requested,
+        ..
+    } = pending;
 
     if claimed.is_empty() && claimed_demo.is_empty() {
         return Ok(worklist(claimed));
@@ -638,8 +714,14 @@ pub(super) async fn matches_to_fetch(
     }
     metrics::counter!("matches_to_fetch_demo_handouts")
         .increment(u64::try_from(claimed_demo.len()).unwrap_or(u64::MAX));
-    claimed.extend(claimed_demo);
-    let mut response = worklist(claimed);
+    metrics::counter!("matches_to_fetch_older_handouts")
+        .increment(u64::try_from(claimed.len().saturating_sub(current_count)).unwrap_or(u64::MAX));
+    let (current, older) = claimed.split_at(current_count.min(claimed.len()));
+    let mut list = Vec::with_capacity(claimed.len().saturating_add(claimed_demo.len()));
+    list.extend_from_slice(current);
+    list.extend(claimed_demo);
+    list.extend_from_slice(older);
+    let mut response = worklist(list);
     response
         .headers_mut()
         .insert(SET_COOKIE, claim_cookie(Some(token_id))?);
@@ -935,6 +1017,7 @@ mod tests {
             .map(|i| PoolEntry {
                 match_id: base + i,
                 requested: i % 2 == 0,
+                is_prio: false,
             })
             .collect();
         let match_ids: Vec<u64> = entries.iter().map(|e| e.match_id).collect();
@@ -1088,6 +1171,40 @@ mod tests {
             .await
             .unwrap();
         assert!(ttl > 0, "a refund keeps the counter's expiry");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a throwaway Redis at TEST_REDIS_URL"]
+    async fn older_pending_matches_only_fill_what_the_current_ones_leave() {
+        let url = std::env::var("TEST_REDIS_URL").expect("TEST_REDIS_URL");
+        let client = redis::Client::open(url).unwrap();
+        let mut conn = client.get_connection_manager().await.unwrap();
+        let base = u64::from(u32::MAX) + 4_000_000 + u64::from(rand_suffix());
+        let pool = |ids: &[u64]| PendingPool {
+            entries: ids
+                .iter()
+                .map(|&match_id| PoolEntry {
+                    match_id,
+                    requested: true,
+                    is_prio: false,
+                })
+                .collect(),
+            resume_at: AtomicUsize::new(0),
+        };
+        let current = pool(&[base, base + 1]);
+        let older = pool(&[base + 2, base + 3, base + 4]);
+        let mut claims = PendingClaims::default();
+        claim_pending(&mut conn, &current, "t", 4, &mut claims)
+            .await
+            .unwrap();
+        assert_eq!(claims.claimed, [base, base + 1]);
+        // A demo-salt match took one of the 4 places.
+        claim_pending(&mut conn, &older, "t", 3, &mut claims)
+            .await
+            .unwrap();
+        assert_eq!(claims.claimed, [base, base + 1, base + 2]);
+        assert_eq!(claims.requested, claims.claimed);
+        assert_eq!(older.resume_at.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test]
