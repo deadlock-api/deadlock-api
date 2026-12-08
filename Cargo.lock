@@ -31,7 +31,7 @@ dependencies = [
  "clickhouse",
  "clickhouse-utils",
  "db-clients",
- "metrics",
+ "metrics 0.25.1",
  "mimalloc",
  "reqwest",
  "serde",
@@ -839,8 +839,8 @@ dependencies = [
  "http",
  "http-body",
  "matchit",
- "metrics",
- "metrics-exporter-prometheus",
+ "metrics 0.24.6",
+ "metrics-exporter-prometheus 0.18.3",
  "pin-project-lite",
  "tokio",
  "tower",
@@ -1134,7 +1134,7 @@ dependencies = [
  "clickhouse",
  "db-clients",
  "itertools 0.15.0",
- "metrics",
+ "metrics 0.25.1",
  "mimalloc",
  "rand 0.10.4",
  "reqwest",
@@ -1451,7 +1451,7 @@ name = "clickhouse-utils"
 version = "0.1.0"
 dependencies = [
  "clickhouse",
- "metrics",
+ "metrics 0.25.1",
  "moka",
  "rmp-serde",
  "rstest",
@@ -2718,7 +2718,7 @@ dependencies = [
  "jsonwebtoken",
  "md-5",
  "metadata-packs",
- "metrics",
+ "metrics 0.25.1",
  "mimalloc",
  "moka",
  "object_store",
@@ -2806,7 +2806,7 @@ dependencies = [
  "db-clients",
  "futures",
  "haste",
- "metrics",
+ "metrics 0.25.1",
  "mimalloc",
  "prost",
  "reqwest",
@@ -3739,7 +3739,7 @@ dependencies = [
  "clickhouse-utils",
  "db-clients",
  "futures",
- "metrics",
+ "metrics 0.25.1",
  "mimalloc",
  "player-match-history",
  "reqwest",
@@ -3778,7 +3778,7 @@ dependencies = [
  "itertools 0.15.0",
  "jiff",
  "lru 0.19.2",
- "metrics",
+ "metrics 0.25.1",
  "mimalloc",
  "object_store",
  "prost",
@@ -4169,7 +4169,7 @@ dependencies = [
  "db-clients",
  "futures",
  "metadata-packs",
- "metrics",
+ "metrics 0.25.1",
  "mimalloc",
  "object_store",
  "prost",
@@ -4676,7 +4676,7 @@ dependencies = [
  "db-clients",
  "futures",
  "metadata-packs",
- "metrics",
+ "metrics 0.25.1",
  "mimalloc",
  "object_store",
  "reqwest",
@@ -4748,7 +4748,7 @@ dependencies = [
  "futures",
  "md-5",
  "metadata-packs",
- "metrics",
+ "metrics 0.25.1",
  "mimalloc",
  "object_store",
  "service-utils",
@@ -4768,7 +4768,7 @@ dependencies = [
  "crc32fast",
  "futures",
  "md-5",
- "metrics",
+ "metrics 0.25.1",
  "object_store",
  "sha2",
  "sqlx",
@@ -4788,6 +4788,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "metrics"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb1b882a87a42420c952fbb7173ff4fa5d380b51eb26c95bf77435811201db7a"
+dependencies = [
+ "portable-atomic",
+ "rapidhash",
+]
+
+[[package]]
 name = "metrics-exporter-prometheus"
 version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4795,14 +4805,29 @@ checksum = "1db0d8f1fc9e62caebd0319e11eaec5822b0186c171568f0480b46a0137f9108"
 dependencies = [
  "base64 0.22.1",
  "evmap",
+ "indexmap",
+ "metrics 0.24.6",
+ "metrics-util 0.20.4",
+ "quanta 0.12.6",
+ "thiserror",
+]
+
+[[package]]
+name = "metrics-exporter-prometheus"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35b1bf7b78f45da08f1b25d6ca972ba8ea827ecb212ce84ea9356ccc0d34887f"
+dependencies = [
+ "base64 0.23.1",
+ "evmap",
  "http-body-util",
  "hyper",
  "hyper-rustls",
  "hyper-util",
  "indexmap",
  "ipnet",
- "metrics",
- "metrics-util",
+ "metrics 0.25.1",
+ "metrics-util 0.21.0",
  "quanta 0.12.6",
  "rustls",
  "thiserror",
@@ -4819,14 +4844,31 @@ dependencies = [
  "crossbeam-epoch",
  "crossbeam-utils",
  "hashbrown 0.16.1",
- "indexmap",
- "metrics",
- "ordered-float",
+ "metrics 0.24.6",
  "quanta 0.12.6",
  "rand 0.9.5",
- "rand_xoshiro",
+ "rand_xoshiro 0.7.0",
  "rapidhash",
  "sketches-ddsketch 0.3.2",
+]
+
+[[package]]
+name = "metrics-util"
+version = "0.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d79fb220b4d9d7f17069360c58dfcefa37cc9d1eb455b340de00551d14139d89"
+dependencies = [
+ "crossbeam-utils",
+ "hashbrown 0.17.2",
+ "indexmap",
+ "loom",
+ "metrics 0.25.1",
+ "ordered-float",
+ "quanta 0.12.6",
+ "rand 0.10.4",
+ "rand_xoshiro 0.8.2",
+ "rapidhash",
+ "sketches-ddsketch 0.4.2",
 ]
 
 [[package]]
@@ -6069,6 +6111,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rand_xoshiro"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "905ba3ffb2d41441ed3382287a8c9d7cde1bdf49c33db808956e9f01ebb13436"
+dependencies = [
+ "rand_core 0.10.1",
+]
+
+[[package]]
 name = "rapidhash"
 version = "4.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6081,8 +6132,8 @@ dependencies = [
 name = "rate-limit"
 version = "0.1.0"
 dependencies = [
- "metrics",
- "metrics-util",
+ "metrics 0.25.1",
+ "metrics-util 0.21.0",
  "redis",
  "thiserror",
  "tokio",
@@ -6541,7 +6592,7 @@ dependencies = [
  "clickhouse-utils",
  "db-clients",
  "futures",
- "metrics",
+ "metrics 0.25.1",
  "mimalloc",
  "reqwest",
  "serde",
@@ -7244,7 +7295,7 @@ dependencies = [
  "db-clients",
  "futures",
  "itertools 0.15.0",
- "metrics",
+ "metrics 0.25.1",
  "mimalloc",
  "rand 0.10.4",
  "reqwest",
@@ -7265,7 +7316,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "cached",
- "metrics",
+ "metrics 0.25.1",
  "prost",
  "rand 0.10.4",
  "reqwest",
@@ -7578,8 +7629,8 @@ dependencies = [
 name = "telemetry"
 version = "0.1.0"
 dependencies = [
- "metrics",
- "metrics-exporter-prometheus",
+ "metrics 0.25.1",
+ "metrics-exporter-prometheus 0.19.0",
  "opentelemetry",
  "opentelemetry-appender-tracing",
  "opentelemetry-otlp",
@@ -8289,7 +8340,7 @@ dependencies = [
  "clickhouse",
  "db-clients",
  "game-assets",
- "metrics",
+ "metrics 0.25.1",
  "mimalloc",
  "serde",
  "serde_repr",
