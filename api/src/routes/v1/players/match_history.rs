@@ -68,6 +68,21 @@ pub(crate) const COALESCED_COLUMNS: [&str; 5] = [
     "low_pri_pool",
 ];
 
+/// `max_threads` of a match history batch: 2 up to 8 accounts, then one more per 4 accounts, up to 8.
+///
+/// A single account stays at 2: the inner GROUP BY builds one hash table of ~28 argMax states per
+/// thread, so the client default of 16 costs 29 MiB peak for no latency gain (benchmarked 29 MiB ->
+/// 13 MiB, wall unchanged at p=0.93). Batches grow while earlier ones run (see the batcher's
+/// `MAX_IN_FLIGHT`): at the hourly bursts they reach 20-50 accounts, and each account costs the
+/// same CPU in a batch as alone (24-31 ms), so 2 threads turned a 52-account batch into a 3 s query
+/// and held every request queued behind it. Replayed production burst batches (2026-12-08, 4 runs
+/// each), median wall at 2 / 4 / 8 threads with CPU flat: 9 accounts 74 / 54 ms, 15 accounts
+/// 92 / 66 / 49 ms, 28 accounts 138 / 100 / 78 ms, 52 accounts ~170 / 115 / 80 ms; peak memory
+/// 14 -> 24 MiB at 15 accounts, 35 -> 55 MiB at 52.
+fn match_history_threads(accounts: usize) -> usize {
+    accounts.div_ceil(4).clamp(2, 8)
+}
+
 pub(crate) struct MatchHistoryReadQuery;
 
 impl BatchQueryMulti for MatchHistoryReadQuery {
@@ -108,11 +123,7 @@ impl BatchQueryMulti for MatchHistoryReadQuery {
         // column statistics and reorders joins at plan time, ~200ms per query here for a
         // slightly worse plan (benchmarked 236ms -> 70ms with both disabled).
         //
-        // max_threads is capped at 2: the inner GROUP BY builds one hash table of ~28
-        // argMax states per thread, so the client default of 16 costs 29 MiB peak for no
-        // latency gain (benchmarked 29 MiB -> 13 MiB, wall unchanged at p=0.93). This is a
-        // point-lookup endpoint at ~185k calls/week, so the headroom matters more than
-        // per-query parallelism.
+        // max_threads grows with the batch, see [`match_history_threads`].
         let outer_columns = PlayerMatchHistoryEntry::COLUMN_NAMES
             .iter()
             .map(|c| match *c {
@@ -141,7 +152,8 @@ impl BatchQueryMulti for MatchHistoryReadQuery {
              ORDER BY match_id DESC \
              SETTINGS log_comment = 'match_history', \
                  use_statistics = 0, query_plan_optimize_join_order_limit = 0, \
-                 max_threads = 2"
+                 max_threads = {}",
+            match_history_threads(keys.len())
         )
     }
 
@@ -501,6 +513,21 @@ mod tests {
     #[test]
     fn match_history_build_query_is_valid_sql() {
         assert_valid_sql(&MatchHistoryReadQuery::build_query(&[1, 2, 3]));
+    }
+
+    #[test]
+    fn match_history_threads_grow_with_the_batch() {
+        let threads = |n: u32| {
+            let keys: Vec<u32> = (1..=n).collect();
+            let query = MatchHistoryReadQuery::build_query(&keys);
+            query.rsplit("max_threads = ").next().map(str::to_owned)
+        };
+        assert_eq!(threads(1).as_deref(), Some("2"));
+        assert_eq!(threads(8).as_deref(), Some("2"));
+        assert_eq!(threads(9).as_deref(), Some("3"));
+        assert_eq!(threads(28).as_deref(), Some("7"));
+        assert_eq!(threads(52).as_deref(), Some("8"));
+        assert_eq!(threads(1000).as_deref(), Some("8"));
     }
 
     #[test]
