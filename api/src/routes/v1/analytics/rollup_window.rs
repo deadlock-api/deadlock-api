@@ -177,15 +177,9 @@ impl Rollup<'_> {
         match (self.coverage, reach) {
             (Coverage::Complete, _) | (Coverage::Incremental { .. }, Reach::Unlimited) => true,
             (Coverage::Incremental { horizon_days }, Reach::Days(days)) => {
-                let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                else {
+                let Some(today) = current_day() else {
                     return false;
                 };
-                let today = now
-                    .as_secs()
-                    .cast_signed()
-                    .div_euclid(DAY_S)
-                    .saturating_mul(DAY_S);
                 let first_built = today.saturating_sub(
                     i64::from(horizon_days)
                         .saturating_sub(1)
@@ -220,6 +214,20 @@ impl Rollup<'_> {
     /// base-table scans to read less.
     pub(super) fn source(
         &self,
+        split: &DaySplit,
+        filters: &RollupFilters,
+        outer: &str,
+        edge: impl Fn(&EdgeRows) -> String,
+    ) -> String {
+        self.source_on(current_day(), split, filters, outer, edge)
+    }
+
+    /// [`Self::source`] as of the UTC day starting at `today` (unix seconds), which only decides
+    /// which scans of late matches can hold rows ([`BuiltDays::unbuilt_rows`]). `None` keeps them
+    /// all.
+    fn source_on(
+        &self,
+        today: Option<i64>,
         split: &DaySplit,
         filters: &RollupFilters,
         outer: &str,
@@ -291,7 +299,12 @@ impl Rollup<'_> {
             Coverage::Incremental { .. } => {
                 let built = BuiltDays::new(table, split);
                 windows.extend(built.missing_windows(split));
-                parts.extend(built.unbuilt_rows().iter().map(|rows| edge_rows(rows)));
+                parts.extend(
+                    built
+                        .unbuilt_rows(split, today)
+                        .iter()
+                        .map(|rows| edge_rows(rows)),
+                );
             }
         }
         if !windows.is_empty() {
@@ -327,6 +340,8 @@ struct BuiltDays {
     /// `Array(DateTime)` of each range's oldest [`BUILT_THROUGH`] time, or 0 when the range lacks
     /// a day of the run. One subquery for all ranges: each costs a scan of the rollup's parts.
     ranges_built_through: String,
+    /// Each range's `[low, high)` bounds in days before today, `None` for unbounded.
+    range_days: Vec<(Option<u32>, Option<u32>)>,
 }
 
 impl BuiltDays {
@@ -346,6 +361,10 @@ impl BuiltDays {
         let splits = UNBUILT_SPLITS_DAYS.map(|days| format!("today() - {days}"));
         let lows = core::iter::once(None).chain(splits.iter().map(Some));
         let highs = splits.iter().map(Some).chain(core::iter::once(None));
+        let range_days = core::iter::once(None)
+            .chain(UNBUILT_SPLITS_DAYS.map(Some))
+            .zip(UNBUILT_SPLITS_DAYS.map(Some).into_iter().chain([None]))
+            .collect();
         let (ranges, ranges_built_through): (Vec<_>, Vec<_>) = lows
             .zip(highs)
             .map(|(low, high)| {
@@ -384,6 +403,7 @@ impl BuiltDays {
             ),
             ranges,
             ranges_built_through: scalar(&format!("[{}]", ranges_built_through.join(", "))),
+            range_days,
         }
     }
 
@@ -404,18 +424,26 @@ impl BuiltDays {
     /// The matches of the built run ingested after their day was built, one scan per range of
     /// days between [`UNBUILT_SPLITS_DAYS`]. Each scan bounds `created_at` below by its range's
     /// oldest [`BUILT_THROUGH`] time, a constant the `idx_created_at` minmax index prunes on.
-    fn unbuilt_rows(&self) -> Vec<String> {
+    ///
+    /// Ranges outside `split` as of `today` are left out: such a scan finds no rows, but still
+    /// cost ~0.2 CPU-s of skip-index analysis over every `match_player` mark (`start_time` is
+    /// not its partition key). On a 1.5-day `item_stats_agg_v2` window dropping the two empty
+    /// ones gave identical results and CPU -15% (p=0.017, 2026-12-08).
+    fn unbuilt_rows(&self, split: &DaySplit, today: Option<i64>) -> Vec<String> {
         let Self {
             start,
             end,
             built_through,
             ranges,
             ranges_built_through,
+            range_days,
         } = self;
         ranges
             .iter()
+            .zip(range_days)
             .enumerate()
-            .map(|(i, range)| {
+            .filter(|&(_, (_, &(low, high)))| range_may_hold_rows(split, today, low, high))
+            .map(|(i, (range, _))| {
                 format!(
                     "start_time >= {start} AND start_time < {end} AND {range} AND created_at > {ranges_built_through}[{}] \
                      AND created_at > {built_through}[toDate(start_time)]",
@@ -424,6 +452,43 @@ impl BuiltDays {
             })
             .collect()
     }
+}
+
+/// Midnight (unix seconds) of the current UTC day, `None` if the clock is before the epoch.
+fn current_day() -> Option<i64> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(
+        now.as_secs()
+            .cast_signed()
+            .div_euclid(DAY_S)
+            .saturating_mul(DAY_S),
+    )
+}
+
+/// Whether the days `[today - low, today - high)` (in days, `None` unbounded) can overlap the
+/// whole days of `split`, as of the UTC day starting at `today` (`None`: always). The server's
+/// `today()` can be a day apart from ours around midnight, so a range only counts as outside
+/// with a day to spare.
+fn range_may_hold_rows(
+    split: &DaySplit,
+    today: Option<i64>,
+    low: Option<u32>,
+    high: Option<u32>,
+) -> bool {
+    let Some(today) = today else {
+        return true;
+    };
+    let days_before = |days: u32| today.saturating_sub(i64::from(days).saturating_mul(DAY_S));
+    let after_range =
+        high.is_some_and(|high| split.first_day >= days_before(high).saturating_add(DAY_S));
+    let before_range = low.is_some_and(|low| {
+        split
+            .end_day
+            .is_some_and(|end_day| end_day <= days_before(low).saturating_sub(DAY_S))
+    });
+    !after_range && !before_range
 }
 
 /// Whether `sql` mentions the identifier `column` (not as part of a longer identifier).
@@ -587,7 +652,7 @@ mod tests {
             )
         };
         let split = DaySplit::new(Some(DAY + 14 * H), Some(DAY + 3 * DAY_S + 14 * H)).unwrap();
-        let source = rollup.source(&split, &filters, "toUInt32(0)", edge);
+        let source = rollup.source_on(None, &split, &filters, "toUInt32(0)", edge);
         // The built days, the matches ingested after their day was built in one scan per range of
         // days, and one scan of the partial days with the days the rollup lacks.
         assert_eq!(
@@ -629,13 +694,53 @@ mod tests {
 
         // Without an upper bound, everything after the built run is read from the base table.
         let open = DaySplit::new(Some(DAY), None).unwrap();
-        let source = rollup.source(&open, &filters, "toUInt32(0)", edge);
+        let source = rollup.source_on(None, &open, &filters, "toUInt32(0)", edge);
         assert!(
             source.contains(
                 "OR (start_time >= (SELECT toDateTime(ifNull(maxOrNull(day) + 1, toDate("
             )
         );
         assert_parses(&format!("SELECT sum(n) FROM {source}"));
+    }
+
+    #[test]
+    fn late_scans_skip_ranges_outside_the_window() {
+        let rollup = Rollup {
+            table: "t_agg",
+            grain: &[("game_mode", "game_mode"), ("day", "toDate(start_time)")],
+            measures: "n",
+            coverage: Coverage::Incremental { horizon_days: 120 },
+        };
+        let filters = RollupFilters {
+            rollup: vec!["game_mode = 1".to_owned()],
+            base: vec!["game_mode = 1".to_owned()],
+        };
+        let edge = |edge: &EdgeRows| {
+            format!(
+                "SELECT {}count() AS n FROM match_player WHERE {} GROUP BY {}",
+                edge.grain_select, edge.where_clause, edge.group_by
+            )
+        };
+        let today = DAY + 40 * DAY_S;
+        let late_scans = |min: i64, max: Option<i64>| {
+            let split = DaySplit::new(Some(min), max).unwrap();
+            let source = rollup.source_on(Some(today), &split, &filters, "toUInt32(0)", edge);
+            assert_parses(&format!("SELECT sum(n) FROM {source}"));
+            source.matches("created_at > (SELECT [if(").count()
+        };
+        let days_ago = |days: i64| today - days * DAY_S;
+        // The newest days only: the < 21 and 11-21 day ranges hold none of them.
+        assert_eq!(late_scans(days_ago(3), Some(today + DAY_S - 1)), 1);
+        assert_eq!(late_scans(days_ago(10), None), 1);
+        // A day of margin around each split, for ClickHouse's today() at midnight.
+        assert_eq!(late_scans(days_ago(11), None), 2);
+        assert_eq!(late_scans(days_ago(15), Some(days_ago(5) - 1)), 2);
+        assert_eq!(late_scans(days_ago(30), Some(days_ago(21) - 1)), 2);
+        assert_eq!(late_scans(days_ago(30), Some(days_ago(22) - 1)), 1);
+        // Old days only, or every range.
+        assert_eq!(late_scans(days_ago(40), Some(days_ago(35) - 1)), 1);
+        assert_eq!(late_scans(days_ago(30), Some(today + DAY_S - 1)), 3);
+        assert_eq!(late_scans(days_ago(30), None), 3);
     }
 
     #[test]

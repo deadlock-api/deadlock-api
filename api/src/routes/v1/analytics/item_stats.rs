@@ -1956,7 +1956,7 @@ mod proptests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::routes::v1::analytics::rollup_window::{BUILT_THROUGH, UNBUILT_SPLITS_DAYS};
+    use crate::routes::v1::analytics::rollup_window::BUILT_THROUGH;
     use crate::utils::proptest_utils::{assert_parses, assert_valid_sql};
 
     #[test]
@@ -2092,11 +2092,10 @@ mod tests {
             assert_valid_sql(&sql);
             assert!(sql.contains(&day_filter), "{sql}");
             // The built days, the days the rollup lacks with the partial days, and the matches
-            // ingested after their day was built, in one scan per range of days.
-            assert_eq!(
-                sql.matches("UNION ALL").count(),
-                UNBUILT_SPLITS_DAYS.len() + 2
-            );
+            // ingested after their day was built: one scan, the window's days all being in the
+            // newest range of days.
+            assert_eq!(sql.matches("UNION ALL").count(), 2);
+            assert!(sql.contains("start_time >= toDateTime(today() - 11) AND created_at > "));
             assert!(sql.contains(&format!(
                 "((start_time >= {min} AND start_time <= {}) OR (start_time >= {end_day} AND start_time <= {max}) OR ",
                 first_day - 1
