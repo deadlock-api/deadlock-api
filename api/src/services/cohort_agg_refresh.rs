@@ -1,5 +1,5 @@
 //! Refreshes every day-partitioned analytics rollup every 30 minutes, not just the cohort ones
-//! the name comes from: `item_stats_agg_v2`, the hero-less and cohort rollups by buy time and net
+//! the name comes from: `item_stats_agg_v3`, the hero-less and cohort rollups by buy time and net
 //! worth, the enemy-hero rollup, `player_performance_curve_agg_v2` and its per-hero twin
 //! `player_performance_curve_hero_agg`, the item-flow rollups (nodes, edges,
 //! totals; of all players and per included upgrade), the item pair rollup, `hero_item_stats_agg`,
@@ -164,7 +164,7 @@ enum Source {
     PerformanceCurve,
     /// The same per hero (`player_performance_curve_hero_agg`).
     PerformanceCurveByHero,
-    /// One row per purchase, at the `item_stats_agg_v2` grain.
+    /// One row per purchase, at the `item_stats_agg_v3` grain.
     ItemStats,
     /// One row per purchase, per item and buy minute or net worth step, without a hero.
     ItemBuckets(item_stats::ItemBucketAgg),
@@ -366,8 +366,13 @@ macro_rules! item_rollup_measures {
     };
 }
 
-/// Measures of `item_stats_agg_v2`: `uniqCombined(14)` players.
-pub(crate) const ITEM_ROLLUP_MEASURES: &str = item_rollup_measures!("14");
+/// Measures of `item_stats_agg_v3`: `uniqCombined(12)` players (v3, 2026-12-08). Merging the
+/// states was ~90% of a heavy read's CPU: a 30-day hero-less `bucket=hero` read took 40-51
+/// CPU-s with them and 4-7.5 without (`item_stats_agg_v2`, precision 14).
+pub(crate) const ITEM_ROLLUP_MEASURES: &str = item_rollup_measures!("12");
+
+/// `players_state` precision of `item_stats_agg_v3` ([`ITEM_ROLLUP_MEASURES`]).
+pub(crate) const ITEM_PLAYERS_PRECISION: u8 = 12;
 
 /// The enemy hero rollup: per day, mode, enemy hero, badge and item.
 pub(crate) const ENEMY_AGG_TABLE: &str = "default.item_enemy_stats_agg_v2";

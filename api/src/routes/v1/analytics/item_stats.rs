@@ -26,7 +26,8 @@ use crate::error::{APIError, APIResult};
 use crate::services::ch_admission::ChQueryError;
 use crate::services::cohort_agg_refresh::{
     COHORT_PLAYERS_PRECISION, ENEMY_AGG_TABLE, ENEMY_PLAYERS_PRECISION, HORIZON_DAYS,
-    ITEM_BUCKET_ROLLUP_MEASURES, ITEM_ROLLUP_MEASURES, cohort_rollup_rows, enemy_hero_select_body,
+    ITEM_BUCKET_ROLLUP_MEASURES, ITEM_PLAYERS_PRECISION, ITEM_ROLLUP_MEASURES, cohort_rollup_rows,
+    enemy_hero_select_body,
 };
 use crate::utils::match_modes::{GameMode, MatchMode, reject_brawl_badge_filter};
 use crate::utils::parse::{
@@ -182,7 +183,7 @@ impl BucketQuery {
         )
     }
 
-    /// Bucket expression against the pre-aggregated `item_stats_agg_v2` rollup, or
+    /// Bucket expression against the pre-aggregated `item_stats_agg_v3` rollup, or
     /// `None` for buckets the view cannot serve. Net-worth and game-time buckets
     /// need per-purchase data (hero-less ones read the [`ItemBucketAgg`] rollups), and
     /// `StartTimeHour` needs sub-day resolution the day-grained view does not keep; those run
@@ -511,19 +512,19 @@ pub struct ItemStats {
     pub sold: u64,
 }
 
-// All rollups below (`item_stats_agg_v2`, `item_cohort_stats_*_agg_v3`, `item_enemy_stats_agg_v2`)
+// All rollups below (`item_stats_agg_v3`, `item_cohort_stats_*_agg_v3`, `item_enemy_stats_agg_v2`)
 // are built from the `upgrades.*` arrays, which exclude corrupted purchases (migration 42),
 // and keep no per-purchase corruption or enhanced dimension: `corrupted_items` `include`/`only`
 // and `enhanced_items` `exclude`/`only` requests always go to the base table.
 
-/// How the item rollups (`item_stats_agg_v2`, the cohort and enemy rollups) cover a window: the
+/// How the item rollups (`item_stats_agg_v3`, the cohort and enemy rollups) cover a window: the
 /// refresh job builds their last [`HORIZON_DAYS`] days, and reads fill in the rest from
 /// `match_player` (see [`Coverage::Incremental`]).
 const ITEM_ROLLUP_COVERAGE: Coverage = Coverage::Incremental {
     horizon_days: HORIZON_DAYS,
 };
 
-/// How far before the item rollups' built days a hero-filtered `item_stats_agg_v2` window may
+/// How far before the item rollups' built days a hero-filtered `item_stats_agg_v3` window may
 /// start. Its base-table query reads the hero-led `item_stats_by_hero_mode_badge_v2` projection,
 /// ~2.3% of the rows per hero, while the rollup's base-table rows scan whole days. Measured
 /// against the base-table query: -22% CPU at 5 days, -16% at 10, +6% at 20, +29% at 30, +94%
@@ -534,11 +535,12 @@ const HERO_FILTERED_REACH: Reach = Reach::Days(10);
 /// Measure columns every item rollup shares, after its grain columns.
 const ROLLUP_MEASURES: &str = "n_matches, n_wins, sum_buy_time, sum_buy_rel, sum_sold_time, n_sold, sum_sold_rel, players_state";
 
-/// The `SELECT` over an item rollup source (`item_stats_agg_v2`, `item_cohort_stats_*_agg_v3` and
+/// The `SELECT` over an item rollup source (`item_stats_agg_v3`, `item_cohort_stats_*_agg_v3` and
 /// `item_enemy_stats_agg_v2` share their measures), from [`Rollup::source`]. The per-row averages
 /// equal the base query's `avg()`/`avgIf()`: the denominators (`matches`, `n_sold`) are the same
-/// counts. `players_state` is a `uniqCombined` state of `players_precision`, 14 for all but the
-/// hero-less bucket, cohort and enemy rollups (12; migration 39): merging plain uniq states was ~99% of this query's CPU.
+/// counts. `players_state` is a `uniqCombined` state of `players_precision`, 12 for every item
+/// rollup (migration 39; `item_stats_agg_v3` since 2026-12-08): merging plain uniq states was ~99%
+/// of this query's CPU, and precision 14 ~90% on heavy windows.
 /// The columns cache stays off, since it leaks these states ([`ROLLUP_STATE_SETTINGS`]).
 fn rollup_query(
     source: &str,
@@ -572,10 +574,10 @@ SETTINGS log_comment = '{log_comment}', apply_patch_parts = 0{ROLLUP_STATE_SETTI
 
 /// The item-stats rollup, rebuilt per day by `services/cohort_agg_refresh.rs` from
 /// [`item_stats_agg_select_body`]. Its columns are those of [`ITEM_STATS_AGG`], in order.
-pub(crate) const ITEM_STATS_AGG_TABLE: &str = "default.item_stats_agg_v2";
-pub(crate) const ITEM_STATS_AGG_STAGING: &str = "default.item_stats_agg_v2_staging";
+pub(crate) const ITEM_STATS_AGG_TABLE: &str = "default.item_stats_agg_v3";
+pub(crate) const ITEM_STATS_AGG_STAGING: &str = "default.item_stats_agg_v3_staging";
 
-/// `item_stats_agg_v2`: per day, mode, item, hero, team and badge.
+/// `item_stats_agg_v3`: per day, mode, item, hero, team and badge.
 const ITEM_STATS_AGG: Rollup<'static> = Rollup {
     table: ITEM_STATS_AGG_TABLE,
     grain: &[
@@ -592,7 +594,7 @@ const ITEM_STATS_AGG: Rollup<'static> = Rollup {
     coverage: ITEM_ROLLUP_COVERAGE,
 };
 
-/// The `item_stats_agg_v2` rows of the matches `where_clause` selects, grouped by the grain
+/// The `item_stats_agg_v3` rows of the matches `where_clause` selects, grouped by the grain
 /// columns of `grain_select`/`group_by`: a window's partial days, or a whole rollup day.
 fn item_stats_agg_rows(
     EdgeRows {
@@ -614,7 +616,7 @@ GROUP BY {group_by}"
     )
 }
 
-/// The `item_stats_agg_v2` rows of the matches selected by `since_clause`, at the full grain and
+/// The `item_stats_agg_v3` rows of the matches selected by `since_clause`, at the full grain and
 /// in the table's column order. The refresh job builds the rollup's days with it.
 pub(crate) fn item_stats_agg_select_body(since_clause: &str) -> String {
     item_stats_agg_rows(&EdgeRows::full_grain(ITEM_STATS_AGG.grain, since_clause))
@@ -819,7 +821,7 @@ fn build_bucket_mv_query(query: &ItemStatsQuery) -> Option<String> {
     ))
 }
 
-/// Builds a query against the pre-aggregated `item_stats_agg_v2` rollup when the
+/// Builds a query against the pre-aggregated `item_stats_agg_v3` rollup when the
 /// request falls within the "global meta" subset it materializes, else `None`
 /// (the caller then uses the base-table query). See [`ITEM_STATS_AGG`] for the grain; the
 /// checks below list what is and isn't covered.
@@ -889,7 +891,7 @@ fn build_mv_query(query: &ItemStatsQuery) -> Option<String> {
         bucket_expr,
         &query.matches_having_clause(),
         "item_stats_mv",
-        14,
+        ITEM_PLAYERS_PRECISION,
     ))
 }
 
@@ -1643,7 +1645,7 @@ ARRAY JOIN enemy_hero_ids AS enemy_hero_id"
     // `avgIf` over zero rows is NaN, not NULL, so `coalesce` did not catch it. Groups with no
     // sale (common for `corrupted_items=only`) then came out as JSON `null`. `ifNotFinite`
     // returns 0 like the rollup queries do (`if(sum(n_sold) = 0, 0, ...)`).
-    // `players` uses the rollups' `uniqCombined(14)`: plain `uniq` was ~90% of this query's CPU
+    // `players` uses `uniqCombined(14)` (the rollups use 12): plain `uniq` was ~90% of this query's CPU
     // and memory. Measured on the top production shape: -47% CPU, -95% memory, error vs
     // `uniqExact` 0.48% (`uniq`: 0.38%).
     format!(
@@ -1750,7 +1752,7 @@ cached_ch_query! {
 }
 
 cached_ch_query! {
-    /// The pre-aggregated rollup queries (`item_stats_agg_v2`, cohort and enemy rollups). Like
+    /// The pre-aggregated rollup queries (`item_stats_agg_v3`, cohort and enemy rollups). Like
     /// every `QueryCache` it shares the process-wide memory tier with all other caches; being a
     /// separate cache only gives it its own disk directory, metrics label and timeout cooldowns.
     fn run_rollup_query(3600) -> Vec<ItemStats>;
@@ -1775,7 +1777,7 @@ async fn get_item_stats(
     if query.range_is_empty() {
         return Ok(Arc::default());
     }
-    // Prefer the pre-aggregated item_stats_agg_v2 rollup for the global-meta subset of
+    // Prefer the pre-aggregated item_stats_agg_v3 rollup for the global-meta subset of
     // parameters; fall back to the base table for everything else, and on an MV error other
     // than a timeout so a missing or rebuilding view never breaks the endpoint.
     if let Some(mv_query) = build_mv_query(&query) {
@@ -1961,9 +1963,9 @@ mod tests {
 
     #[test]
     fn rollup_query_keeps_players_state_out_of_the_columns_cache() {
-        let sql = rollup_query("default.item_stats_agg_v2", "0", "", "item_stats_mv", 14);
+        let sql = rollup_query("default.item_stats_agg_v3", "0", "", "item_stats_mv", 12);
         assert_valid_sql(&sql);
-        assert!(sql.contains("uniqCombinedMerge(14)(players_state)"));
+        assert!(sql.contains("uniqCombinedMerge(12)(players_state)"));
         assert!(sql.contains("apply_patch_parts = 0, use_columns_cache = 0"));
     }
 
