@@ -37,7 +37,7 @@ const meta = (buildId: number, itemIds: number[]): BuildMeta => ({
   tags: [],
   categories: [{ name: "", description: null, itemIds, notes: {} }],
   abilityOrder: [],
-  noteStats: { items: itemIds.length, humanItems: 0, generated: 0, notes: 0, site: null },
+  noteStats: { items: itemIds.length, humanItems: 0, generated: 0, notes: 0, site: null, copyOf: null },
 });
 
 test("a build is above or below average only when its whole interval is", () => {
@@ -198,7 +198,7 @@ test("a build passes the tag, language and update filters only with all of them"
 test("a build passes the note filters by its human notes and whether a tool generated it", () => {
   const notes = (humanItems: number, generated: number) => ({
     ...meta(1, [1, 2, 3, 4]),
-    noteStats: { items: 4, humanItems, generated, notes: humanItems + generated, site: null },
+    noteStats: { items: 4, humanItems, generated, notes: humanItems + generated, site: null, copyOf: null },
   });
   const none = NO_BUILD_META_FILTERS;
   assert.equal(buildMatchesMeta(notes(1, 0), { ...none, minNotesPercent: 1 }), true);
@@ -208,6 +208,9 @@ test("a build passes the note filters by its human notes and whether a tool gene
   assert.equal(buildMatchesMeta(notes(1, 3), { ...none, generated: "hide" }), false);
   assert.equal(buildMatchesMeta(notes(1, 3), { ...none, generated: "only" }), true);
   assert.equal(buildMatchesMeta(notes(4, 0), { ...none, generated: "only" }), false);
-  const site = { ...notes(0, 0), noteStats: { items: 4, humanItems: 0, generated: 0, notes: 0, site: "tracklock.gg" } };
+  const site = {
+    ...notes(0, 0),
+    noteStats: { items: 4, humanItems: 0, generated: 0, notes: 0, site: "tracklock.gg", copyOf: null },
+  };
   assert.equal(buildMatchesMeta(site, { ...none, generated: "hide" }), false);
 });

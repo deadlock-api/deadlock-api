@@ -3,7 +3,7 @@ import type { AnalyticsApiHeroBuildStatsByHeroesRequest, AnalyticsApiItemStatsRe
 
 import { CACHE_DURATIONS } from "~/constants/cache";
 import { api } from "~/lib/api";
-import { buildNoteStats } from "~/lib/build-notes";
+import { buildNoteStats, type CopyOrigin } from "~/lib/build-notes";
 import { type BuildPerformanceTotals, PERFORMANCE_TOTAL_KEYS } from "~/lib/build-performance";
 import { buildAbilityOrder, type BuildItemPurchase, type BuildMeta, type BuildStatRow } from "~/lib/build-stats";
 import { API_ORIGIN } from "~/lib/constants";
@@ -93,6 +93,12 @@ export function buildMetaBatches(buildIds: readonly number[]): number[][] {
   return batches;
 }
 
+interface GraphqlModCategory {
+  name: string | null;
+  description: string | null;
+  mods: { ability_id: number; annotation: string | null }[] | null;
+}
+
 interface GraphqlBuild {
   hero_build: {
     hero_build_id: number;
@@ -101,28 +107,104 @@ interface GraphqlBuild {
     author_account_id: number;
     version: number;
     last_updated_timestamp: number;
+    publish_timestamp: number | null;
+    origin_build_id: number;
     language: number;
     tags: number[] | null;
     details: {
-      mod_categories:
-        | {
-            name: string | null;
-            description: string | null;
-            mods: { ability_id: number; annotation: string | null }[] | null;
-          }[]
-        | null;
+      mod_categories: GraphqlModCategory[] | null;
       ability_order: { currency_changes: { ability_id: number; currency_type: number; delta: number }[] | null } | null;
     } | null;
   };
 }
 
+/** The original of a copy, as far as telling whether it was generated goes. */
+interface GraphqlOrigin {
+  hero_build: {
+    hero_build_id: number;
+    name: string;
+    description: string | null;
+    details: { mod_categories: GraphqlModCategory[] | null } | null;
+  };
+}
+
 const BUILD_FIELDS =
-  "hero_build{hero_build_id name description author_account_id version last_updated_timestamp language tags " +
+  "hero_build{hero_build_id name description author_account_id version last_updated_timestamp publish_timestamp " +
+  "origin_build_id language tags " +
   "details{mod_categories{name description mods{ability_id annotation}} ability_order{currency_changes{ability_id currency_type delta}}}}";
+
+const ORIGIN_FIELDS = "hero_build{hero_build_id name description details{mod_categories{mods{ability_id annotation}}}}";
+
+async function graphqlData<T>(query: string, signal: AbortSignal): Promise<Record<string, T[] | null>> {
+  const response = await fetch(`${API_ORIGIN}/v1/graphql`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...serverApiKeyHeaders() },
+    body: JSON.stringify({ query }),
+    signal,
+  });
+  if (!response.ok) throw new GraphqlHttpError(response.status, `${response.status}: ${await response.text()}`);
+  const body = (await response.json()) as { data?: Record<string, T[] | null>; errors?: { message: string }[] };
+  if (!body.data) throw new Error(body.errors?.[0]?.message ?? "GraphQL returned no data");
+  return body.data;
+}
+
+function buildCategories(categories: GraphqlModCategory[] | null | undefined) {
+  return (categories ?? []).map((category) => ({
+    name: category.name ?? "",
+    description: category.description?.trim() || null,
+    notes: Object.fromEntries(
+      (category.mods ?? []).flatMap((mod) => {
+        const note = mod.annotation?.trim();
+        return note ? [[mod.ability_id, note]] : [];
+      }),
+    ),
+    // An item listed twice in one category is shown once.
+    itemIds: [...new Set((category.mods ?? []).map((mod) => mod.ability_id))],
+  }));
+}
+
+/**
+ * The originals of the copies among `builds`, by the copy's id: each as it was when the copy was published (its last
+ * version updated before then), so the daily updates of a generator site do not hide a copy that kept it as it was.
+ * The original is looked up under the same hero, by its key. They only sharpen the notes' verdict, so a failure leaves
+ * the copies without one rather than failing the builds.
+ */
+async function copyOrigins(
+  heroId: number,
+  builds: readonly GraphqlBuild["hero_build"][],
+  signal: AbortSignal,
+): Promise<Map<number, CopyOrigin>> {
+  const copies = builds.filter((build) => build.origin_build_id > 0 && build.origin_build_id !== build.hero_build_id);
+  const origins = new Map<number, CopyOrigin>();
+  if (copies.length === 0) return origins;
+  const fields = copies.map(
+    (copy) =>
+      `c${copy.hero_build_id}: hero_builds(where: {hero_id: ${heroId}, build_id: ${copy.origin_build_id}, ` +
+      `max_unix_timestamp: ${copy.publish_timestamp ?? copy.last_updated_timestamp}}, order_by: VERSION, limit: 1) ` +
+      `{${ORIGIN_FIELDS}}`,
+  );
+  try {
+    const data = await graphqlData<GraphqlOrigin>(`query HeroBuildOrigins {${fields.join(" ")}}`, signal);
+    for (const copy of copies) {
+      const origin = data[`c${copy.hero_build_id}`]?.[0]?.hero_build;
+      if (!origin) continue;
+      origins.set(copy.hero_build_id, {
+        buildId: origin.hero_build_id,
+        name: origin.name,
+        description: origin.description,
+        categories: buildCategories(origin.details?.mod_categories),
+      });
+    }
+  } catch (error) {
+    if (signal.aborted) throw error;
+  }
+  return origins;
+}
 
 /**
  * The latest version of each build in `buildIds`, by id; a build the API no longer stores maps to null. The builds
- * endpoint takes one id at a time, so one GraphQL request asks for all of them under aliases.
+ * endpoint takes one id at a time, so one GraphQL request asks for all of them under aliases, and a second one for
+ * the originals of the copies among them.
  */
 export function heroBuildMetaQueryOptions(heroId: number, buildIds: readonly number[]) {
   return queryOptions({
@@ -132,38 +214,13 @@ export function heroBuildMetaQueryOptions(heroId: number, buildIds: readonly num
         (id) =>
           `b${id}: hero_builds(where: {hero_id: ${heroId}, build_id: ${id}, only_latest: true}, limit: 1) {${BUILD_FIELDS}}`,
       );
-      const response = await fetch(`${API_ORIGIN}/v1/graphql`, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...serverApiKeyHeaders() },
-        body: JSON.stringify({ query: `query HeroBuildMeta {${fields.join(" ")}}` }),
-        signal,
-      });
-      if (!response.ok) throw new GraphqlHttpError(response.status, `${response.status}: ${await response.text()}`);
-      const body = (await response.json()) as {
-        data?: Record<string, GraphqlBuild[] | null>;
-        errors?: { message: string }[];
-      };
-      if (!body.data) throw new Error(body.errors?.[0]?.message ?? "GraphQL returned no data");
-      const result: Record<number, BuildMeta | null> = {};
-      for (const id of buildIds) {
-        const build = body.data[`b${id}`]?.[0]?.hero_build;
-        if (!build) {
-          result[id] = null;
-          continue;
-        }
-        const categories = (build.details?.mod_categories ?? []).map((category) => ({
-          name: category.name ?? "",
-          description: category.description?.trim() || null,
-          notes: Object.fromEntries(
-            (category.mods ?? []).flatMap((mod) => {
-              const note = mod.annotation?.trim();
-              return note ? [[mod.ability_id, note]] : [];
-            }),
-          ),
-          // An item listed twice in one category is shown once.
-          itemIds: [...new Set((category.mods ?? []).map((mod) => mod.ability_id))],
-        }));
-        result[id] = {
+      const data = await graphqlData<GraphqlBuild>(`query HeroBuildMeta {${fields.join(" ")}}`, signal);
+      const builds = buildIds.flatMap((id) => data[`b${id}`]?.[0]?.hero_build ?? []);
+      const origins = await copyOrigins(heroId, builds, signal);
+      const result: Record<number, BuildMeta | null> = Object.fromEntries(buildIds.map((id) => [id, null]));
+      for (const build of builds) {
+        const categories = buildCategories(build.details?.mod_categories);
+        result[build.hero_build_id] = {
           buildId: build.hero_build_id,
           name: build.name.trim() || `Build ${build.hero_build_id}`,
           authorId: build.author_account_id,
@@ -174,7 +231,7 @@ export function heroBuildMetaQueryOptions(heroId: number, buildIds: readonly num
           tags: [...new Set((build.tags ?? []).filter((tag) => tag !== 0))],
           categories,
           abilityOrder: buildAbilityOrder(build.details?.ability_order?.currency_changes),
-          noteStats: buildNoteStats(categories, build),
+          noteStats: buildNoteStats(categories, build, origins.get(build.hero_build_id) ?? null),
         };
       }
       return result;
