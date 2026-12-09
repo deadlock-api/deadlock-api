@@ -13,7 +13,7 @@ mod year_recap;
 
 use core::time::Duration;
 
-use axum::middleware::from_fn_with_state;
+use axum::middleware::{from_fn, from_fn_with_state};
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -31,9 +31,6 @@ pub(crate) const CACHE_CONTROL: CacheControlLayer = CacheControlLayer::new(Durat
 
 pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
-        .routes(routes!(match_history::match_history))
-        .routes(routes!(mate_stats::mate_stats))
-        .routes(routes!(enemy_stats::enemy_stats))
         .routes(routes!(ingest_status::ingest_status))
         .routes(routes!(rank::rank))
         .routes(routes!(rank::rank_batch))
@@ -41,24 +38,32 @@ pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(rank::rank_avg_image))
         .merge(
             OpenApiRouter::new()
+                .routes(routes!(match_history::match_history))
+                .routes(routes!(mate_stats::mate_stats))
+                .routes(routes!(enemy_stats::enemy_stats))
                 .routes(routes!(hero_stats::player_hero_stats))
                 .routes(routes!(rank_distribution::rank_distribution))
                 .route(
                     "/{account_id}/hero-stats",
                     axum::routing::get(hero_stats::hero_stats_single),
                 )
+                .route(
+                    "/recent-matches",
+                    axum::routing::get(recent_matches::recent_matches),
+                )
                 .layer(from_fn_with_state(state.clone(), clickhouse_cost)),
+        )
+        .merge(
+            OpenApiRouter::new()
+                .route(
+                    "/{account_id}/year-recap",
+                    axum::routing::get(year_recap::year_recap),
+                )
+                .layer(from_fn_with_state(state.clone(), clickhouse_cost))
+                .layer(from_fn(year_recap::require_open_season)),
         )
         .routes(routes!(region::region))
         .routes(routes!(region::region_batch))
-        .route(
-            "/{account_id}/year-recap",
-            axum::routing::get(year_recap::year_recap),
-        )
-        .route(
-            "/recent-matches",
-            axum::routing::get(recent_matches::recent_matches),
-        )
         .merge(steam::router())
         .layer(CACHE_CONTROL)
 }

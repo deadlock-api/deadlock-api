@@ -14,8 +14,9 @@ use crate::context::AppState;
 use crate::error::APIResult;
 use crate::routes::v1::players::roster_stats::{RosterSide, RosterStatsQuery};
 use crate::routes::v1::players::steam::route::SteamProfileBatcher;
+use crate::services::clickhouse_budget;
 use crate::services::protected_accounts::{ensure_not_protected, protected_accounts};
-use crate::services::rate_limiter::{DOCUMENTED_DEFAULT, describe};
+use crate::services::rate_limiter::describe;
 use crate::utils::match_modes::{GameMode, MatchMode};
 use crate::utils::parse::comma_separated_deserialize_option;
 use crate::utils::sql::{cached_ch_query, impl_match_info};
@@ -141,6 +142,7 @@ async fn get_mate_stats(
     responses(
         (status = OK, description = "Mate Stats", body = [MateStats]),
         (status = BAD_REQUEST, description = "Provided parameters are invalid."),
+        (status = TOO_MANY_REQUESTS, description = "ClickHouse read budget exhausted or too many requests in flight."),
         (status = INTERNAL_SERVER_ERROR, description = "Failed to fetch mate stats")
     ),
     tags = ["Players"],
@@ -150,7 +152,7 @@ async fn get_mate_stats(
 This endpoint returns the mate stats.
 
     ",
-        DOCUMENTED_DEFAULT,
+        clickhouse_budget::limits(),
     )
 )]
 pub(super) async fn mate_stats(

@@ -27,9 +27,10 @@ use crate::context::AppState;
 use crate::error::{APIError, APIResult};
 use crate::routes::v1::assets::common::{Language, resolve_version};
 use crate::services::bot_friends::lookup_bot_for_friend;
+use crate::services::clickhouse_budget;
 use crate::services::protected_accounts::ensure_not_protected;
 use crate::services::rate_limiter::extractor::RateLimitKey;
-use crate::services::rate_limiter::{DOCUMENTED_DEFAULT, Quota, RateLimit, Scope, describe};
+use crate::services::rate_limiter::{Limits, Quota, RateLimit, Scope, describe};
 use crate::services::steam::client::SteamClient;
 use crate::utils::badge::ETERNUS_MIN_BADGE;
 use crate::utils::types::AccountIdQuery;
@@ -399,7 +400,7 @@ pub(crate) async fn fetch_steam_match_history(
     responses(
         (status = OK, body = [PlayerMatchHistoryEntry]),
         (status = BAD_REQUEST, description = "Provided parameters are invalid."),
-        (status = TOO_MANY_REQUESTS, body = [PlayerMatchHistoryEntry], description = "Rate limit exceeded. Returns stored match history from ClickHouse as a fallback. When `force_refetch=true`, returns an error instead."),
+        (status = TOO_MANY_REQUESTS, body = [PlayerMatchHistoryEntry], description = "If the Steam quota is exhausted, returns stored history as a fallback unless `force_refetch=true`. Forced refresh refusals and ClickHouse budget or concurrency refusals return an error object."),
         (status = INTERNAL_SERVER_ERROR, description = "Fetching player match history failed")
     ),
     tags = ["Players"],
@@ -418,11 +419,12 @@ Relevant Protobuf Messages:
 - CMsgClientToGcGetMatchHistoryResponse
 
     ",
-        [
-            ("Stored history", DOCUMENTED_DEFAULT),
-            ("Bot friends", RATE_LIMIT.quotas),
-            ("With `force_refetch=true`", REFETCH_RATE_LIMIT.quotas),
-        ],
+        Limits::from([
+            ("Steam for bot friends", RATE_LIMIT.quotas),
+            ("Steam with `force_refetch=true`", REFETCH_RATE_LIMIT.quotas),
+        ])
+            .and("ClickHouse reads", clickhouse_budget::BUDGET, " MB")
+            .note(clickhouse_budget::cost_docs!()),
     )
 )]
 pub(super) async fn match_history(

@@ -11,9 +11,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use axum_extra::extract::Query;
 use chrono::{Datelike as _, TimeZone as _, Utc};
 use clickhouse::Row;
@@ -1038,22 +1039,25 @@ async fn get_year_recap(
     Ok(build_recap(account_id, year, bounds, &rows))
 }
 
+/// The recap returns 404 outside its seasonal window before it uses the read budget.
+pub(super) async fn require_open_season(request: Request, next: Next) -> APIResult<Response> {
+    if !cfg!(debug_assertions) && !is_recap_open(Utc::now()) {
+        return Err(APIError::status_msg(StatusCode::NOT_FOUND, "Not found."));
+    }
+    Ok(next.run(request).await)
+}
+
 /// Internal endpoint behind the website's "Year in Deadlock" recap, left out of the `OpenAPI` docs.
 ///
 /// A player's Ranked and Unranked matches of one calendar year (UTC), Normal mode and Street Brawl
 /// separately: totals, heroes, single-match records, streaks, rank journey, sides, lanes, items,
-/// accolades, deaths by enemy hero and the damage matrix sums. Outside the recap's window (1
-/// December to 15 January, UTC) it answers 404 in release builds, so the recap stays unseen until
-/// it opens; debug builds always answer.
+/// accolades, deaths by enemy hero and the damage matrix sums.
 pub(super) async fn year_recap(
     Path(AccountIdQuery { account_id }): Path<AccountIdQuery>,
     Query(query): Query<YearRecapQuery>,
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     let now = Utc::now();
-    if !cfg!(debug_assertions) && !is_recap_open(now) {
-        return Err(APIError::status_msg(StatusCode::NOT_FOUND, "Not found."));
-    }
     ensure_not_protected(&state, &[account_id]).await?;
     let year = query.year.unwrap_or_else(|| default_year(now));
     if year < FIRST_RECAP_YEAR || year > now.year() {

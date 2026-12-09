@@ -1,5 +1,5 @@
-//! The budget of `ClickHouse` reads shared by analytics, player rank distribution and hero stats,
-//! command resolvers, bulk metadata and GraphQL.
+//! The budget of `ClickHouse` reads shared by analytics and their aliases, player statistics and
+//! match history routes, command resolvers, bulk metadata and GraphQL.
 //! They run variable-cost queries on the same database, so separate budgets would let a
 //! client throttled on one move its load to another.
 //!
@@ -80,9 +80,10 @@ pub(crate) const BUDGET: RateLimit = RateLimit::new(
 /// How [`BUDGET`] counts, for the endpoint docs.
 macro_rules! cost_docs {
     () => {
-        "The ClickHouse budget is shared by the analytics endpoints, `GET /v1/players/rank/distribution`, \
-         the player hero stats endpoints, both command resolvers, `GET /v1/matches/metadata` and \
-         `POST /v1/graphql`. Requests are charged for the compressed megabytes ClickHouse reads \
+        "The ClickHouse budget is shared by analytics routes and their aliases, player rank distribution, \
+         hero stats, mate stats, enemy stats, year recap, match history, recent matches, both command \
+         resolvers, `GET /v1/matches/metadata` and `POST /v1/graphql`. \
+         Requests are charged for the compressed megabytes ClickHouse reads \
          (see the `X-CH-Read-Compressed-Bytes` response header). Each megabyte counts as one unit by default, \
          2.7 units on `GET /v1/matches/metadata` and 1.5 units on `POST /v1/graphql`. Responses served from a cache \
          cost next to nothing. A request is admitted while any budget is left, so an expensive one \
