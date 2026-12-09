@@ -1,5 +1,3 @@
-use core::time::Duration;
-
 use axum::Json;
 use axum::extract::State;
 use axum::response::IntoResponse;
@@ -11,23 +9,11 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::context::AppState;
 use crate::error::APIResult;
-use crate::services::rate_limiter::extractor::RateLimitKey;
-use crate::services::rate_limiter::{Quota, RateLimit, Scope, describe};
+use crate::services::clickhouse_budget;
+use crate::services::rate_limiter::describe;
 use crate::utils::badge::rank_badge_sql;
 use crate::utils::parse::default_last_month_timestamp;
-
 use crate::utils::sql::{DURATION_COLUMN, MatchPoolFilters, cached_ch_query, impl_match_info};
-
-/// The distribution queries scan every ranked match instead of a primary-key range, costing roughly
-/// two orders of magnitude more than the account-scoped rank endpoints, so they get their own bucket.
-pub(super) const DISTRIBUTION_RATE_LIMIT: RateLimit = RateLimit::new(
-    "mmr_distribution",
-    &[
-        Quota::new(Scope::Ip, 5, Duration::from_mins(1)),
-        Quota::new(Scope::Key, 25, Duration::from_mins(1)),
-        Quota::new(Scope::Global, 50, Duration::from_mins(1)),
-    ],
-);
 
 #[derive(Copy, Debug, Clone, Deserialize, IntoParams, Eq, PartialEq, Hash)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
@@ -125,6 +111,7 @@ cached_ch_query! {
     responses(
         (status = OK, body = [RankDistributionEntry]),
         (status = BAD_REQUEST, description = "Provided parameters are invalid."),
+        (status = TOO_MANY_REQUESTS, description = "ClickHouse read budget exhausted or too many requests in flight."),
         (status = INTERNAL_SERVER_ERROR, description = "Failed to fetch rank distribution")
     ),
     tags = ["Players"],
@@ -140,18 +127,13 @@ placement games are not counted.
 match counts by average badge; use this endpoint when you only need the players.
 
     ",
-        DISTRIBUTION_RATE_LIMIT,
+        clickhouse_budget::limits(),
     )
 )]
 pub(super) async fn rank_distribution(
     Query(query): Query<RankDistributionQuery>,
     State(state): State<AppState>,
-    rate_limit_key: RateLimitKey,
 ) -> APIResult<impl IntoResponse> {
-    state
-        .rate_limit_client
-        .check(&rate_limit_key, DISTRIBUTION_RATE_LIMIT)
-        .await?;
     let query_str = build_query(&query);
     debug!(?query_str);
     Ok(run_query(&state.ch_client_ro, &query_str).await.map(Json)?)

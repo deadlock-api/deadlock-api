@@ -30,7 +30,7 @@ pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
 
     OpenApiRouter::new()
         .nest("/matches", matches::router())
-        .nest("/players", players::router())
+        .nest("/players", players::router(state))
         .nest("/leaderboard", leaderboard::router())
         .nest("/analytics", analytics::router(state))
         .nest("/builds", builds::router())

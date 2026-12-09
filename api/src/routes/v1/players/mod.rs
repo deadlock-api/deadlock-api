@@ -13,12 +13,14 @@ mod year_recap;
 
 use core::time::Duration;
 
+use axum::middleware::from_fn_with_state;
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::context::AppState;
 use crate::middleware::cache::CacheControlLayer;
+use crate::middleware::cost_limit::clickhouse_cost;
 
 #[derive(OpenApi)]
 #[openapi(tags((name = "Players", description = "Player related endpoints")))]
@@ -27,7 +29,7 @@ struct ApiDoc;
 pub(crate) const CACHE_CONTROL: CacheControlLayer = CacheControlLayer::new(Duration::from_mins(5))
     .with_stale_while_revalidate(Duration::from_mins(1));
 
-pub(super) fn router() -> OpenApiRouter<AppState> {
+pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(match_history::match_history))
         .routes(routes!(mate_stats::mate_stats))
@@ -38,7 +40,11 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(rank::rank_batch))
         .routes(routes!(rank::rank_image))
         .routes(routes!(rank::rank_avg_image))
-        .routes(routes!(rank_distribution::rank_distribution))
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(rank_distribution::rank_distribution))
+                .layer(from_fn_with_state(state.clone(), clickhouse_cost)),
+        )
         .routes(routes!(region::region))
         .routes(routes!(region::region_batch))
         .route(

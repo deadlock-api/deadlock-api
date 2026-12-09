@@ -46,7 +46,8 @@ const RATE_LIMIT: RateLimit = RateLimit::new(
 /// The rate limit note of the GraphQL docs: both policies apply to every request.
 const GRAPHQL_LIMITS_NOTE: &str = concat!(
     "They apply to `POST /v1/graphql`. Each request counts once against the request limits, and \
-     against the ClickHouse read budget shared with all analytics endpoints and \
+     against the ClickHouse read budget shared with all analytics endpoints, \
+     `GET /v1/players/rank/distribution`, and \
      `GET /v1/matches/metadata`. ",
     clickhouse_budget::cost_docs!(),
     " A single query above the complexity limit is rejected before it runs."

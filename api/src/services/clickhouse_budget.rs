@@ -1,4 +1,5 @@
-//! The budget of `ClickHouse` reads shared by the analytics endpoints, bulk metadata and GraphQL.
+//! The budget of `ClickHouse` reads shared by the analytics endpoints, rank distribution, bulk
+//! metadata and GraphQL.
 //! They all run arbitrary-cost queries on the same database, so separate budgets would let a
 //! client throttled on one move its load to another.
 //!
@@ -81,7 +82,8 @@ macro_rules! cost_docs {
     () => {
         "Requests are charged the megabytes of compressed data ClickHouse reads to answer them \
          (see the `X-CH-Read-Compressed-Bytes` response header), once they have run. A megabyte \
-         counts once on the analytics endpoints, 2.7 times on `GET /v1/matches/metadata` and 1.5 \
+         counts once on the analytics endpoints and `GET /v1/players/rank/distribution`, \
+         2.7 times on `GET /v1/matches/metadata` and 1.5 \
          times on `POST /v1/graphql`, as much as it costs the database there. Responses served from a cache \
          cost next to nothing. A request is admitted while any budget is left, so an expensive one \
          can take you past the limit until its cost leaves the window. Narrow time ranges and \
@@ -95,8 +97,8 @@ pub(crate) use cost_docs;
 /// [`BUDGET`] for an endpoint's rate limit table.
 pub(crate) fn limits() -> Limits<'static> {
     Limits::from(BUDGET).unit(" MB").note(concat!(
-        "These limits are **shared by all analytics endpoints, `GET /v1/matches/metadata` and \
-         `POST /v1/graphql`**. ",
+        "These limits are **shared by all analytics endpoints, `GET /v1/players/rank/distribution`, \
+         `GET /v1/matches/metadata` and `POST /v1/graphql`**. ",
         cost_docs!()
     ))
 }
