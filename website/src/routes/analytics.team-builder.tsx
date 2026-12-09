@@ -23,8 +23,6 @@ import { EmptyState } from "~/components/patterns/states/EmptyState";
 import { ErrorState } from "~/components/patterns/states/ErrorState";
 import { combineQueryStates } from "~/components/patterns/states/QueryRenderer";
 import { Button } from "~/components/ui/button";
-import { Grid } from "~/components/ui/grid";
-import { Stack } from "~/components/ui/stack";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
 import { useDraft, DRAFT_URL_UPDATES } from "~/hooks/useDraft";
 import { useModeState } from "~/hooks/useModeState";
@@ -462,31 +460,33 @@ function TeamBuilderPage() {
                 />
               )}
 
-              <Stack>
-                <Grid columns={{ base: 1, lg: 2 }}>
-                  <NextPickPanel
-                    gameMode={gameMode}
-                    recommendations={recommendations}
-                    swaps={rankedSwaps}
-                    hasOpenSlot={{ ally: nextOpenSlot("ally") !== null, enemy: nextOpenSlot("enemy") !== null }}
-                    loading={isPending}
-                    onPick={(side, heroId) => {
-                      const slot = nextOpenSlot(side);
-                      if (slot !== null) setSlot(side, slot, heroId);
-                    }}
-                    onApplySwap={(side, swap) => setSlot(side, swap.slot, swap.in)}
-                  />
+              {/* Equal-height columns: each panel is its own grid item, so the three stay level
+                  however tall their contents run. Three across only from 2xl — each needs ~340px for
+                  a hero column plus three numeric ones, and the sidebar takes 256px off the viewport. */}
+              <div className="grid gap-3 lg:grid-cols-2 2xl:auto-rows-fr 2xl:grid-cols-3">
+                <NextPickPanel
+                  gameMode={gameMode}
+                  recommendations={recommendations}
+                  swaps={rankedSwaps}
+                  hasOpenSlot={{ ally: nextOpenSlot("ally") !== null, enemy: nextOpenSlot("enemy") !== null }}
+                  loading={isPending}
+                  onPick={(side, heroId) => {
+                    const slot = nextOpenSlot(side);
+                    if (slot !== null) setSlot(side, slot, heroId);
+                  }}
+                  onApplySwap={(side, swap) => setSlot(side, swap.slot, swap.in)}
+                />
 
-                  <PairsPanel
-                    allyPairs={analysis.allyPairs}
-                    enemyPairs={analysis.enemyPairs}
-                    index={index}
-                    loading={isPending}
-                    onOpen={setPairDetail}
-                  />
-                </Grid>
+                <PairsPanel
+                  allyPairs={analysis.allyPairs}
+                  enemyPairs={analysis.enemyPairs}
+                  index={index}
+                  loading={isPending}
+                  onOpen={setPairDetail}
+                />
+
                 <CounterMatrix analysis={analysis} index={index} loading={isPending} />
-              </Stack>
+              </div>
             </>
           )}
         </>
