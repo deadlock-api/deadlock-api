@@ -9,19 +9,12 @@ import { NoValue } from "~/components/ui/no-value";
 import { Separator } from "~/components/ui/separator";
 import { TooltipTarget } from "~/components/ui/tooltip";
 import { type MatchupCell, mean, type StatsIndex } from "~/lib/team-builder/analysis";
-import {
-  compactNumber,
-  deltaClass,
-  formatCount,
-  formatPoints,
-  formatRate,
-  heatBackground,
-} from "~/lib/team-builder/format";
+import { compactNumber, deltaClass, formatCount, formatPoints, heatBackground } from "~/lib/team-builder/format";
 import { cn } from "~/lib/utils";
 import { heroesQueryOptions } from "~/queries/asset-queries";
 
 import { Points } from "./Points";
-import { HeroTooltip, StatTooltip } from "./StatTooltip";
+import { HeroTooltip, MatchupTooltip, StatTooltip } from "./StatTooltip";
 
 /** `matrix` is the full draft grid; `duel` is the four-cell lane close-up in a third-width card. */
 const VARIANTS = {
@@ -117,22 +110,7 @@ function GridCell({
     cellClass,
   );
   return (
-    <StatTooltip
-      trigger="toggle"
-      // A name element rather than a string: the card renders on hover, so a full grid of cells
-      // does not each hold a hero-asset subscription just to label a tooltip nobody opened.
-      title={
-        <span className="flex gap-1">
-          <HeroName heroId={cell.hero} /> vs. <HeroName heroId={cell.enemy} />
-        </span>
-      }
-      rows={[
-        { label: "Win rate in this matchup", value: formatRate(cell.winRate) },
-        { label: "Own baseline", value: formatRate(index.heroWinRate(cell.hero)) },
-        { label: "Edge", value: formatPoints(cell.edge), className: deltaClass(cell.edge) },
-        { label: "Matches", value: formatCount(cell.matches) },
-      ]}
-    >
+    <MatchupTooltip cell={cell} index={index}>
       <HeatCell color={heatFill(cell.edge, scale)} label={label} title="" className={className} {...navigation}>
         <span>{gridPoints(cell.edge)}</span>
         {/* A phone-width matrix has no room for a readable count under the edge; the card (a tap opens it) and the
@@ -143,7 +121,7 @@ function GridCell({
           </span>
         )}
       </HeatCell>
-    </StatTooltip>
+    </MatchupTooltip>
   );
 }
 

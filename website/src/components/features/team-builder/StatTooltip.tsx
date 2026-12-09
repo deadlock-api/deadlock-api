@@ -1,7 +1,7 @@
 import { HeroImage } from "~/components/domain/assets/HeroImage";
 import { HeroName } from "~/components/domain/assets/HeroName";
 import { Tooltip, TooltipHeader, TooltipStat, TooltipStats, TooltipTarget } from "~/components/ui/tooltip";
-import type { StatsIndex } from "~/lib/team-builder/analysis";
+import type { MatchupCell, StatsIndex } from "~/lib/team-builder/analysis";
 import { deltaClass, formatCount, formatPoints, formatRate } from "~/lib/team-builder/format";
 
 export interface TooltipRow {
@@ -45,6 +45,35 @@ export function StatTooltip({
     >
       {children}
     </Tooltip>
+  );
+}
+
+export function MatchupTooltip({
+  cell,
+  index,
+  children,
+}: {
+  cell: MatchupCell;
+  index: StatsIndex;
+  children: React.ReactNode;
+}) {
+  return (
+    <StatTooltip
+      trigger="toggle"
+      title={
+        <span className="flex gap-1">
+          <HeroName heroId={cell.hero} /> vs. <HeroName heroId={cell.enemy} />
+        </span>
+      }
+      rows={[
+        { label: "Win rate in this matchup", value: formatRate(cell.winRate) },
+        { label: "Own baseline", value: formatRate(index.heroWinRate(cell.hero)) },
+        { label: "Edge", value: formatPoints(cell.edge), className: deltaClass(cell.edge) },
+        { label: "Matches", value: formatCount(cell.matches) },
+      ]}
+    >
+      {children}
+    </StatTooltip>
   );
 }
 
