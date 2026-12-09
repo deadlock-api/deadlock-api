@@ -49,11 +49,6 @@ impl RosterStatsQuery<'_> {
     /// `won` is the queried account's own result, so `wins` counts the matches the account won:
     /// against an enemy that is the enemy losing, with a mate it is winning together.
     pub(super) fn build(&self) -> String {
-        let id = self.side.id_column();
-        let array = self.side.array_column();
-        let log_comment = self.side.log_comment();
-        // The roster table only contains Ranked/Unranked matches, so no match_mode filter is
-        // needed.
         let mut filters = vec![
             format!("account_id = {}", self.account_id),
             GameMode::sql_filter(self.game_mode),
@@ -63,7 +58,14 @@ impl RosterStatsQuery<'_> {
         // the other filters would run after reading every column. Duplicate versions of a row
         // never differ in the filtered columns (checked 2026-10-04), so filtering before FINAL
         // keeps the same rows.
-        let prewhere_clause = filters.join(" AND ");
+        let prewhere_clause = format!("PREWHERE {}", filters.join(" AND "));
+        self.aggregate("player_match_roster FINAL", &prewhere_clause)
+    }
+
+    pub(super) fn aggregate(&self, source: &str, prewhere_clause: &str) -> String {
+        let id = self.side.id_column();
+        let array = self.side.array_column();
+        let log_comment = self.side.log_comment();
         // The other player's id comes from the ARRAY JOIN, so its filter stays in WHERE.
         let where_clause = self.other_ids.map_or_else(String::new, |ids| {
             format!("WHERE {id} IN ({})", id_list(ids))
@@ -83,9 +85,9 @@ impl RosterStatsQuery<'_> {
         countIf(won) as wins,
         count() as matches_played,
         groupArray(match_id) as matches
-    FROM player_match_roster FINAL
+    FROM {source}
     ARRAY JOIN {array} AS {id}
-    PREWHERE {prewhere_clause}
+    {prewhere_clause}
     {where_clause}
     GROUP BY {id}
     {having_clause}
