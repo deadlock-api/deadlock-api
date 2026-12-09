@@ -18,19 +18,19 @@ use crate::services::protected_accounts::{ensure_not_protected, protected_accoun
 use crate::services::rate_limiter::{DOCUMENTED_DEFAULT, describe};
 use crate::utils::match_modes::{GameMode, MatchMode};
 use crate::utils::parse::comma_separated_deserialize_option;
-use crate::utils::sql::{DURATION_COLUMN, cached_ch_query, impl_match_info};
+use crate::utils::sql::{cached_ch_query, impl_match_info};
 use crate::utils::types::AccountIdQuery;
 
 #[derive(Debug, Clone, Deserialize, IntoParams, Eq, PartialEq, Hash, Default)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(super) struct MateStatsQuery {
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Comma-separated match modes. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`, `new_player_placement` (alias `calibration`). **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -81,45 +81,17 @@ pub struct MateStats {
 
 fn build_query(account_id: u32, query: &MateStatsQuery, friend_ids: Option<&[u32]>) -> String {
     // The same-party filter restricts mates to the account's Steam friends.
-    let roster = RosterStatsQuery {
+    RosterStatsQuery {
         side: RosterSide::Mate,
         account_id,
-        game_mode: query.game_mode,
+        game_mode: query.game_mode.as_deref(),
+        match_mode: query.match_mode.as_deref(),
         match_info: query.match_info(),
         min_matches_played: query.min_matches_played,
         max_matches_played: query.max_matches_played,
         other_ids: friend_ids,
-    };
-    let match_modes = query.match_mode.as_deref();
-    if MatchMode::is_agg_servable(match_modes) && MatchMode::agg_sql_filter(match_modes).is_none() {
-        return roster.build();
     }
-
-    // The stored roster has no match_mode column and only covers ranked and unranked.
-    // Find the account's matches first so match_player can use its match_id sorting key.
-    let mut filters = vec![
-        format!("account_id = {account_id}"),
-        GameMode::sql_filter(query.game_mode),
-        MatchMode::sql_filter(match_modes),
-    ];
-    filters.extend(roster.match_info.predicates("", DURATION_COLUMN));
-    let filters = filters.join(" AND ");
-    let source = format!(
-        "(
-        SELECT match_id, any(winning_team = team) AS won,
-               groupArray(account_id) AS team_ids,
-               arrayFilter(id -> id != {account_id}, team_ids) AS mate_ids
-        FROM match_player FINAL
-        PREWHERE match_id IN (
-            SELECT match_id FROM player_match_stats FINAL
-            PREWHERE {filters}
-        )
-        WHERE team IN ('Team0', 'Team1')
-        GROUP BY match_id, team
-        HAVING has(team_ids, {account_id})
-    )"
-    );
-    roster.aggregate(&source, "")
+    .build()
 }
 
 cached_ch_query! {
@@ -224,18 +196,21 @@ mod tests {
 
     #[test]
     fn match_mode_query_filters_the_matches_before_counting_mates() {
-        let uri = "/7/mate-stats?match_mode=ranked,calibration&min_duration_s=600"
+        let uri = "/7/mate-stats?match_mode=ranked,calibration&game_mode=normal,street_brawl&min_duration_s=600"
             .parse()
             .unwrap();
         let Query(query) = Query::<MateStatsQuery>::try_from_uri(&uri).unwrap();
         let sql = build_query(7, &query, Some(&[1, 2]));
         assert!(sql.contains("match_mode IN ('Ranked', 'NewPlayerPlacement')"));
+        assert!(sql.contains("game_mode IN (1, 4)"));
         assert!(sql.contains("duration_s >= 600"));
         assert!(sql.contains("WHERE mate_id IN (1, 2)"));
 
         let uri = "/7/mate-stats?match_mode=ranked,unranked".parse().unwrap();
         let Query(query) = Query::<MateStatsQuery>::try_from_uri(&uri).unwrap();
-        assert!(build_query(7, &query, None).contains("FROM player_match_roster FINAL"));
+        let sql = build_query(7, &query, None);
+        assert!(sql.contains("FROM player_match_roster FINAL"));
+        assert!(sql.contains("game_mode = 1"));
     }
 }
 

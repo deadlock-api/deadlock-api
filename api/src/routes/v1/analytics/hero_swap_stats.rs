@@ -11,7 +11,7 @@ use utoipa::{IntoParams, ToSchema};
 use super::common_filters::{BucketQuery, round_demo_timestamps};
 use crate::context::AppState;
 use crate::error::APIResult;
-use crate::utils::match_modes::MatchMode;
+use crate::utils::match_modes::{GameMode, MatchMode};
 use crate::utils::parse::{comma_separated_deserialize_option, default_last_month_timestamp};
 
 use crate::utils::sql::{cached_ch_query, impl_match_info};
@@ -19,6 +19,13 @@ use crate::utils::sql::{cached_ch_query, impl_match_info};
 #[derive(Debug, Clone, Deserialize, IntoParams, Eq, PartialEq, Hash, Default)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(super) struct HeroSwapStatsQuery {
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    #[serde(
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
+    )]
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -80,6 +87,7 @@ pub struct HeroSwapStats {
 fn build_query(query: &HeroSwapStatsQuery) -> String {
     let info_filters = query.match_info().build();
     let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
+    let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
     let bucket_expr = query.bucket.base_expr();
     // A pre-game hero of 0 (or NULL) is unknown: the demo did not carry it, for whole matches at
     // a time. Those players count in neither the numerator nor the denominator. The filter is in
@@ -112,7 +120,7 @@ fn build_query(query: &HeroSwapStatsQuery) -> String {
                {bucket_expr} AS bucket
         FROM match_player
         PREWHERE assumeNotNull(pregame_hero_id) > 0
-          AND {match_mode_filter} AND game_mode = 1 {info_filters}
+          AND {match_mode_filter} AND {game_mode_filter} {info_filters}
         LIMIT 1 BY match_id, account_id
     )
     ARRAY JOIN arrayDistinct([hero_id, pregame_hero_id]) AS h

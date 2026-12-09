@@ -158,10 +158,10 @@ pub(super) struct BulkMatchMetadataQuery {
     #[serde(default)]
     include_player_damage_matrix: bool,
     // Parameters that influence what data is included in the response (WHERE)
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. Omit or pass empty string for no filter.
-    #[serde(default, deserialize_with = "GameMode::deserialize_option")]
-    #[param(inline)]
-    game_mode: Option<GameMode>,
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. Omit or pass empty string for no filter.
+    #[serde(default, deserialize_with = "GameMode::deserialize_list")]
+    #[param(value_type = Option<String>)]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -677,7 +677,7 @@ fn build_query(
     let match_filters = |prefix: &str| {
         let mut filters = vec![
             MatchMode::sql_filter_with_prefix(query.match_mode.as_deref(), prefix),
-            GameMode::sql_filter_with_prefix(query.game_mode, prefix),
+            GameMode::sql_filter_with_prefix(query.game_mode.as_deref(), prefix),
         ];
         filters.extend(match_info_filters.predicates(prefix, DURATION_COLUMN));
         if let Some(match_ids) = query.match_ids.as_deref()
@@ -980,7 +980,7 @@ pub(super) async fn bulk_metadata(
 ) -> APIResult<impl IntoResponse> {
     let slot = clickhouse_budget::acquire_slot(&rate_limit_key)?;
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;
@@ -1180,7 +1180,7 @@ mod proptests {
     #[test]
     fn start_time_order_bounds_start_time_by_the_newest_match_ids() {
         let sql = start_time_ordered(BulkMatchMetadataQuery {
-            game_mode: Some(GameMode::Normal),
+            game_mode: Some(vec![GameMode::Normal]),
             order_direction: SortDirectionAsc::Desc,
             limit: 1000,
             ..BulkMatchMetadataQuery::default()
@@ -1571,7 +1571,7 @@ mod proptests {
                 include_info: true,
                 include_player_info: true,
                 include_player_items: true,
-                game_mode: Some(GameMode::Normal),
+                game_mode: Some(vec![GameMode::Normal]),
                 min_unix_timestamp: Some(1_780_256_805),
                 max_unix_timestamp: Some(1_780_270_000),
                 min_average_badge: Some(101),

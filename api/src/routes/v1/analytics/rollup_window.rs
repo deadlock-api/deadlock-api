@@ -80,7 +80,7 @@ pub(super) struct RollupFilters {
 impl RollupFilters {
     /// The game mode, match mode and badge filters, the ones every rollup grain has.
     pub(super) fn new(
-        game_mode: Option<GameMode>,
+        game_mode: Option<&[GameMode]>,
         match_mode: Option<&[MatchMode]>,
         min_average_badge: Option<u8>,
         max_average_badge: Option<u8>,

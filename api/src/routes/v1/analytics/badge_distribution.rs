@@ -22,13 +22,13 @@ use crate::utils::sql::{
 #[derive(Debug, Clone, Deserialize, IntoParams, Eq, PartialEq, Hash)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(crate) struct BadgeDistributionQuery {
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -114,7 +114,7 @@ fn build_query(query: &BadgeDistributionQuery) -> String {
         .predicates(),
     );
     let filters = join_filters(&info_filters);
-    let game_mode_filter = GameMode::sql_filter(query.game_mode);
+    let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
     let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
     let player_badge = rank_badge_sql(
         "assumeNotNull(argMax(player_rank_final_flat_progress, match_id))",

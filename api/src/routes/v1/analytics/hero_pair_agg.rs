@@ -210,7 +210,7 @@ pub(super) enum Pairs {
 #[derive(Clone, Copy)]
 pub(super) struct PairRequest<'a> {
     pub(super) pairs: Pairs,
-    pub(super) game_mode: Option<GameMode>,
+    pub(super) game_mode: Option<&'a [GameMode]>,
     pub(super) match_mode: Option<&'a [MatchMode]>,
     pub(super) min_unix_timestamp: Option<i64>,
     pub(super) max_unix_timestamp: Option<i64>,
@@ -277,7 +277,7 @@ mod tests {
     fn requests_read_their_kind_of_pairs() {
         let request = PairRequest {
             pairs: Pairs::Enemies,
-            game_mode: Some(GameMode::Normal),
+            game_mode: Some(&[GameMode::Normal]),
             match_mode: None,
             // 2026-10-05 14:00 UTC, open-ended.
             min_unix_timestamp: Some(1_791_208_800),

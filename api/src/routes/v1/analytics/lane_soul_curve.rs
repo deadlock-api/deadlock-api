@@ -46,13 +46,13 @@ const fn default_min_time_s() -> Option<u32> {
 #[derive(Debug, Clone, Deserialize, IntoParams, Eq, PartialEq, Hash, Default)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(super) struct LaneSoulCurveQuery {
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -372,7 +372,7 @@ fn scan_filters(
     required_heroes: &[u32],
 ) -> String {
     LaneScanFilters {
-        game_mode: query.game_mode,
+        game_mode: query.game_mode.as_deref(),
         match_mode: query.match_mode.as_deref(),
         info: query.match_info(),
         assigned_lanes: query.assigned_lanes.as_deref(),
@@ -479,7 +479,7 @@ fn build_table_query(query: &LaneSoulCurveQuery, stats: &LaneStats) -> Option<St
     let table_filters = format!(
         "{}{}",
         LaneTableFilters {
-            game_mode: query.game_mode,
+            game_mode: query.game_mode.as_deref(),
             match_mode: query.match_mode.as_deref(),
             info: query.match_info(),
             assigned_lanes: query.assigned_lanes.as_deref(),
@@ -733,7 +733,7 @@ pub(super) async fn lane_soul_curve(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;

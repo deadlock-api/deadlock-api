@@ -411,7 +411,7 @@ pub(super) fn stat_array(
 
 /// The predicate every pass over `match_player` scans a lane query with.
 pub(super) struct LaneScanFilters<'a> {
-    pub game_mode: Option<GameMode>,
+    pub game_mode: Option<&'a [GameMode]>,
     pub match_mode: Option<&'a [MatchMode]>,
     pub info: MatchInfoFilters,
     pub assigned_lanes: Option<&'a [u32]>,
@@ -456,7 +456,7 @@ impl LaneScanFilters<'_> {
 /// The predicate a `lane_matchups` read (migration 51) is scanned with. The table only holds lanes
 /// that were two a side, so the team and lane checks of [`LaneScanFilters`] are built in.
 pub(super) struct LaneTableFilters<'a> {
-    pub game_mode: Option<GameMode>,
+    pub game_mode: Option<&'a [GameMode]>,
     pub match_mode: Option<&'a [MatchMode]>,
     pub info: MatchInfoFilters,
     pub assigned_lanes: Option<&'a [u32]>,

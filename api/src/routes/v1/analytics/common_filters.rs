@@ -322,7 +322,7 @@ fn badge_filters(
 #[derive(Default)]
 pub(super) struct MatchScope<'a> {
     pub match_mode: Option<&'a [MatchMode]>,
-    pub game_mode: Option<GameMode>,
+    pub game_mode: Option<&'a [GameMode]>,
     pub info: MatchInfoFilters,
     pub pool: MatchPoolFilters,
 }
@@ -330,7 +330,7 @@ pub(super) struct MatchScope<'a> {
 impl<'a> MatchScope<'a> {
     pub(super) fn new(
         match_mode: Option<&'a [MatchMode]>,
-        game_mode: Option<GameMode>,
+        game_mode: Option<&'a [GameMode]>,
         info: MatchInfoFilters,
     ) -> Self {
         Self {

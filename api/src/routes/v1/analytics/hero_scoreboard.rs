@@ -30,13 +30,13 @@ pub(super) struct HeroScoreboardQuery {
     #[serde(default)]
     #[param(inline)]
     sort_direction: SortDirectionDesc,
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -104,7 +104,7 @@ fn build_query(query: &HeroScoreboardQuery) -> String {
     let mut player_filters = vec![
         MatchScope::new(
             query.match_mode.as_deref(),
-            query.game_mode,
+            query.game_mode.as_deref(),
             query.match_info(),
         )
         .sql(),
@@ -185,7 +185,7 @@ pub(super) async fn hero_scoreboard(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;

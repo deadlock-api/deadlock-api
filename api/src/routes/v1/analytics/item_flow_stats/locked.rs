@@ -46,7 +46,7 @@ fn locked_ids(query: &ItemFlowStatsQuery) -> Vec<u32> {
 /// Whether `query` is served by [`build_locked_query`]: normal mode, a hero filter (the
 /// projection path, see [`super::upgrades_source`]) and at least [`MIN_LOCKS`] locks.
 pub(super) fn applies(query: &ItemFlowStatsQuery) -> bool {
-    let is_brawl = query.game_mode == Some(GameMode::StreetBrawl);
+    let is_brawl = query.game_mode.as_deref() == Some(&[GameMode::StreetBrawl]);
     !is_brawl && !reads_base_upgrades(query, is_brawl) && locked_ids(query).len() >= MIN_LOCKS
 }
 
@@ -272,7 +272,7 @@ mod tests {
 
     fn locked(locks: u32) -> ItemFlowStatsQuery {
         ItemFlowStatsQuery {
-            game_mode: Some(GameMode::Normal),
+            game_mode: Some(vec![GameMode::Normal]),
             hero_ids: Some(vec![15]),
             min_unix_timestamp: Some(1_792_746_000),
             locked_item_ids: Some((1..=locks).collect()),
@@ -291,7 +291,7 @@ mod tests {
             ..locked(3)
         }));
         assert!(!applies(&ItemFlowStatsQuery {
-            game_mode: Some(GameMode::StreetBrawl),
+            game_mode: Some(vec![GameMode::StreetBrawl]),
             ..locked(3)
         }));
     }

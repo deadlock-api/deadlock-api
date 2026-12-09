@@ -153,13 +153,13 @@ pub(crate) struct PlayerPerformanceCurveQuery {
     #[param(minimum = 0, maximum = 100, default = 10)]
     #[serde(default = "default_resolution")]
     pub(super) resolution: Option<u8>,
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    pub(super) game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    pub(super) game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -502,7 +502,7 @@ fn player_filters(query: &PlayerPerformanceCurveQuery) -> String {
         player_filter_inputs,
         &MatchScope::new(
             query.match_mode.as_deref(),
-            query.game_mode,
+            query.game_mode.as_deref(),
             query.match_info(),
         ),
     ));
@@ -564,7 +564,7 @@ fn build_query(query: &PlayerPerformanceCurveQuery) -> String {
         })
         .to_string();
 
-    let game_mode_filter = GameMode::sql_filter(query.game_mode);
+    let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
     let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
     // Cumulative permanent buff pickups at each stats tick, counted before the ARRAY JOIN so
     // only one UInt32 per tick is replicated (not the pickup-time array). Rows without pickup
@@ -714,7 +714,7 @@ pub(crate) async fn player_performance_curve(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;

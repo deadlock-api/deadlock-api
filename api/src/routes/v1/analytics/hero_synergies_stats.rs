@@ -26,13 +26,13 @@ use crate::utils::sql::{
 #[derive(Debug, Clone, Deserialize, IntoParams, Eq, PartialEq, Hash, Default)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(super) struct HeroSynergyStatsQuery {
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -157,7 +157,7 @@ fn build_query(query: &HeroSynergyStatsQuery) -> String {
     // so filtering before FINAL keeps the same rows.
     let mut prewhere_filters = vec![
         MatchMode::sql_filter(query.match_mode.as_deref()),
-        GameMode::sql_filter(query.game_mode),
+        GameMode::sql_filter(query.game_mode.as_deref()),
     ];
     prewhere_filters.extend(query.match_info().predicates("", DURATION_COLUMN));
     let prewhere_clause = prewhere_filters.join(" AND ");
@@ -261,7 +261,7 @@ fn build_mv_query(query: &HeroSynergyStatsQuery) -> Option<String> {
     }
     let source = pair_source(&PairRequest {
         pairs: Pairs::Allies,
-        game_mode: query.game_mode,
+        game_mode: query.game_mode.as_deref(),
         match_mode: query.match_mode.as_deref(),
         min_unix_timestamp: query.min_unix_timestamp,
         max_unix_timestamp: query.max_unix_timestamp,
@@ -343,7 +343,7 @@ pub(super) async fn hero_synergies_stats(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;

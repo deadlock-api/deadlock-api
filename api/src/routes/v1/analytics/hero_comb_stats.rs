@@ -42,13 +42,13 @@ fn hero_id_mask(hero_ids: &[u32]) -> String {
 #[derive(Debug, Clone, Deserialize, IntoParams, Default)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(crate) struct HeroCombStatsQuery {
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -163,10 +163,12 @@ impl AddAssign<&Self> for HeroCombStats {
     reason = "one linear query builder reads clearer than split helpers"
 )]
 fn build_query(query: &HeroCombStatsQuery) -> String {
-    let team_size = if query.game_mode == Some(GameMode::StreetBrawl) {
-        4
-    } else {
-        6
+    let team_size = match query.game_mode.as_deref() {
+        Some([GameMode::StreetBrawl]) => "4",
+        Some(modes) if modes.contains(&GameMode::StreetBrawl) => {
+            "if(any(game_mode) = 'StreetBrawl', 4, 6)"
+        }
+        _ => "6",
     };
     let player_filters = join_filters(
         &PlayerFilters {
@@ -226,7 +228,7 @@ fn build_query(query: &HeroCombStatsQuery) -> String {
     let having_clause = having_clause(&having_filters);
     let scope_filters = MatchScope::new(
         query.match_mode.as_deref(),
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.match_info(),
     )
     .sql();
@@ -384,7 +386,7 @@ pub(crate) async fn hero_comb_stats(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;

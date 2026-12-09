@@ -11,7 +11,7 @@ use utoipa::{IntoParams, ToSchema};
 use super::common_filters::{BucketQuery, round_demo_timestamps};
 use crate::context::AppState;
 use crate::error::APIResult;
-use crate::utils::match_modes::MatchMode;
+use crate::utils::match_modes::{GameMode, MatchMode};
 use crate::utils::parse::{comma_separated_deserialize_option, default_last_month_timestamp};
 
 use crate::utils::sql::{cached_ch_query, impl_match_info};
@@ -19,6 +19,13 @@ use crate::utils::sql::{cached_ch_query, impl_match_info};
 #[derive(Debug, Clone, Deserialize, IntoParams, Eq, PartialEq, Hash, Default)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(super) struct HeroBanStatsQuery {
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    #[serde(
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
+    )]
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -76,6 +83,7 @@ pub struct HeroBanStats {
 fn build_query(query: &HeroBanStatsQuery) -> String {
     let info_filters = query.match_info().build();
     let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
+    let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
     let bucket_expr = query.bucket.base_expr();
     format!(
         "
@@ -89,7 +97,7 @@ fn build_query(query: &HeroBanStatsQuery) -> String {
             SELECT any(banned_hero_ids) AS banned, any({bucket_expr}) AS bucket
             FROM match_player
             WHERE notEmpty(banned_hero_ids)
-              AND {match_mode_filter} AND game_mode = 1 {info_filters}
+              AND {match_mode_filter} AND {game_mode_filter} {info_filters}
             GROUP BY match_id
         )
     )

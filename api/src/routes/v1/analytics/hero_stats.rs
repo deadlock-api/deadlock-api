@@ -126,13 +126,13 @@ pub(crate) struct HeroStatsQuery {
     #[serde(default)]
     #[param(inline)]
     bucket: HeroStatsBucket,
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -173,9 +173,9 @@ pub(crate) struct HeroStatsQuery {
     min_hero_matches: Option<u64>,
     /// Filter players based on the number of matches they have played with a specific hero within the filtered time range (all durations, even with a duration filter).
     max_hero_matches: Option<u64>,
-    /// Filter players based on the number of matches they have played with a specific hero in their entire history, counting only matches of the selected `game_mode`. The counts are refreshed every 30 minutes.
+    /// Filter players based on the number of matches they have played with a specific hero in their entire history, counting matches across the selected game modes. The counts are refreshed every 30 minutes.
     min_hero_matches_total: Option<u64>,
-    /// Filter players based on the number of matches they have played with a specific hero in their entire history, counting only matches of the selected `game_mode`. The counts are refreshed every 30 minutes.
+    /// Filter players based on the number of matches they have played with a specific hero in their entire history, counting matches across the selected game modes. The counts are refreshed every 30 minutes.
     max_hero_matches_total: Option<u64>,
     /// Comma separated list of entire-history hero match counts, each the lower bound of a bucket that ends where the next one starts (the last one is open-ended), e.g. `1,25,100` for 1-24, 25-99 and 100+ matches. Groups each player's matches by their entire-history match count on the hero (counted like `min_hero_matches_total`), and the `bucket` of each row is the lower bound of its bucket. Players below the first bound are left out. Only with `bucket=no_bucket`, at most 10 bounds.
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -708,7 +708,7 @@ fn build_mv_query(query: &HeroStatsQuery) -> Option<String> {
     let split = DaySplit::new(query.min_unix_timestamp, query.max_unix_timestamp)?;
 
     let mut filters = RollupFilters::new(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.match_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
@@ -891,8 +891,9 @@ fn build_item_query(query: &HeroStatsQuery) -> Option<String> {
         None => None,
     };
     let outer = format!("hero_id, {bucket_expr}, day");
-    let mut item_filters =
-        RollupFilters::new(query.game_mode, query.match_mode.as_deref(), None, None);
+    let game_mode = query.game_mode.as_deref();
+    let match_mode = query.match_mode.as_deref();
+    let mut item_filters = RollupFilters::new(game_mode, match_mode, None, None);
     item_filters.rollup.push(format!("item_id = {item_id}"));
     item_filters
         .base
@@ -937,8 +938,7 @@ fn build_item_query(query: &HeroStatsQuery) -> Option<String> {
         GROUP BY hero_id, bucket, day"
         )
     } else {
-        let mut all_filters =
-            RollupFilters::new(query.game_mode, query.match_mode.as_deref(), None, None);
+        let mut all_filters = RollupFilters::new(game_mode, match_mode, None, None);
         push_duration_filters(
             &mut all_filters,
             DURATION_STEP_S,
@@ -1057,7 +1057,7 @@ fn build_query(query: &HeroStatsQuery) -> String {
     let bucket = query.bucket_expr();
     let scope = MatchScope::new(
         query.match_mode.as_deref(),
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.match_info(),
     );
     let game_mode_filter = scope.game_mode_sql();
@@ -1176,16 +1176,24 @@ fn build_query(query: &HeroStatsQuery) -> String {
         } else {
             ""
         };
-        // Experience counts in the selected game mode only, so Street Brawl or bot games don't
-        // lift a player into a higher bucket of the normal-mode stats. Without a game mode
-        // (`game_mode=`), the modes add up.
-        let counts = if query.game_mode.is_some() {
+        // The count table has one row per mode. Sum the selected modes before applying
+        // the experience filter or joining the count onto the window's matches.
+        let counts = if matches!(query.game_mode.as_deref(), Some([_])) {
             format!(
                 "player_hero_match_counts\n            WHERE {game_mode_filter} AND {matches_filter}"
             )
         } else {
+            let mode_where = if query
+                .game_mode
+                .as_ref()
+                .is_some_and(|modes| !modes.is_empty())
+            {
+                format!(" WHERE {game_mode_filter}")
+            } else {
+                String::new()
+            };
             format!(
-                "(SELECT account_id, hero_id, toUInt32(sum(matches)) AS matches FROM player_hero_match_counts GROUP BY account_id, hero_id)\n            WHERE {matches_filter}"
+                "(SELECT account_id, hero_id, toUInt32(sum(matches)) AS matches FROM player_hero_match_counts{mode_where} GROUP BY account_id, hero_id)\n            WHERE {matches_filter}"
             )
         };
         ctes.push(format!(
@@ -1363,7 +1371,7 @@ pub(crate) async fn hero_stats(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;
@@ -1557,7 +1565,7 @@ mod tests {
             min_unix_timestamp: Some(min),
             max_unix_timestamp: Some(max),
             bucket: HeroStatsBucket::StartTimeDay,
-            game_mode: Some(GameMode::Normal),
+            game_mode: Some(vec![GameMode::Normal]),
             min_average_badge: Some(50),
             ..Default::default()
         })
@@ -1635,7 +1643,7 @@ mod tests {
         let sql = build_query(&HeroStatsQuery {
             min_unix_timestamp: Some(1_786_147_200),
             max_hero_matches_total: Some(24),
-            game_mode: Some(GameMode::Normal),
+            game_mode: Some(vec![GameMode::Normal]),
             ..Default::default()
         });
         assert_valid_sql(&sql);
@@ -1650,12 +1658,25 @@ mod tests {
     }
 
     #[test]
+    fn entire_history_filter_sums_only_selected_modes() {
+        let sql = build_query(&HeroStatsQuery {
+            max_hero_matches_total: Some(24),
+            game_mode: Some(vec![GameMode::Normal, GameMode::StreetBrawl]),
+            ..Default::default()
+        });
+        assert_valid_sql(&sql);
+        assert!(sql.contains(
+            "FROM player_hero_match_counts WHERE game_mode IN (1, 4) GROUP BY account_id, hero_id)\n            WHERE matches > 24"
+        ));
+    }
+
+    #[test]
     fn entire_history_buckets_join_one_window_read() {
         let query = HeroStatsQuery {
             min_unix_timestamp: Some(1_786_147_200),
             min_average_badge: Some(91),
             hero_matches_total_buckets: Some(vec![100, 25, 1, 25]),
-            game_mode: Some(GameMode::Normal),
+            game_mode: Some(vec![GameMode::Normal]),
             ..Default::default()
         };
         assert!(build_mv_query(&query).is_none());

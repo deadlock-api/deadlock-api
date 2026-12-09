@@ -63,13 +63,13 @@ pub(crate) struct PlayerStatsMetricsQuery {
         proptest(strategy = "crate::utils::proptest_utils::arb_small_u32_list()")
     )]
     hero_ids: Option<Vec<u32>>,
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -506,7 +506,7 @@ fn player_filters(query: &PlayerStatsMetricsQuery) -> (String, &'static str) {
             player_filter_inputs,
             &MatchScope::new(
                 query.match_mode.as_deref(),
-                query.game_mode,
+                query.game_mode.as_deref(),
                 query.match_info(),
             ),
         )
@@ -531,7 +531,7 @@ fn build_query(query: &PlayerStatsMetricsQuery) -> String {
         .filter(|metric| metric.alias_of().is_none())
         .map(|metric| metric_select(*metric, query.include_buff_metrics))
         .join(",\n");
-    let game_mode_filter = GameMode::sql_filter(query.game_mode);
+    let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
     let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
     // `duration_s` is denormalized onto every player row and is constant within
     // a match, so the per-match duration can be read directly off each row.
@@ -703,7 +703,7 @@ pub(crate) async fn player_stats_metrics(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;
@@ -856,7 +856,7 @@ mod tests {
         let sql = build_query(&PlayerStatsMetricsQuery {
             hero_ids: Some(vec![15]),
             account_ids: Some(vec![42]),
-            game_mode: Some(GameMode::Normal),
+            game_mode: Some(vec![GameMode::Normal]),
             min_unix_timestamp: Some(1_700_000_000),
             ..Default::default()
         });

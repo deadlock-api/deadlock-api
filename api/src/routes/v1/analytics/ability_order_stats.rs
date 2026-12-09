@@ -28,13 +28,13 @@ fn default_min_matches() -> Option<u32> {
 pub(super) struct AbilityOrderStatsQuery {
     /// See more: <https://api.deadlock-api.com/v1/assets/heroes>
     hero_id: u32,
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -182,7 +182,7 @@ pub struct AnalyticsAbilityMaxFirstStats {
 fn where_clause(query: &AbilityOrderStatsQuery) -> String {
     let scope = MatchScope::new(
         query.match_mode.as_deref(),
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.match_info(),
     );
     #[expect(deprecated, reason = "reads the deprecated legacy query parameters")]
@@ -250,14 +250,24 @@ const STREET_BRAWL_BLOCKS: &str = "arrayFold(
 ).3";
 
 /// The player's upgrade order `full_order`, with street brawl's blocks sorted.
-fn upgrade_order(query: &AbilityOrderStatsQuery) -> String {
-    if query.game_mode == Some(GameMode::StreetBrawl) {
-        format!(
-            "arraySort((x, b, i) -> (b, x, i), full_order, {STREET_BRAWL_BLOCKS}, arrayEnumerate(full_order))"
-        )
-    } else {
-        "full_order".to_owned()
+fn order_for_mode(query: &AbilityOrderStatsQuery, brawl: &str, standard: &str) -> String {
+    match query.game_mode.as_deref() {
+        Some([GameMode::StreetBrawl]) => brawl.to_owned(),
+        Some(modes) if modes.contains(&GameMode::StreetBrawl) => {
+            format!("if(game_mode = 'StreetBrawl', {brawl}, {standard})")
+        }
+        _ => standard.to_owned(),
     }
+}
+
+fn upgrade_order(query: &AbilityOrderStatsQuery) -> String {
+    order_for_mode(
+        query,
+        &format!(
+            "arraySort((x, b, i) -> (b, x, i), full_order, {STREET_BRAWL_BLOCKS}, arrayEnumerate(full_order))"
+        ),
+        "full_order",
+    )
 }
 
 /// Aggregates the players per order first (few distinct orders), then fans each order out into its prefixes, so
@@ -268,12 +278,18 @@ fn upgrade_order(query: &AbilityOrderStatsQuery) -> String {
 fn build_tree_query(query: &AbilityOrderStatsQuery) -> String {
     let where_clause = where_clause(query);
     let upgrade_order = upgrade_order(query);
-    let upgrade_time_sums = if query.game_mode == Some(GameMode::StreetBrawl) {
-        format!(
+    let upgrade_time_sums = order_for_mode(
+        query,
+        &format!(
             "arraySort((t, x, b, i) -> (b, x, i), time_sums, full_order, {STREET_BRAWL_BLOCKS}, arrayEnumerate(full_order))"
-        )
+        ),
+        "time_sums",
+    );
+    let game_mode_column = if matches!(query.game_mode.as_deref(), Some(modes) if modes.len() > 1 && modes.contains(&GameMode::StreetBrawl))
+    {
+        ", game_mode"
     } else {
-        "time_sums".to_owned()
+        ""
     };
     format!(
         "
@@ -294,7 +310,7 @@ fn build_tree_query(query: &AbilityOrderStatsQuery) -> String {
             order_wins, order_losses, order_players, order_kills, order_deaths, order_assists
         FROM (
             SELECT
-                abilities AS full_order,
+                abilities AS full_order{game_mode_column},
                 sumForEach(arrayResize(arrayFilter(
                     (t, x) -> dictHas('default.ability_items_dict', toUInt64(x)),
                     items.game_time_s,
@@ -308,7 +324,7 @@ fn build_tree_query(query: &AbilityOrderStatsQuery) -> String {
                 sum(assists) AS order_assists
             FROM match_player
             WHERE {where_clause}
-            GROUP BY full_order
+            GROUP BY full_order{game_mode_column}
         )
     )
     ARRAY JOIN arrayEnumerate(upgrade_order) AS depth
@@ -387,7 +403,7 @@ async fn get_ability_order_stats(
 
 async fn validate_query(state: &AppState, query: &mut AbilityOrderStatsQuery) -> APIResult<()> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;

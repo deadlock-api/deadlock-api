@@ -275,7 +275,7 @@ fn summed_and_output() -> (String, String) {
 /// Same output columns as the base query.
 pub(super) fn build_agg_query(query: &PlayerPerformanceCurveQuery, plan: &AggPlan) -> String {
     let resolution = query.resolution.unwrap_or(10);
-    let game_mode_filter = GameMode::sql_filter(query.game_mode);
+    let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
     let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
 
     let (summed, output) = summed_and_output();
@@ -358,7 +358,7 @@ fn edge_parts(
     resolution: u8,
     hero_filter: &str,
 ) -> Vec<String> {
-    let game_mode_filter = GameMode::sql_filter(query.game_mode);
+    let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
     let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
     let mut parts = Vec::with_capacity(plan.edges.len());
     let (edge_time, edge_position, edge_filter) = if resolution == 0 {

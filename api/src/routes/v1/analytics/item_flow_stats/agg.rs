@@ -83,7 +83,7 @@ impl Stages {
         match self {
             Self::Normal => normal(),
             Self::Brawl => ItemFlowStatsQuery {
-                game_mode: Some(GameMode::StreetBrawl),
+                game_mode: Some(vec![GameMode::StreetBrawl]),
                 phase_count: Some(BRAWL_PHASE_COUNT),
                 ..Default::default()
             },
@@ -510,7 +510,7 @@ pub(crate) fn agg_select_body(agg: Agg, since_clause: &str, slice: Slice) -> Str
 /// The request every rollup row is built for: normal mode, no filters.
 fn normal() -> ItemFlowStatsQuery {
     ItemFlowStatsQuery {
-        game_mode: Some(GameMode::Normal),
+        game_mode: Some(vec![GameMode::Normal]),
         ..Default::default()
     }
 }
@@ -545,7 +545,7 @@ fn scope(
     }
     match query.include_item_ids.as_deref() {
         None | Some([]) => {
-            (query.game_mode == Some(GameMode::Normal)).then_some((Scope::All, None))
+            (query.game_mode.as_deref() == Some(&[GameMode::Normal])).then_some((Scope::All, None))
         }
         Some(&[id]) => {
             let badge_filtered =
@@ -553,9 +553,9 @@ fn scope(
             if badge_filtered || !upgrades.is_some_and(|upgrades| upgrades.contains(&id)) {
                 return None;
             }
-            let stages = match query.game_mode {
-                Some(GameMode::Normal) => Stages::Normal,
-                Some(GameMode::StreetBrawl) if brawl_phase_count(query) == BRAWL_PHASE_COUNT => {
+            let stages = match query.game_mode.as_deref() {
+                Some([GameMode::Normal]) => Stages::Normal,
+                Some([GameMode::StreetBrawl]) if brawl_phase_count(query) == BRAWL_PHASE_COUNT => {
                     Stages::Brawl
                 }
                 _ => return None,
@@ -583,7 +583,7 @@ pub(super) fn sources(
     let (scope, include) = scope(query, upgrades)?;
     let split = DaySplit::new(query.min_unix_timestamp, query.max_unix_timestamp)?;
     let mut filters = RollupFilters::new(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.match_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
@@ -712,7 +712,7 @@ mod tests {
         }
 
         let brawl = ItemFlowStatsQuery {
-            game_mode: Some(GameMode::StreetBrawl),
+            game_mode: Some(vec![GameMode::StreetBrawl]),
             phase_count: Some(BRAWL_PHASE_COUNT),
             ..query.clone()
         };
@@ -821,7 +821,7 @@ mod tests {
         assert!(
             sources(
                 &ItemFlowStatsQuery {
-                    game_mode: Some(GameMode::StreetBrawl),
+                    game_mode: Some(vec![GameMode::StreetBrawl]),
                     min_average_badge: None,
                     ..query.clone()
                 },

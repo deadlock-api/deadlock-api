@@ -137,25 +137,35 @@ impl GameMode {
         Some(Self::Normal)
     }
 
-    /// Returns a SQL filter clause for `game_mode`.
-    /// If a specific game mode is provided, returns `game_mode = {value}`.
-    /// If None, no filter is applied.
-    pub fn sql_filter(game_mode: Option<Self>) -> String {
-        Self::sql_filter_with_prefix(game_mode, "")
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "serde default fn must return the field type"
+    )]
+    pub(crate) fn default_list() -> Option<Vec<Self>> {
+        Some(vec![Self::Normal])
+    }
+
+    /// Returns a SQL predicate for the selected game modes.
+    pub(crate) fn sql_filter(game_modes: Option<&[Self]>) -> String {
+        Self::sql_filter_with_prefix(game_modes, "")
     }
 
     /// Same as [`Self::sql_filter`] but qualifies the column reference with the given
     /// prefix (e.g. `"mp."`).
-    pub fn sql_filter_with_prefix(game_mode: Option<Self>, prefix: &str) -> String {
-        game_mode.map_or_else(
-            || "1=1".to_owned(),
-            |mode| format!("{prefix}game_mode = {}", mode as i32),
-        )
+    pub(crate) fn sql_filter_with_prefix(game_modes: Option<&[Self]>, prefix: &str) -> String {
+        match game_modes {
+            Some([mode]) => format!("{prefix}game_mode = {}", *mode as i32),
+            Some(modes) if !modes.is_empty() => format!(
+                "{prefix}game_mode IN ({})",
+                modes.iter().map(|mode| *mode as i32).join(", ")
+            ),
+            _ => "1=1".to_owned(),
+        }
     }
 
-    /// Deserializes an `Option<GameMode>` from a query parameter.
+    /// Deserializes comma-separated game modes from a query parameter.
     /// An empty string or missing value deserializes as `None` (no filter).
-    pub fn deserialize_option<'de, D>(deserializer: D) -> Result<Option<Self>, D::Error>
+    pub(crate) fn deserialize_list<'de, D>(deserializer: D) -> Result<Option<Vec<Self>>, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -163,7 +173,15 @@ impl GameMode {
         let s = Option::<String>::deserialize(deserializer)?;
         match s.as_deref() {
             None | Some("" | "null") => Ok(None),
-            Some(v) => Self::deserialize(v.into_deserializer()).map(Some),
+            Some(v) => {
+                let mut modes = v
+                    .split(',')
+                    .map(|mode| Self::deserialize(mode.trim().into_deserializer()))
+                    .collect::<Result<Vec<_>, D::Error>>()?;
+                modes.sort_unstable_by_key(|mode| *mode as i32);
+                modes.dedup();
+                Ok(Some(modes))
+            }
         }
     }
 }
@@ -171,11 +189,11 @@ impl GameMode {
 /// Street brawl matches carry no average badge, so a badge filter on them can only ever match
 /// nothing; reject the combination instead of returning an empty result.
 pub(crate) fn reject_brawl_badge_filter(
-    game_mode: Option<GameMode>,
+    game_modes: Option<&[GameMode]>,
     min_average_badge: Option<u8>,
     max_average_badge: Option<u8>,
 ) -> crate::error::APIResult<()> {
-    if game_mode == Some(GameMode::StreetBrawl)
+    if game_modes == Some(&[GameMode::StreetBrawl])
         && (min_average_badge.is_some() || max_average_badge.is_some())
     {
         return Err(crate::error::APIError::status_msg(

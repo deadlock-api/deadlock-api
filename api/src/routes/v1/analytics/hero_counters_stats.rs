@@ -24,13 +24,13 @@ use crate::utils::sql::{cached_ch_query, having_clause, impl_match_info};
 #[derive(Debug, Clone, Deserialize, IntoParams, Eq, PartialEq, Hash, Default)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(super) struct HeroCounterStatsQuery {
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -149,7 +149,7 @@ pub struct HeroCounterStats {
 /// The match-level filters both sides apply as PREWHERE.
 fn match_filters(query: &HeroCounterStatsQuery) -> String {
     let info_filters = query.match_info().build();
-    let game_mode_filter = GameMode::sql_filter(query.game_mode);
+    let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
     let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
     // Applied as PREWHERE: under FINAL, ClickHouse only moves sorting-key conditions there itself.
     // Duplicate (match_id, account_id) versions never differ in these match-level columns, so
@@ -173,7 +173,7 @@ fn match_filters(query: &HeroCounterStatsQuery) -> String {
             account_filters,
             &MatchScope::new(
                 query.match_mode.as_deref(),
-                query.game_mode,
+                query.game_mode.as_deref(),
                 query.match_info(),
             ),
         ) {
@@ -313,7 +313,7 @@ fn build_mv_query(query: &HeroCounterStatsQuery) -> Option<String> {
     }
     let source = pair_source(&PairRequest {
         pairs: Pairs::Enemies,
-        game_mode: query.game_mode,
+        game_mode: query.game_mode.as_deref(),
         match_mode: query.match_mode.as_deref(),
         min_unix_timestamp: query.min_unix_timestamp,
         max_unix_timestamp: query.max_unix_timestamp,
@@ -395,7 +395,7 @@ pub(super) async fn hero_counters_stats(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;

@@ -20,7 +20,7 @@ use super::common_filters::{
 };
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
-use crate::utils::match_modes::MatchMode;
+use crate::utils::match_modes::{GameMode, MatchMode};
 use crate::utils::parse::{
     MIN_DEMO_PLAYER_TIMESTAMP, comma_separated_deserialize_option, default_last_month_timestamp,
 };
@@ -125,6 +125,13 @@ pub(super) struct HeroBuildStatsPath {
 #[derive(Debug, Clone, Deserialize, IntoParams, Eq, PartialEq, Hash, Default)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(super) struct HeroBuildStatsQuery {
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    #[serde(
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
+    )]
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -350,6 +357,7 @@ fn multi_hero_violation(query: &HeroBuildStatsQuery, now: i64) -> Option<&'stati
 fn build_query(heroes: Heroes<'_>, query: &HeroBuildStatsQuery) -> String {
     let info_filters = query.match_info().build_with_prefix("mp.");
     let match_mode_filter = MatchMode::sql_filter_with_prefix(query.match_mode.as_deref(), "mp.");
+    let game_mode_filter = GameMode::sql_filter_with_prefix(query.game_mode.as_deref(), "mp.");
     let mut player_filters: Vec<String> = heroes.filter().into_iter().collect();
     #[expect(deprecated, reason = "reads the deprecated legacy query parameters")]
     if let Some(account_id) = query.account_id {
@@ -387,7 +395,7 @@ fn build_query(heroes: Heroes<'_>, query: &HeroBuildStatsQuery) -> String {
         uniq(mp.account_id) AS players,
         {performance}
     FROM match_player mp
-    WHERE {match_mode_filter} AND mp.game_mode = 1
+    WHERE {match_mode_filter} AND {game_mode_filter}
       AND mp.demo_processed = 1 AND mp.hero_build_id IS NOT NULL
       {info_filters} {player_filters}
     GROUP BY hero_id, hero_build_id, bucket

@@ -48,13 +48,13 @@ pub(super) struct ItemPermutationStatsQuery {
     #[serde(default)]
     #[param(minimum = 1)]
     max_matches: Option<u32>,
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -172,7 +172,7 @@ fn build_query(query: &ItemPermutationStatsQuery) -> String {
     );
     let scope_filters = MatchScope::new(
         query.match_mode.as_deref(),
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.match_info(),
     )
     .sql();
@@ -267,8 +267,12 @@ fn intersect_query(
     // skip indexes.
     let mut match_info = query.match_info();
     match_info.min_unix_timestamp = match_info.min_unix_timestamp.filter(|&v| v > 0);
-    let scope_filters =
-        MatchScope::new(query.match_mode.as_deref(), query.game_mode, match_info).sql();
+    let scope_filters = MatchScope::new(
+        query.match_mode.as_deref(),
+        query.game_mode.as_deref(),
+        match_info,
+    )
+    .sql();
     let owned_filter = format!(
         " AND hasAll(arrayFilter((x, u) -> {}, items.item_id, items.upgrade_info), {items_list})",
         not_corrupted_sql("u")
@@ -469,7 +473,7 @@ fn build_pairs_mv_query(query: &ItemPermutationStatsQuery) -> Option<String> {
     }
     let split = DaySplit::new(query.min_unix_timestamp, query.max_unix_timestamp)?;
     let filters = RollupFilters::new(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.match_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
@@ -591,7 +595,7 @@ pub(super) async fn item_permutation_stats(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;
@@ -736,7 +740,7 @@ mod tests {
     #[test]
     fn hero_less_pairs_read_the_pair_rollup() {
         let mv = build_pairs_mv_query(&ItemPermutationStatsQuery {
-            game_mode: Some(GameMode::Normal),
+            game_mode: Some(vec![GameMode::Normal]),
             min_unix_timestamp: Some(last_week()),
             min_matches: Some(20),
             ..Default::default()
@@ -753,7 +757,7 @@ mod tests {
 
         let comb_2 = build_pairs_mv_query(&ItemPermutationStatsQuery {
             comb_size: Some(2),
-            game_mode: Some(GameMode::Normal),
+            game_mode: Some(vec![GameMode::Normal]),
             min_unix_timestamp: Some(last_week()),
             min_matches: Some(20),
             ..Default::default()

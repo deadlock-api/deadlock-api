@@ -43,18 +43,18 @@ pub(super) struct ItemFlowStatsQuery {
     #[serde(default = "default_phase_interval_s")]
     #[param(minimum = 1, default = 600)]
     phase_interval_s: Option<u32>,
-    /// Number of columns for `street_brawl` (rounds). Ignored for `normal`, which has fixed time
-    /// phases. **Default:** 4.
+    /// Number of round columns when filtering to `street_brawl` alone. Other selections use
+    /// fixed time phases so purchases from different modes share the same columns. **Default:** 4.
     #[serde(default = "default_phase_count")]
     #[param(minimum = 2, maximum = 12, default = 4)]
     phase_count: Option<u8>,
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -422,7 +422,7 @@ fn query_parts(query: &ItemFlowStatsQuery) -> QueryParts {
     }
     .build();
     // In street brawl, stages are rounds (variable per match) rather than fixed time phases.
-    let is_brawl = query.game_mode == Some(GameMode::StreetBrawl);
+    let is_brawl = query.game_mode.as_deref() == Some(&[GameMode::StreetBrawl]);
     let base_filter_vec = PlayerFilters {
         include_item_ids: query.include_item_ids.as_deref(),
         exclude_item_ids: query.exclude_item_ids.as_deref(),
@@ -526,7 +526,7 @@ fn query_parts(query: &ItemFlowStatsQuery) -> QueryParts {
     };
     let scope = MatchScope::new(
         query.match_mode.as_deref(),
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.match_info(),
     );
     let prewhere = format!("{}{}", scope.sql(), join_filters(&scalar_filter_vec));
@@ -823,13 +823,13 @@ fn nodes_from_cells(
     // Net worth resets each round in street brawl, so net-worth-at-buy is not a meaningful
     // "ahead-ness" measure there — fall back to the raw win rate for the adjusted field.
     let (adjusted_win_rate_expr, with_head, source) =
-        if query.game_mode == Some(GameMode::StreetBrawl) && brawl_by_pos {
+        if query.game_mode.as_deref() == Some(&[GameMode::StreetBrawl]) && brawl_by_pos {
             (
                 "sum(cwins) / sum(cm)",
                 format!("{UPGRADE_IDS_WITH}, "),
                 "(SELECT * EXCEPT pos, toUInt32(u_ids[pos]) AS item_id FROM cells)",
             )
-        } else if query.game_mode == Some(GameMode::StreetBrawl) {
+        } else if query.game_mode.as_deref() == Some(&[GameMode::StreetBrawl]) {
             ("sum(cwins) / sum(cm)", String::new(), "cells")
         } else {
             (
@@ -1239,7 +1239,7 @@ pub(super) async fn item_flow_stats(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;
@@ -1325,7 +1325,7 @@ mod tests {
     #[test]
     fn brawl_rounds_come_from_scalar_round_ends() {
         let query = ItemFlowStatsQuery {
-            game_mode: Some(GameMode::StreetBrawl),
+            game_mode: Some(vec![GameMode::StreetBrawl]),
             phase_count: Some(6),
             locked_item_ids: Some(vec![7]),
             locked_columns: Some(vec![2]),
@@ -1348,7 +1348,7 @@ mod tests {
     #[test]
     fn brawl_round_ends_count_the_buy_phases_between_rounds() {
         let query = ItemFlowStatsQuery {
-            game_mode: Some(GameMode::StreetBrawl),
+            game_mode: Some(vec![GameMode::StreetBrawl]),
             phase_count: Some(6),
             ..Default::default()
         };
@@ -1379,7 +1379,7 @@ mod tests {
     fn totals_name_each_lock_once() {
         let locks = 25;
         let query = ItemFlowStatsQuery {
-            game_mode: Some(GameMode::Normal),
+            game_mode: Some(vec![GameMode::Normal]),
             hero_ids: Some(vec![15]),
             locked_item_ids: Some((1..=locks).collect()),
             locked_columns: Some((0..locks).map(|i| i % 4).collect()),

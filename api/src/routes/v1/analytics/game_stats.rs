@@ -28,13 +28,13 @@ pub(crate) struct GameStatsQuery {
     #[serde(default)]
     #[param(inline)]
     bucket: GameStatsBucket,
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -349,13 +349,13 @@ fn build_query(query: &GameStatsQuery) -> String {
         player_filter_inputs,
         &MatchScope::new(
             query.match_mode.as_deref(),
-            query.game_mode,
+            query.game_mode.as_deref(),
             query.match_info(),
         ),
     ));
     let player_filters = join_filters(&player_filters);
     let bucket = query.bucket.base_expr();
-    let game_mode_filter = GameMode::sql_filter(query.game_mode);
+    let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
     let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
     let averages =
         AVERAGES
@@ -566,7 +566,7 @@ fn build_mv_query(query: &GameStatsQuery) -> Option<String> {
     }
     let split = DaySplit::new(query.min_unix_timestamp, query.max_unix_timestamp)?;
     let filters = RollupFilters::new(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.match_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
@@ -639,7 +639,7 @@ pub(crate) async fn game_stats(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;
@@ -730,7 +730,7 @@ mod tests {
                 bucket,
                 min_unix_timestamp: Some(1_790_121_600),
                 min_average_badge: Some(50),
-                game_mode: Some(GameMode::Normal),
+                game_mode: Some(vec![GameMode::Normal]),
                 ..Default::default()
             };
             let mv = build_mv_query(&query).expect("routes to the rollup");

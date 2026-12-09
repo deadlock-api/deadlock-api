@@ -254,13 +254,13 @@ pub(crate) struct ItemStatsQuery {
     #[serde(default)]
     #[param(inline)]
     bucket: BucketQuery,
-    /// Filter matches based on their game mode. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
+    /// Comma-separated game modes. Valid values: `normal`, `street_brawl`. **Default:** `normal`.
     #[serde(
-        default = "GameMode::default_option",
-        deserialize_with = "GameMode::deserialize_option"
+        default = "GameMode::default_list",
+        deserialize_with = "GameMode::deserialize_list"
     )]
-    #[param(inline, default = "normal")]
-    game_mode: Option<GameMode>,
+    #[param(value_type = Option<String>, default = "normal")]
+    game_mode: Option<Vec<GameMode>>,
     /// Filter matches based on the match mode. Valid values: `unranked`, `private_lobby`, `coop_bot`, `ranked`, `server_test`, `tutorial`, `hero_labs`. **Default:** `ranked,unranked`.
     #[param(value_type = Option<String>)]
     #[serde(default, deserialize_with = "comma_separated_deserialize_option")]
@@ -804,7 +804,12 @@ fn build_bucket_mv_query(query: &ItemStatsQuery) -> Option<String> {
     let split = DaySplit::new(query.min_unix_timestamp, query.max_unix_timestamp)?;
 
     // Badge filters were declined above: the grain has no badge.
-    let filters = RollupFilters::new(query.game_mode, query.match_mode.as_deref(), None, None);
+    let filters = RollupFilters::new(
+        query.game_mode.as_deref(),
+        query.match_mode.as_deref(),
+        None,
+        None,
+    );
     let source = rollup.source(
         &split,
         &filters,
@@ -869,7 +874,7 @@ fn build_mv_query(query: &ItemStatsQuery) -> Option<String> {
     let split = DaySplit::new(query.min_unix_timestamp, query.max_unix_timestamp)?;
 
     let mut filters = RollupFilters::new(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.match_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
@@ -1047,7 +1052,12 @@ fn build_cohort_mv_query(query: &ItemStatsQuery) -> Option<String> {
     let split = DaySplit::new(query.min_unix_timestamp, query.max_unix_timestamp)?;
 
     // Badge filters were declined above: the cohort grain has no badge.
-    let mut filters = RollupFilters::new(query.game_mode, query.match_mode.as_deref(), None, None);
+    let mut filters = RollupFilters::new(
+        query.game_mode.as_deref(),
+        query.match_mode.as_deref(),
+        None,
+        None,
+    );
     filters
         .rollup
         .push(format!("cohort_item_id = {cohort_item_id}"));
@@ -1134,7 +1144,7 @@ fn build_enemy_mv_query(query: &ItemStatsQuery) -> Option<String> {
     let split = DaySplit::new(query.min_unix_timestamp, query.max_unix_timestamp)?;
 
     let mut filters = RollupFilters::new(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.match_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
@@ -1354,7 +1364,7 @@ fn build_query(query: &ItemStatsQuery) -> String {
     };
     let scope = MatchScope::new(
         query.match_mode.as_deref(),
-        query.game_mode,
+        query.game_mode.as_deref(),
         MatchInfoFilters {
             min_unix_timestamp,
             min_match_id,
@@ -1872,12 +1882,12 @@ pub(crate) async fn item_stats(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     reject_brawl_badge_filter(
-        query.game_mode,
+        query.game_mode.as_deref(),
         query.min_average_badge,
         query.max_average_badge,
     )?;
     validate_item_order(query.item_order.as_deref())?;
-    if query.filters_enhanced() && query.game_mode != Some(GameMode::StreetBrawl) {
+    if query.filters_enhanced() && query.game_mode.as_deref() != Some(&[GameMode::StreetBrawl]) {
         return Err(APIError::status_msg(
             StatusCode::BAD_REQUEST,
             "enhanced_items=exclude/only requires game_mode=street_brawl",
@@ -2873,7 +2883,7 @@ mod tests {
                 let has_hero = hero_ids.is_some();
                 let query = ItemStatsQuery {
                     hero_ids,
-                    game_mode: Some(GameMode::StreetBrawl),
+                    game_mode: Some(vec![GameMode::StreetBrawl]),
                     enhanced_items: filter,
                     ..Default::default()
                 };
@@ -2901,7 +2911,7 @@ mod tests {
     #[test]
     fn enhanced_items_combine_with_corrupted_items() {
         let sql = build_query(&ItemStatsQuery {
-            game_mode: Some(GameMode::StreetBrawl),
+            game_mode: Some(vec![GameMode::StreetBrawl]),
             corrupted_items: Some(CorruptedItemsFilter::Only),
             enhanced_items: EnhancedItemsFilter::Exclude,
             ..Default::default()
@@ -2918,7 +2928,7 @@ mod tests {
     #[test]
     fn enhanced_items_before_the_bit_is_recorded_is_empty() {
         let query = |max_match_id| ItemStatsQuery {
-            game_mode: Some(GameMode::StreetBrawl),
+            game_mode: Some(vec![GameMode::StreetBrawl]),
             enhanced_items: EnhancedItemsFilter::Only,
             max_match_id,
             ..Default::default()
