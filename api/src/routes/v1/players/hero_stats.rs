@@ -11,8 +11,9 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
+use crate::services::clickhouse_budget;
 use crate::services::protected_accounts::{ensure_not_protected, without_protected};
-use crate::services::rate_limiter::{DOCUMENTED_DEFAULT, describe};
+use crate::services::rate_limiter::describe;
 use crate::utils::match_modes::{GameMode, MatchMode, reject_brawl_badge_filter};
 use crate::utils::parse::comma_separated_deserialize_option;
 use crate::utils::types::AccountIdQuery;
@@ -314,6 +315,7 @@ async fn get_hero_stats(
     responses(
         (status = OK, description = "Hero Stats", body = [HeroStats]),
         (status = BAD_REQUEST, description = "Provided parameters are invalid."),
+        (status = TOO_MANY_REQUESTS, description = "ClickHouse read budget exhausted or too many requests in flight."),
         (status = INTERNAL_SERVER_ERROR, description = "Failed to fetch hero stats")
     ),
     tags = ["Players"],
@@ -323,7 +325,7 @@ async fn get_hero_stats(
 This endpoint returns statistics for each hero played by a given player account.
 
     ",
-        DOCUMENTED_DEFAULT,
+        clickhouse_budget::limits(),
     )
 )]
 pub(super) async fn player_hero_stats(

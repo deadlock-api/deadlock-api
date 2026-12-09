@@ -15,10 +15,13 @@ use utoipa::{IntoParams, ToSchema};
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
 use crate::routes::v1::commands::variables::{ResolverContext, Variable, VariableCategory};
+use crate::services::clickhouse_budget;
 use crate::services::leaderboard::types::LeaderboardRegion;
 use crate::services::protected_accounts::ensure_not_protected;
 use crate::services::rate_limiter::extractor::RateLimitKey;
-use crate::services::rate_limiter::{DOCUMENTED_DEFAULT, Quota, RateLimit, Scope, describe};
+use crate::services::rate_limiter::{
+    DOCUMENTED_DEFAULT, Limits, Quota, RateLimit, Scope, describe,
+};
 
 const RATE_LIMIT: RateLimit = RateLimit::new(
     "command",
@@ -27,6 +30,15 @@ const RATE_LIMIT: RateLimit = RateLimit::new(
         Quota::new(Scope::Global, 300, Duration::from_mins(1)),
     ],
 );
+
+fn rate_limits() -> Limits<'static> {
+    Limits::from([("Requests", RATE_LIMIT.quotas)])
+        .and("ClickHouse reads", clickhouse_budget::BUDGET, " MB")
+        .note(concat!(
+            "Both command resolvers share the request quota and use the ClickHouse read budget. ",
+            clickhouse_budget::cost_docs!(),
+        ))
+}
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 struct VariableDescription {
@@ -128,6 +140,7 @@ pub(super) struct CommandResolveQuery {
     responses(
         (status = OK, body = String),
         (status = BAD_REQUEST, description = "Provided parameters are invalid."),
+        (status = TOO_MANY_REQUESTS, description = "Request quota or ClickHouse read budget exhausted, or too many requests in flight."),
     ),
     tags = ["Commands"],
     summary = "Resolve Command",
@@ -136,7 +149,7 @@ pub(super) struct CommandResolveQuery {
     Resolves a command and returns the resolved command.
 
     ",
-        RATE_LIMIT,
+        rate_limits(),
     )
 )]
 pub(super) async fn command_resolve(
@@ -194,6 +207,7 @@ pub(super) struct VariablesResolveQuery {
     responses(
         (status = OK, body = HashMap<String, String>),
         (status = BAD_REQUEST, description = "Provided parameters are invalid."),
+        (status = TOO_MANY_REQUESTS, description = "Request quota or ClickHouse read budget exhausted, or too many requests in flight."),
     ),
     tags = ["Commands"],
     summary = "Resolve Variables",
@@ -202,7 +216,7 @@ pub(super) struct VariablesResolveQuery {
 Resolves variables and returns a map of variable name to resolved value.
 
     ",
-        RATE_LIMIT,
+        rate_limits(),
     )
 )]
 pub(super) async fn variables_resolve(

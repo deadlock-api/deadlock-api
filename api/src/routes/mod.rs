@@ -25,10 +25,6 @@ pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
         // Aliases outside their families' routers, so each takes its family's cache policy
         // instead of the global 2-minute default.
         .route(
-            "/v1/players/{account_id}/hero-stats",
-            get(players::hero_stats::hero_stats_single).layer(players::CACHE_CONTROL),
-        )
-        .route(
             "/v1/players/{account_id}/steam",
             get(players::steam::route::steam_single).layer(players::steam::CACHE_CONTROL),
         )

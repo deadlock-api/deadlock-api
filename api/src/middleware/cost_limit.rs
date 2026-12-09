@@ -1,4 +1,5 @@
 use axum::extract::{Request, State};
+use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 
@@ -31,5 +32,9 @@ pub(crate) async fn clickhouse_cost(
         clickhouse_budget::Endpoint::Analytics,
     )
     .await;
+    // Keep the rejection headers of routes that also enforce a request quota.
+    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        return response;
+    }
     (status.map(RateLimitHeaders), response).into_response()
 }

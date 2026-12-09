@@ -34,7 +34,6 @@ pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(match_history::match_history))
         .routes(routes!(mate_stats::mate_stats))
         .routes(routes!(enemy_stats::enemy_stats))
-        .routes(routes!(hero_stats::player_hero_stats))
         .routes(routes!(ingest_status::ingest_status))
         .routes(routes!(rank::rank))
         .routes(routes!(rank::rank_batch))
@@ -42,7 +41,12 @@ pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(rank::rank_avg_image))
         .merge(
             OpenApiRouter::new()
+                .routes(routes!(hero_stats::player_hero_stats))
                 .routes(routes!(rank_distribution::rank_distribution))
+                .route(
+                    "/{account_id}/hero-stats",
+                    axum::routing::get(hero_stats::hero_stats_single),
+                )
                 .layer(from_fn_with_state(state.clone(), clickhouse_cost)),
         )
         .routes(routes!(region::region))

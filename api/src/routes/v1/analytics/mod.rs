@@ -50,8 +50,7 @@ Features scoreboards for both heroes and players.
 ")))]
 struct ApiDoc;
 
-/// An endpoint description followed by the limits all analytics endpoints share with bulk
-/// metadata and GraphQL.
+/// An endpoint description followed by the shared `ClickHouse` budget.
 fn describe(description: &str) -> String {
     rate_limiter::describe(description, clickhouse_budget::limits())
 }

@@ -3,12 +3,14 @@ mod variables;
 
 use core::time::Duration;
 
+use axum::middleware::from_fn_with_state;
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::context::AppState;
 use crate::middleware::cache::CacheControlLayer;
+use crate::middleware::cost_limit::clickhouse_cost;
 
 #[derive(OpenApi)]
 #[openapi(tags((name = "Commands", description = "
@@ -18,10 +20,11 @@ Includes endpoints to retrieve available variables, resolve specific variables o
 ")))]
 struct ApiDoc;
 
-pub(super) fn router() -> OpenApiRouter<AppState> {
+pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(route::command_resolve))
         .routes(routes!(route::variables_resolve))
+        .layer(from_fn_with_state(state.clone(), clickhouse_cost))
         .merge(
             OpenApiRouter::new()
                 .routes(routes!(route::widget_versions))

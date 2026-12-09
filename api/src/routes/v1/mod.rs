@@ -35,7 +35,7 @@ pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
         .nest("/analytics", analytics::router(state))
         .nest("/builds", builds::router())
         .nest("/patches", patches::router())
-        .nest("/commands", commands::router())
+        .nest("/commands", commands::router(state))
         .nest("/crosshair", crosshair::router())
         .nest("/info", info::router())
         .nest("/sql", sql::router())
