@@ -8,9 +8,10 @@ import { Button } from "~/components/ui/button";
 import { Heading, useNextHeadingLevel } from "~/components/ui/heading";
 import { Inline, Stack } from "~/components/ui/stack";
 import { Text } from "~/components/ui/text";
+import { downloadCsv } from "~/lib/download-csv";
 import { initDuckDb, readParquetExpr, runDuckDbQuery } from "~/lib/duckdb-client";
 
-import { deriveCsvFilename, downloadCsv, formatCell, toCsv } from "./utils";
+import { deriveCsvFilename, formatCell, toCsv } from "./utils";
 
 export function ParquetPreview({ urls }: { urls: string | string[] }) {
   const list = Array.isArray(urls) ? urls : [urls];

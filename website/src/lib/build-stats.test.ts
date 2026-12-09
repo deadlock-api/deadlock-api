@@ -33,6 +33,7 @@ const meta = (buildId: number, itemIds: number[]): BuildMeta => ({
   authorId: 1,
   version: 1,
   updatedAt: 0,
+  publishedAt: null,
   language: 0,
   tags: [],
   categories: [{ name: "", description: null, itemIds, notes: {} }],

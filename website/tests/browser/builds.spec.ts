@@ -1,3 +1,5 @@
+import { text } from "node:stream/consumers";
+
 import { expect, test } from "@playwright/test";
 
 import { upgrades } from "./fixtures";
@@ -10,13 +12,29 @@ const BUILDS = [
   { id: 502, name: "Bravo Build", matches: 200, wins: 90, items: [100, 101] },
   { id: 503, name: "Charlie Build", matches: 100, wins: 55, items: [101] },
 ];
+const HISTORY = [
+  { date: "2026-12-06", wins: 3, losses: 2, matches: 5, players: 2 },
+  { date: "2026-11-29", wins: 30, losses: 20, matches: 50, players: 18 },
+  { date: "2026-11-22", wins: 13, losses: 12, matches: 25, players: 12 },
+];
+const unix = (date: string) => Date.parse(date) / 1000;
 
 test.beforeEach(async ({ context }) => {
   await context.route("**/*", (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname === `/v1/analytics/hero-build-stats/${HERO_ID}`)
+    if (url.pathname === "/v1/analytics/hero-build-stats" && url.searchParams.get("hero_ids") === String(HERO_ID)) {
+      if (url.searchParams.get("bucket")?.startsWith("start_time_")) {
+        return route.fulfill({
+          json: HISTORY.map(({ date, ...row }) => ({
+            ...row,
+            hero_id: HERO_ID,
+            hero_build_id: Number(url.searchParams.get("hero_build_id")),
+            bucket: unix(date),
+          })),
+        });
+      }
       return route.fulfill({
-        json: BUILDS.map((build) => ({
+        json: (url.searchParams.has("bucket") ? [] : BUILDS).map((build) => ({
           hero_id: HERO_ID,
           hero_build_id: build.id,
           bucket: 0,
@@ -26,6 +44,7 @@ test.beforeEach(async ({ context }) => {
           players: build.matches,
         })),
       });
+    }
     if (url.pathname === "/v1/graphql" && route.request().postData()?.includes("hero_builds")) {
       // The page asks for every build under an alias `b<id>`.
       const ids = [...(route.request().postData() ?? "").matchAll(/b(\d+):/g)].map((match) => Number(match[1]));
@@ -42,6 +61,7 @@ test.beforeEach(async ({ context }) => {
                   author_account_id: 1000 + id,
                   version: 1,
                   last_updated_timestamp: 1_790_000_000,
+                  publish_timestamp: id === 502 ? unix("2026-10-12") : null,
                   language: 0,
                   details: {
                     mod_categories: [
@@ -69,7 +89,7 @@ test.beforeEach(async ({ context }) => {
 
 test("the arrow keys step through the build list after a click on any cell", async ({ page }) => {
   await page.goto(`/analytics/builds?hero=${HERO_ID}&date_range=_`);
-  const rows = page.getByRole("table", { name: "Builds by matches and win rate" }).locator("tbody > tr");
+  const rows = page.getByRole("table", { name: "Builds, overview columns" }).locator("tbody > tr");
   await expect(rows).toHaveCount(3);
   await expect(rows.first()).toContainText("Alpha Build");
 
@@ -84,9 +104,58 @@ test("the arrow keys step through the build list after a click on any cell", asy
   await expect(rows.first()).toHaveAttribute("data-state", "active");
 });
 
+test("the selected build has daily and weekly history and a CSV export", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-09T12:00:00Z"));
+  await page.goto(`/analytics/builds?hero=${HERO_ID}&build=502&date_range=_&min_duration_s=1200`);
+  const trigger = page.getByRole("button", { name: "Stats over time", exact: true });
+  const weeklyRequest = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get("bucket") === "start_time_week",
+  );
+  await trigger.click();
+  const weekly = new URL((await weeklyRequest).url()).searchParams;
+  expect(weekly.get("hero_build_id")).toBe("502");
+  expect(weekly.get("hero_ids")).toBe(String(HERO_ID));
+  expect(weekly.get("min_matches")).toBe("1");
+  expect(weekly.get("min_duration_s")).toBe("1200");
+  expect(weekly.get("min_unix_timestamp")).toBe(String(unix("2026-11-10")));
+
+  const dialog = page.getByRole("dialog", { name: "Bravo Build · Stats over time" });
+  await expect(dialog.getByText("80 matches")).toBeVisible();
+  const weeklyChart = dialog.getByRole("application", { name: "Win rate by week" });
+  await weeklyChart.focus();
+  await expect(dialog.getByText("Week of Nov 8, 2026")).toBeVisible();
+  for (let index = 0; index < 4; index += 1) {
+    await page.keyboard.press("ArrowRight");
+  }
+  await expect(dialog.getByText("Week of Dec 6, 2026")).toBeVisible();
+
+  const dailyRequest = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get("bucket") === "start_time_day",
+  );
+  await dialog.getByText("Daily", { exact: true }).click();
+  await dailyRequest;
+  await expect(dialog.getByRole("figure", { name: "Win rate by day" })).toBeVisible();
+
+  const publishedRequest = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get("min_unix_timestamp") === String(unix("2026-10-12")),
+  );
+  await dialog.getByText("Since published", { exact: true }).click();
+  await publishedRequest;
+  const downloadPromise = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Save data (CSV)" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("build-502-daily.csv");
+  const csv = await text(await download.createReadStream());
+  expect(csv).toContain("2026-11-29,50,30,20,18,0.6,");
+  expect(csv).toContain("2026-12-06,5,3,2,2,,,");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
 test("the item filter keeps the builds that list the item", async ({ page }) => {
   await page.goto(`/analytics/builds?hero=${HERO_ID}&date_range=_&with_items=${upgrades[0].id}`);
-  const rows = page.getByRole("table", { name: "Builds by matches and win rate" }).locator("tbody > tr");
+  const rows = page.getByRole("table", { name: "Builds, overview columns" }).locator("tbody > tr");
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText("Bravo Build");
 

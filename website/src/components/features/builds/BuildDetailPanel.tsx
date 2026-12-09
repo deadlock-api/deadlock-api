@@ -4,6 +4,7 @@ import { Gamepad2, Hammer } from "lucide-react";
 import { AbilityOrderGrid } from "~/components/domain/assets/AbilityOrderGrid";
 import { PlayerCell } from "~/components/domain/player/PlayerCell";
 import { useBuildItemUsage, useSkillOrder } from "~/components/features/builds/build-hooks";
+import { BuildHistoryDialog } from "~/components/features/builds/BuildHistoryDialog";
 import { BuildItemTile } from "~/components/features/builds/BuildItemTile";
 import { Panel, PanelHeader, PanelScrollArea, PanelSection } from "~/components/patterns/panel/Panel";
 import { EmptyState } from "~/components/patterns/states/EmptyState";
@@ -116,7 +117,15 @@ export function BuildDetailPanel({
             </span>
           </span>
         )}
-        <CopyGameCodeButton buildId={row.hero_build_id} disabled={!meta} className="ms-auto" />
+        <BuildHistoryDialog
+          key={`${heroId}:${row.hero_build_id}`}
+          heroId={heroId}
+          buildId={row.hero_build_id}
+          name={name}
+          publishedAt={meta?.publishedAt ?? null}
+          filters={purchaseFilters}
+        />
+        <CopyGameCodeButton buildId={row.hero_build_id} disabled={!meta} />
         <CopyButton
           text={String(row.hero_build_id)}
           variant="ghost"

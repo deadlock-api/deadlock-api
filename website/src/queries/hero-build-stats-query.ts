@@ -16,8 +16,8 @@ import { queryKeys } from "./query-keys";
 /** Hero build stats filters for one hero: the website always asks for a single hero. */
 export type HeroBuildStatsParams = Omit<AnalyticsApiHeroBuildStatsByHeroesRequest, "heroIds"> & { heroId: number };
 
-function heroBuildStats({ heroId, ...params }: HeroBuildStatsParams) {
-  return api.analytics_api.heroBuildStatsByHeroes({ ...params, heroIds: String(heroId) });
+function heroBuildStats({ heroId, ...params }: HeroBuildStatsParams, signal?: AbortSignal) {
+  return api.analytics_api.heroBuildStatsByHeroes({ ...params, heroIds: String(heroId) }, { signal });
 }
 
 export function heroBuildStatsQueryOptions(params: HeroBuildStatsParams) {
@@ -77,6 +77,34 @@ export function buildBucketsQueryOptions(
     queryFn: async (): Promise<{ bucket: number; wins: number; matches: number }[]> => {
       const response = await heroBuildStats({ ...params, bucket });
       return response.data.map(({ bucket, wins, matches }) => ({ bucket, wins, matches }));
+    },
+    staleTime: CACHE_DURATIONS.ONE_HOUR,
+  });
+}
+
+export function buildHistoryQueryOptions(
+  params: Pick<
+    HeroBuildStatsParams,
+    | "heroId"
+    | "matchMode"
+    | "minAverageBadge"
+    | "maxAverageBadge"
+    | "minDurationS"
+    | "maxDurationS"
+    | "minUnixTimestamp"
+  > & { heroBuildId: number },
+  interval: "daily" | "weekly",
+) {
+  const request = {
+    ...params,
+    bucket: interval === "weekly" ? ("start_time_week" as const) : ("start_time_day" as const),
+    minMatches: 1,
+  };
+  return queryOptions({
+    queryKey: queryKeys.analytics.heroBuildStats(request),
+    queryFn: async ({ signal }) => {
+      const { data } = await heroBuildStats(request, signal);
+      return data.map(({ bucket, matches, wins, losses, players }) => ({ bucket, matches, wins, losses, players }));
     },
     staleTime: CACHE_DURATIONS.ONE_HOUR,
   });
@@ -226,6 +254,7 @@ export function heroBuildMetaQueryOptions(heroId: number, buildIds: readonly num
           authorId: build.author_account_id,
           version: build.version,
           updatedAt: build.last_updated_timestamp,
+          publishedAt: build.publish_timestamp ?? null,
           language: build.language,
           // The game pads the list with zeros.
           tags: [...new Set((build.tags ?? []).filter((tag) => tag !== 0))],

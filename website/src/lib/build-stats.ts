@@ -27,6 +27,7 @@ export interface BuildMeta {
   version: number;
   /** Unix seconds. */
   updatedAt: number;
+  publishedAt: number | null;
   language: number;
   /** The author's tags: style tag ids (`/v1/assets/build-tags`) and the ids of the items and abilities it is about. */
   tags: number[];
