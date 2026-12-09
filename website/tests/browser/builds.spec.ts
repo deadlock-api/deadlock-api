@@ -24,13 +24,18 @@ test.beforeEach(async ({ context }) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/v1/analytics/hero-build-stats" && url.searchParams.get("hero_ids") === String(HERO_ID)) {
       if (url.searchParams.get("bucket")?.startsWith("start_time_")) {
+        const buildId = url.searchParams.get("hero_build_id");
+        const ids = buildId ? [Number(buildId)] : [501, 502];
+        const minMatches = Number(url.searchParams.get("min_matches"));
         return route.fulfill({
-          json: HISTORY.map(({ date, ...row }) => ({
-            ...row,
-            hero_id: HERO_ID,
-            hero_build_id: Number(url.searchParams.get("hero_build_id")),
-            bucket: unix(date),
-          })),
+          json: ids.flatMap((id) =>
+            HISTORY.filter((row) => row.matches >= minMatches).map(({ date, ...row }) => ({
+              ...row,
+              hero_id: HERO_ID,
+              hero_build_id: id,
+              bucket: unix(date),
+            })),
+          ),
         });
       }
       return route.fulfill({
@@ -98,20 +103,38 @@ test("the arrow keys step through the build list after a click on any cell", asy
   await expect(page).toHaveURL(/build=502/);
   await page.keyboard.press("ArrowDown");
   await expect(page).toHaveURL(/build=503/);
-  await expect(rows.nth(2).getByRole("button", { name: "Charlie Build" })).toBeFocused();
+  await expect(rows.nth(2).getByRole("button", { name: "Charlie Build", exact: true })).toBeFocused();
   await page.keyboard.press("Home");
   await expect(page).toHaveURL(/build=501/);
   await expect(rows.first()).toHaveAttribute("data-state", "active");
 });
 
-test("the selected build has daily and weekly history and a CSV export", async ({ page }) => {
+test("the inline trend opens that build’s daily and weekly history and CSV export", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-12-09T12:00:00Z"));
-  await page.goto(`/analytics/builds?hero=${HERO_ID}&build=502&date_range=_&min_duration_s=1200`);
-  const trigger = page.getByRole("button", { name: "Stats over time", exact: true });
-  const weeklyRequest = page.waitForRequest(
-    (request) => new URL(request.url()).searchParams.get("bucket") === "start_time_week",
-  );
+  const weeklyBatch = page.waitForRequest((request) => {
+    const params = new URL(request.url()).searchParams;
+    return params.get("bucket") === "start_time_week" && !params.has("hero_build_id");
+  });
+  await page.goto(`/analytics/builds?hero=${HERO_ID}&build=501&date_range=_&min_duration_s=1200`);
+  const batch = new URL((await weeklyBatch).url()).searchParams;
+  expect(batch.get("hero_ids")).toBe(String(HERO_ID));
+  expect(batch.get("min_matches")).toBe("10");
+  expect(batch.get("min_duration_s")).toBe("1200");
+  expect(batch.get("min_unix_timestamp")).toBe(String(unix("2026-11-10")));
+
+  const table = page.getByRole("table", { name: "Builds, overview columns" });
+  const trigger = table.getByRole("button", { name: "Win rate history for Bravo Build" });
+  await expect(trigger.locator("svg circle")).toHaveCount(2);
+  await expect(
+    table.getByRole("button", { name: "Win rate history for Alpha Build" }).locator("svg circle"),
+  ).toHaveCount(2);
+  await expect(table.getByRole("button", { name: "Win rate history for Charlie Build" })).toBeVisible();
+  const weeklyRequest = page.waitForRequest((request) => {
+    const params = new URL(request.url()).searchParams;
+    return params.get("bucket") === "start_time_week" && params.has("hero_build_id");
+  });
   await trigger.click();
+  await expect(page).toHaveURL(/build=501/);
   const weekly = new URL((await weeklyRequest).url()).searchParams;
   expect(weekly.get("hero_build_id")).toBe("502");
   expect(weekly.get("hero_ids")).toBe(String(HERO_ID));
@@ -121,6 +144,7 @@ test("the selected build has daily and weekly history and a CSV export", async (
 
   const dialog = page.getByRole("dialog", { name: "Bravo Build · Stats over time" });
   await expect(dialog.getByText("80 matches")).toBeVisible();
+  await page.mouse.move(0, 0);
   const weeklyChart = dialog.getByRole("application", { name: "Win rate by week" });
   await weeklyChart.focus();
   await expect(dialog.getByText("Week of Nov 8, 2026")).toBeVisible();
@@ -151,6 +175,12 @@ test("the selected build has daily and weekly history and a CSV export", async (
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fallback = table.getByRole("button", { name: "Win rate history for Charlie Build" });
+  await expect(fallback).toBeVisible();
+  await fallback.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Charlie Build · Stats over time" })).toBeVisible();
 });
 
 test("the item filter keeps the builds that list the item", async ({ page }) => {

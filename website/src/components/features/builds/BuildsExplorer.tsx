@@ -454,6 +454,7 @@ function BuildsExplorerView({
       >
         <BuildTable
           heroId={heroId}
+          filters={purchaseFilters}
           rows={rows}
           trends={trends}
           trendsPending={recentQuery.isPending}

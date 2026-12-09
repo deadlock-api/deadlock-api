@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ListOrdered } from "lucide-react";
+import { ChartNoAxesCombined, ListOrdered } from "lucide-react";
 import {
   parseAsArrayOf,
   parseAsInteger,
@@ -8,10 +8,12 @@ import {
   useQueryState,
   useQueryStates,
 } from "nuqs";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { ItemSelector } from "~/components/domain/selectors/ItemSelector";
+import { BuildHistoryDialog } from "~/components/features/builds/BuildHistoryDialog";
 import { BuildSummaryStats } from "~/components/features/builds/BuildSummaryStats";
+import { CHART_COLOR } from "~/components/patterns/charts/theme";
 import { ColumnFilter } from "~/components/patterns/data-table/ColumnFilter";
 import { SortableHeader } from "~/components/patterns/data-table/SortableHeader";
 import { TableEmptyRow } from "~/components/patterns/data-table/TableEmptyRow";
@@ -42,6 +44,7 @@ import { Tooltip, TooltipTarget } from "~/components/ui/tooltip";
 import { day } from "~/dayjs";
 import { useHeroById } from "~/hooks/useAssetById";
 import { type BuildIdChoice, type BuildLookupResult, parseBuildId, useBuildLookup } from "~/hooks/useBuildLookup";
+import { buildHistoryBuckets, FIRST_BUILD_STATS_TIMESTAMP, last30DaysStart } from "~/lib/build-history";
 import { isGeneratedBuild } from "~/lib/build-notes";
 import { BUILD_METRICS, type BuildMetric, type BuildPerformanceTotals } from "~/lib/build-performance";
 import {
@@ -56,7 +59,11 @@ import { formatPercent, formatSignedPoints } from "~/lib/format";
 import { toneOf } from "~/lib/tone";
 import { cn, useDebouncedValue } from "~/lib/utils";
 import type { HeroBuild } from "~/lib/wasm/hero-build";
-import { heroBuildLookupQueryOptions } from "~/queries/hero-build-stats-query";
+import {
+  buildHistoryQueryOptions,
+  type BuildPurchaseFilters,
+  heroBuildLookupQueryOptions,
+} from "~/queries/hero-build-stats-query";
 import type { SteamProfileMap } from "~/queries/steam-queries";
 
 /** Marks a build a tool generated from match stats, saying why in its hover card: a generator site, a copy, or notes. */
@@ -185,6 +192,7 @@ const VS_AVERAGE_SCALE = 0.1;
 /** Every played build, sortable; a row press shows it in the detail panel. */
 export function BuildTable({
   heroId,
+  filters,
   rows,
   trends,
   trendsPending,
@@ -206,6 +214,7 @@ export function BuildTable({
 }: {
   /** The hero the listed builds are for. */
   heroId: number;
+  filters: BuildPurchaseFilters;
   rows: readonly BuildRow[];
   /** Null while the recent window loads or when it has no matches. */
   trends: ReadonlyMap<number, BuildTrend> | null;
@@ -235,6 +244,29 @@ export function BuildTable({
   highlightedId?: number | null;
   className?: string;
 }) {
+  const [historyBuild, setHistoryBuild] = useState<{ heroId: number; buildId: number } | null>(null);
+  const historyRow =
+    historyBuild?.heroId === heroId ? rows.find((row) => row.hero_build_id === historyBuild.buildId) : undefined;
+  if (historyBuild && !historyRow) setHistoryBuild(null);
+  const today = day.utc().startOf("day").unix();
+  const historyStart = Math.max(last30DaysStart(today), FIRST_BUILD_STATS_TIMESTAMP);
+  const weeks = buildHistoryBuckets(historyStart, today, "weekly");
+  const history = useQuery(
+    buildHistoryQueryOptions({ heroId, filters, minUnixTimestamp: historyStart, interval: "weekly" }),
+  );
+  const historyByBuild = useMemo(() => {
+    const builds = new Map<number, Map<number, number>>();
+    for (const { hero_build_id, bucket, wins, matches } of history.data ?? []) {
+      let rates = builds.get(hero_build_id);
+      if (!rates) {
+        rates = new Map();
+        builds.set(hero_build_id, rates);
+      }
+      rates.set(bucket, wins / matches);
+    }
+    return builds;
+  }, [history.data]);
+
   const sort = useSort<SortKey>(
     sortParams(useQueryState("sort", parseSortKey), useQueryState("dir", parseSortDir), { history: "replace" }),
   );
@@ -465,6 +497,8 @@ export function BuildTable({
             const selected = row.hero_build_id === selectedId;
             const author = row.meta ? profiles[row.meta.authorId] : undefined;
             const average = row.winRate - row.vsAverage;
+            const rates = historyByBuild.get(row.hero_build_id);
+            const name = row.meta?.name ?? `Build ${row.hero_build_id}`;
             return (
               <TableRow
                 key={row.hero_build_id}
@@ -534,7 +568,32 @@ export function BuildTable({
                   </TableCell>
                 )}
                 {/* The number a row is read for: the rest of the row supports it. */}
-                <TableCell className="text-end font-semibold tabular-nums">{formatPercent(row.winRate)}</TableCell>
+                <TableCell className="text-end font-semibold tabular-nums">
+                  <div className="flex items-center justify-end gap-1">
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="w-12 @sm/builds:w-16"
+                      aria-label={`Win rate history for ${name}`}
+                      aria-haspopup="dialog"
+                      title="Weekly win rate · last 30 days"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        event.currentTarget.focus({ preventScroll: true });
+                        setHistoryBuild({ heroId, buildId: row.hero_build_id });
+                      }}
+                    >
+                      {rates ? (
+                        <BuildWinRateSparkline values={weeks.map((week) => rates.get(week))} />
+                      ) : history.isPending ? (
+                        <Skeleton className="h-3 w-full" />
+                      ) : (
+                        <ChartNoAxesCombined aria-hidden="true" className="text-muted-foreground" />
+                      )}
+                    </Button>
+                    <span>{formatPercent(row.winRate)}</span>
+                  </div>
+                </TableCell>
                 {metricColumns.map(({ metric, hide }) => (
                   <TableCell key={metric.key} className={cn("text-end tabular-nums", hide && HIDE_BELOW[hide])}>
                     <MetricValue
@@ -623,7 +682,41 @@ export function BuildTable({
           </TableRow>
         </TableFooter>
       </Table>
+      {historyRow && (
+        <BuildHistoryDialog
+          heroId={heroId}
+          buildId={historyRow.hero_build_id}
+          name={historyRow.meta?.name ?? `Build ${historyRow.hero_build_id}`}
+          publishedAt={historyRow.meta?.publishedAt ?? null}
+          filters={filters}
+          onClose={() => setHistoryBuild(null)}
+        />
+      )}
     </Panel>
+  );
+}
+
+/** Missing weeks break the line and keep their slot on the time axis. */
+function BuildWinRateSparkline({ values }: { values: readonly (number | undefined)[] }) {
+  const rates = values.filter((value) => value !== undefined);
+  const low = Math.min(0.4, ...rates);
+  const high = Math.max(0.6, ...rates);
+  const points = values.flatMap((rate, index) =>
+    rate === undefined
+      ? []
+      : [{ x: 3 + (index / Math.max(1, values.length - 1)) * 50, y: 3 + ((high - rate) / (high - low)) * 14, index }],
+  );
+  const path = points
+    .map(({ x, y, index }, i) => `${points[i - 1]?.index === index - 1 ? "L" : "M"}${x},${y}`)
+    .join(" ");
+
+  return (
+    <svg viewBox="0 0 56 20" aria-hidden="true" className="size-full">
+      <path d={path} fill="none" stroke={CHART_COLOR.winRate} strokeWidth={2} strokeLinecap="round" />
+      {points.map(({ x, y, index }) => (
+        <circle key={index} cx={x} cy={y} r={2} fill={CHART_COLOR.winRate} />
+      ))}
+    </svg>
   );
 }
 

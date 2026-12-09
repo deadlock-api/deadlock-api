@@ -3,6 +3,7 @@ import type { AnalyticsApiHeroBuildStatsByHeroesRequest, AnalyticsApiItemStatsRe
 
 import { CACHE_DURATIONS } from "~/constants/cache";
 import { api } from "~/lib/api";
+import { BUILD_HISTORY_MIN_MATCHES } from "~/lib/build-history";
 import { buildNoteStats, type CopyOrigin } from "~/lib/build-notes";
 import { type BuildPerformanceTotals, PERFORMANCE_TOTAL_KEYS } from "~/lib/build-performance";
 import { buildAbilityOrder, type BuildItemPurchase, type BuildMeta, type BuildStatRow } from "~/lib/build-stats";
@@ -82,29 +83,44 @@ export function buildBucketsQueryOptions(
   });
 }
 
-export function buildHistoryQueryOptions(
-  params: Pick<
-    HeroBuildStatsParams,
-    | "heroId"
-    | "matchMode"
-    | "minAverageBadge"
-    | "maxAverageBadge"
-    | "minDurationS"
-    | "maxDurationS"
-    | "minUnixTimestamp"
-  > & { heroBuildId: number },
-  interval: "daily" | "weekly",
-) {
-  const request = {
-    ...params,
-    bucket: interval === "weekly" ? ("start_time_week" as const) : ("start_time_day" as const),
-    minMatches: 1,
+/** One weekly request serves the table. The dialog also needs buckets below the win-rate threshold for its counts. */
+export function buildHistoryQueryOptions({
+  heroId,
+  heroBuildId,
+  filters: { matchMode, minAverageBadge, maxAverageBadge, minDurationS, maxDurationS },
+  minUnixTimestamp,
+  interval,
+}: {
+  heroId: number;
+  heroBuildId?: number;
+  filters: BuildPurchaseFilters;
+  minUnixTimestamp: number;
+  interval: "daily" | "weekly";
+}) {
+  const request: HeroBuildStatsParams = {
+    heroId,
+    heroBuildId,
+    matchMode,
+    minAverageBadge,
+    maxAverageBadge,
+    minDurationS,
+    maxDurationS,
+    minUnixTimestamp,
+    bucket: interval === "weekly" ? "start_time_week" : "start_time_day",
+    minMatches: heroBuildId === undefined ? BUILD_HISTORY_MIN_MATCHES : 1,
   };
   return queryOptions({
     queryKey: queryKeys.analytics.heroBuildStats(request),
     queryFn: async ({ signal }) => {
       const { data } = await heroBuildStats(request, signal);
-      return data.map(({ bucket, matches, wins, losses, players }) => ({ bucket, matches, wins, losses, players }));
+      return data.map(({ hero_build_id, bucket, matches, wins, losses, players }) => ({
+        hero_build_id,
+        bucket,
+        matches,
+        wins,
+        losses,
+        players,
+      }));
     },
     staleTime: CACHE_DURATIONS.ONE_HOUR,
   });

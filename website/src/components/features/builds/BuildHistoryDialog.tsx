@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChartNoAxesCombined, Download } from "lucide-react";
+import { Download } from "lucide-react";
 import { useId, useState } from "react";
 import {
   Area,
@@ -32,27 +32,22 @@ import { EmptyState } from "~/components/patterns/states/EmptyState";
 import { ErrorState } from "~/components/patterns/states/ErrorState";
 import { LoadingState } from "~/components/patterns/states/LoadingState";
 import { Button } from "~/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "~/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { NoValue } from "~/components/ui/no-value";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { day } from "~/dayjs";
+import {
+  BUILD_HISTORY_MIN_MATCHES,
+  buildHistoryBuckets,
+  FIRST_BUILD_STATS_TIMESTAMP,
+  last30DaysStart,
+} from "~/lib/build-history";
 import { percentTicks, winRateDomain } from "~/lib/chart-axis";
 import { downloadCsv } from "~/lib/download-csv";
 import { formatPercent } from "~/lib/format";
 import { wilsonScoreInterval } from "~/lib/wilson";
 import { type BuildPurchaseFilters, buildHistoryQueryOptions } from "~/queries/hero-build-stats-query";
 
-const MIN_MATCHES = 10;
-const DAY_S = 86_400;
-// The API's demo-derived stats start on March 1, 2026.
-const FIRST_DEMO_S = 1_772_323_200;
 const WIN_RATE_COLOR = CHART_COLOR.winRate;
 type Interval = "daily" | "weekly";
 type HistoryRow = { bucket: number; matches: number; wins: number; losses: number; players: number };
@@ -63,20 +58,19 @@ type ChartPoint = HistoryRow & {
 
 function withEmptyBuckets(rows: HistoryRow[], start: number, end: number, interval: Interval): ChartPoint[] {
   const byBucket = new Map(rows.map((row) => [row.bucket, row]));
-  const firstDay = day.unix(start).utc().startOf("day");
-  // The API's weekly buckets start on Sunday in UTC.
-  const firstBucket = interval === "weekly" ? firstDay.subtract(firstDay.day(), "day") : firstDay;
-  const step = interval === "weekly" ? 7 * DAY_S : DAY_S;
-  const points: ChartPoint[] = [];
-  for (let bucket = firstBucket.unix(); bucket <= end; bucket += step) {
-    const row = byBucket.get(bucket) ?? { bucket, matches: 0, wins: 0, losses: 0, players: 0 };
-    points.push({
-      ...row,
-      winRate: row.matches >= MIN_MATCHES ? row.wins / row.matches : null,
-      confidence: row.matches >= MIN_MATCHES ? wilsonScoreInterval(row.wins, row.matches) : null,
-    });
-  }
-  return points;
+  return buildHistoryBuckets(start, end, interval).map((bucket) => {
+    const { matches = 0, wins = 0, losses = 0, players = 0 } = byBucket.get(bucket) ?? {};
+    const showRate = matches >= BUILD_HISTORY_MIN_MATCHES;
+    return {
+      bucket,
+      matches,
+      wins,
+      losses,
+      players,
+      winRate: showRate ? wins / matches : null,
+      confidence: showRate ? wilsonScoreInterval(wins, matches) : null,
+    };
+  });
 }
 
 function formatInterval([low, high]: readonly [number, number]) {
@@ -108,15 +102,9 @@ interface BuildHistoryProps {
   filters: BuildPurchaseFilters;
 }
 
-export function BuildHistoryDialog(props: BuildHistoryProps) {
+export function BuildHistoryDialog({ onClose, ...props }: BuildHistoryProps & { onClose: () => void }) {
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="xs" className="ms-auto">
-          <ChartNoAxesCombined aria-hidden="true" />
-          Stats over time
-        </Button>
-      </DialogTrigger>
+    <Dialog open onOpenChange={onClose}>
       <DialogContent size="xl" className="gap-3 p-4 @sm:p-6">
         <BuildHistory {...props} />
       </DialogContent>
@@ -129,22 +117,16 @@ function BuildHistory({ heroId, buildId, name, publishedAt, filters }: BuildHist
   const [interval, setInterval] = useState<Interval>("weekly");
   const today = day.utc().startOf("day").unix();
   const publication = publishedAt && publishedAt > 0 ? publishedAt : null;
-  const start = range === "published" && publication ? publication : today - 29 * DAY_S;
-  const minUnixTimestamp = Math.max(start, FIRST_DEMO_S);
+  const start = range === "published" && publication ? publication : last30DaysStart(today);
+  const minUnixTimestamp = Math.max(start, FIRST_BUILD_STATS_TIMESTAMP);
   const query = useQuery(
-    buildHistoryQueryOptions(
-      {
-        heroId,
-        heroBuildId: buildId,
-        minUnixTimestamp,
-        matchMode: filters.matchMode,
-        minAverageBadge: filters.minAverageBadge,
-        maxAverageBadge: filters.maxAverageBadge,
-        minDurationS: filters.minDurationS,
-        maxDurationS: filters.maxDurationS,
-      },
+    buildHistoryQueryOptions({
+      heroId,
+      heroBuildId: buildId,
+      minUnixTimestamp,
+      filters,
       interval,
-    ),
+    }),
   );
   const matches = query.data?.reduce((total, row) => total + row.matches, 0) ?? 0;
   const wins = query.data?.reduce((total, row) => total + row.wins, 0) ?? 0;
@@ -199,7 +181,7 @@ function BuildHistory({ heroId, buildId, name, publishedAt, filters }: BuildHist
           Save data (CSV)
         </Button>
       </div>
-      {start < FIRST_DEMO_S && (
+      {start < FIRST_BUILD_STATS_TIMESTAMP && (
         <p className="text-sm text-muted-foreground">Build stats are available from March 1, 2026.</p>
       )}
       {query.isError ? (
@@ -223,8 +205,8 @@ function BuildHistory({ heroId, buildId, name, publishedAt, filters }: BuildHist
           </p>
           <BuildHistoryCharts points={points} interval={interval} />
           <p className="text-sm text-muted-foreground">
-            {period === "week" ? "Weeks" : "Days"} with fewer than {MIN_MATCHES} matches have lighter bars and no
-            win-rate point. Shading shows the 95% confidence interval.
+            {period === "week" ? "Weeks" : "Days"} with fewer than {BUILD_HISTORY_MIN_MATCHES} matches have lighter bars
+            and no win-rate point. Shading shows the 95% confidence interval.
           </p>
         </>
       )}
@@ -305,7 +287,9 @@ function BuildHistoryCharts({ points, interval }: { points: ChartPoint[]; interv
             fill={WIN_RATE_COLOR}
             maxBarSize={40}
             isAnimationActive={false}
-            shape={(props) => <Rectangle {...props} fillOpacity={Number(props.value) < MIN_MATCHES ? 0.35 : 0.85} />}
+            shape={(props) => (
+              <Rectangle {...props} fillOpacity={Number(props.value) < BUILD_HISTORY_MIN_MATCHES ? 0.35 : 0.85} />
+            )}
           />
         </BarChart>
       </ChartSurface>
