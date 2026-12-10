@@ -42,4 +42,5 @@ mod visitor;
 pub use catalog::{TableKind, TableSchema, schema, validate};
 pub use error::{DemoError, Result};
 pub use live::query_live;
-pub use query::{ParseStats, ParsedDemo, parse, query};
+pub use query::{PARSE_THREADS, ParseStats, ParsedDemo, parse, query};
+pub use session::MEMORY_POOL_BYTES;

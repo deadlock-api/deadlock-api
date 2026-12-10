@@ -50,7 +50,7 @@ use super::visitor::{
 
 /// Threads parsing demo segments, shared by every concurrent demo query. The API shares the host
 /// with `ClickHouse`, so a query must not fan out over every core the way rayon's global pool does.
-const PARSE_THREADS: usize = 8;
+pub const PARSE_THREADS: usize = 8;
 
 /// `DataFusion` partitions per demo query. Its operators run on the API's tokio workers, so the
 /// default (one per core) lets a single query crowd out request handling.

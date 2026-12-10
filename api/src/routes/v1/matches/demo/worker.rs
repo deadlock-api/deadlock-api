@@ -19,6 +19,7 @@ use tokio::sync::{Semaphore, mpsc};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+use super::cost::JobCost;
 use super::format::{ArtifactStream, for_query, map_demofusion_err};
 use super::job::{JobRecord, JobStatus, store as store_job};
 use super::{OutputFormat, download, format};
@@ -220,6 +221,8 @@ fn log_finished(
     completed_at: i64,
     started: Instant,
 ) {
+    // Shadow-logged only: what a cost-based limit would charge this job (see `cost`).
+    let cost = JobCost::of(timings);
     info!(
         job_id = %job.job_id,
         match_id = job.match_id,
@@ -256,9 +259,20 @@ fn log_finished(
         upload_tail_ms = timings.upload_tail_ms,
         artifact_bytes = timings.artifact_bytes,
         upload_parts = timings.upload_parts,
+        cost_units = round3(cost.units()),
+        cost_capacity_s = round3(cost.capacity_seconds()),
+        cost_link_in_s = round3(cost.link_in),
+        cost_link_out_s = round3(cost.link_out),
+        cost_cpu_s = round3(cost.cpu),
+        cost_mem_s = round3(cost.mem),
         error = record.error.as_deref(),
         "Finished demo query job"
     );
+}
+
+/// Rounded to 3 decimals, so the logged cost stays readable.
+fn round3(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
 }
 
 /// Per-phase wall time and sizes of one job, logged on `Finished demo query job` so job
@@ -266,30 +280,30 @@ fn log_finished(
 /// `query_ms` includes any time the pipeline was throttled by the upload (`upload_wait_ms`),
 /// and only `upload_tail_ms` is upload time spent after the last chunk was produced.
 #[derive(Default)]
-struct PhaseTimings {
+pub(super) struct PhaseTimings {
     /// Phase the job was in when it ended; for a failed job, the phase that failed.
-    phase: &'static str,
-    download_ms: u64,
-    compressed_bytes: u64,
-    demo_compression: &'static str,
-    decompress_ms: u64,
-    demo_bytes: u64,
+    pub(super) phase: &'static str,
+    pub(super) download_ms: u64,
+    pub(super) compressed_bytes: u64,
+    pub(super) demo_compression: &'static str,
+    pub(super) decompress_ms: u64,
+    pub(super) demo_bytes: u64,
     /// Schema discovery, query projection planning and the full demo parse (`demofusion::parse`).
-    parse_ms: u64,
+    pub(super) parse_ms: u64,
     /// The parse's breakdown and cost (thread time, parsed table size, memory-pool wait), also
     /// for a parse that failed.
-    parse_stats: demofusion::ParseStats,
+    pub(super) parse_stats: demofusion::ParseStats,
     /// SQL execution and serialization of every query, until each one's last artifact chunk is
     /// produced.
-    query_ms: u64,
+    pub(super) query_ms: u64,
     /// Time spent blocked waiting for in-flight upload parts to drain.
-    upload_wait_ms: u64,
+    pub(super) upload_wait_ms: u64,
     /// Completing the multipart uploads after their last chunk.
-    upload_tail_ms: u64,
+    pub(super) upload_tail_ms: u64,
     /// Result rows, summed over the queries.
-    result_rows: u64,
-    artifact_bytes: u64,
-    upload_parts: u64,
+    pub(super) result_rows: u64,
+    pub(super) artifact_bytes: u64,
+    pub(super) upload_parts: u64,
 }
 
 /// Abort a failed upload; the job already reports the error that caused it, so a failing

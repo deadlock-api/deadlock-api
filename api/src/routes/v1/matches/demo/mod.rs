@@ -1,3 +1,4 @@
+mod cost;
 mod download;
 mod format;
 mod job;

@@ -21,12 +21,13 @@ use datafusion::prelude::{SessionConfig, SessionContext};
 
 use super::error::Result;
 
-/// Memory shared by all demo queries in the process: each query's demo bytes and parsed tables
-/// (reserved by the query pipeline through [`reservation`]) plus its operators' memory. A query
-/// that needs more fails with `Resources exhausted` instead of growing the API's memory until
+/// Memory shared by all demo queries in the process.
+///
+/// It holds each query's demo bytes and parsed tables (reserved by the query pipeline through
+/// [`reservation`]) plus its operators' memory. A query that needs more fails with `Resources exhausted` instead of growing the API's memory until
 /// the replica is OOM-killed (2026-12-01: five whole-match queries parsed ~10 GB of tables outside
 /// the old operator-only pool and took the busy replica over its 32 GB container limit).
-pub(crate) const MEMORY_POOL_BYTES: usize = 8 * 1024 * 1024 * 1024;
+pub const MEMORY_POOL_BYTES: usize = 8 * 1024 * 1024 * 1024;
 
 /// Array functions that build an array of a caller-chosen length in one allocation, outside the
 /// memory pool: `SELECT range(10000000000)` asks for 80 GB in a single row. Their aliases
