@@ -1,20 +1,21 @@
 use core::time::Duration;
 
-use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
+use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::format::map_demofusion_err;
+use super::format::{for_query, map_demofusion_err};
 use super::job::{self, JobRecord, JobStatus};
 use super::schema::fetch_demo_schema;
 use super::worker::QueryJob;
 use super::{OutputFormat, job_id};
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
+use crate::middleware::request_id::RequestId;
 use crate::routes::v1::matches::salts::{SteamFallback, fetch_match_salts};
 use crate::services::rate_limiter::extractor::RateLimitKey;
 use crate::services::rate_limiter::{Quota, RateLimit, Scope, describe};
@@ -33,12 +34,22 @@ const RATE_LIMIT: RateLimit = RateLimit::new(
     ],
 );
 
+/// Queries one job may run over its single parse of the demo.
+const MAX_QUERIES: usize = 16;
+
 #[derive(Deserialize, ToSchema)]
 pub(super) struct DemoQueryRequest {
     /// Match whose demo to query.
     match_id: u64,
-    /// SQL query to run over the demo's entity/event tables (see `/demo/schema`).
-    query: String,
+    /// SQL query to run over the demo's entity/event tables (see `/demo/schema`). Set either
+    /// this or `queries`.
+    #[serde(default)]
+    query: Option<String>,
+    /// Several SQL queries to run over one parse of the demo, each producing its own result
+    /// artifact (`result_urls`, in this order). Set either this or `query`.
+    #[serde(default)]
+    #[schema(max_items = 16)]
+    queries: Vec<String>,
     /// Output format of the result artifact.
     #[serde(default)]
     format: OutputFormat,
@@ -68,15 +79,21 @@ pub(super) struct DemoQueryJobResponse {
     summary = "Demo Query",
     description = describe(
         "
-Submit a SQL query against a match's demo file. The work (download + decompress + parse +
+Submit a SQL query, or several, against a match's demo file. The work (download + decompress + parse +
 query) takes ~13s on average and up to about a minute, so this is asynchronous: the endpoint returns a `job_id` you poll via
-`/demo/query/{job_id}`. Once done, the status response carries a public URL to the result
+`/demo/query/{job_id}`. Once done, the status response carries a public URL to each result
 artifact (Parquet or NDJSON).
 
-The query is planned against the demo's schema (see `/demo/schema`) before it is queued, so an
-unknown table or column is rejected right away with a `400`.
+**Several queries over one demo:** send `queries` (up to 16) instead of `query`. The demo is
+downloaded and parsed once, collecting the columns all of them need, and the queries run one after
+another over those tables. Each produces its own artifact, listed in `result_urls` in submission
+order. This is much cheaper than a job per query, and counts as one submission against the rate
+limit. If any query fails, the whole job fails.
 
-Identical `(match_id, query, format)` submissions are deduplicated and reuse a cached result.
+Each query is planned against the demo's schema (see `/demo/schema`) before the job is queued, so
+an unknown table or column is rejected right away with a `400`.
+
+Identical `(match_id, queries, format)` submissions are deduplicated and reuse a cached result.
 
 **Joining controllers and pawns:** while a hero is dead, `CCitadelPlayerController.m_hPawn` points
 at a `CCitadelObserverPawn`, not the hero's `CCitadelPlayerPawn`. Join controllers to hero pawns by
@@ -88,6 +105,7 @@ hero id or pawn entity index rather than through `m_hPawn`.
 )]
 pub(super) async fn submit(
     rate_limit_key: RateLimitKey,
+    request_id: Option<Extension<RequestId>>,
     steam: SteamFallback,
     State(state): State<AppState>,
     payload: Result<Json<DemoQueryRequest>, JsonRejection>,
@@ -104,7 +122,24 @@ pub(super) async fn submit(
         .check(&rate_limit_key, RATE_LIMIT)
         .await?;
 
-    let id = job_id(req.match_id, &req.query, req.format);
+    let queries = match (req.query, req.queries) {
+        (Some(query), queries) if queries.is_empty() => vec![query],
+        (None, queries) if !queries.is_empty() => queries,
+        _ => {
+            return Err(APIError::status_msg(
+                StatusCode::BAD_REQUEST,
+                "Set exactly one of `query` or `queries`",
+            ));
+        }
+    };
+    if queries.len() > MAX_QUERIES {
+        return Err(APIError::status_msg(
+            StatusCode::BAD_REQUEST,
+            format!("At most {MAX_QUERIES} queries per job"),
+        ));
+    }
+
+    let id = job_id(req.match_id, &queries, req.format);
 
     // Dedup / cache: a queued/running/done job short-circuits. A failed or abandoned job does
     // not: re-submitting the same triple re-runs it.
@@ -132,12 +167,14 @@ pub(super) async fn submit(
     };
     let demo_url = replay_file_url(cluster_id, req.match_id, replay_salt, "dem");
 
-    // Plan the query against the demo's schema, read from just the demo's prefix, so an
+    // Plan each query against the demo's schema, read from just the demo's prefix, so an
     // invalid query is rejected here instead of after the worker downloaded the whole demo.
     let tables = fetch_demo_schema(&demo_url).await?;
-    demofusion::validate(&req.query, &tables)
-        .await
-        .map_err(|e| map_demofusion_err(&e))?;
+    for (index, query) in queries.iter().enumerate() {
+        demofusion::validate(query, &tables)
+            .await
+            .map_err(|e| for_query(map_demofusion_err(&e), index, queries.len()))?;
+    }
 
     let slot = state.demo_query_queue.reserve().ok_or_else(|| {
         APIError::status_msg(
@@ -159,6 +196,7 @@ pub(super) async fn submit(
         running_since: None,
         completed_at: None,
         result_url: None,
+        result_urls: Vec::new(),
         error: None,
     };
     job::store(&mut state.redis_client.clone(), &id, &record).await?;
@@ -167,8 +205,11 @@ pub(super) async fn submit(
         job_id: id.clone(),
         match_id: req.match_id,
         demo_url,
-        sql: req.query,
+        queries,
         format: req.format,
+        api_key: rate_limit_key.api_key,
+        client: rate_limit_key.client(),
+        request_id: request_id.map(|Extension(id)| id.0),
         enqueued_at,
         queue_ticket: 0, // overwritten by QuerySlot::send
     });

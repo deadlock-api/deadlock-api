@@ -1,7 +1,8 @@
 //! SQL queries and schema discovery over Valve Source 2 demo files via Apache `DataFusion`.
 //!
 //! [`schema`] inspects a demo's queryable tables (entities + events) and their columns;
-//! [`query`] runs a SQL query over a demo and streams the result rows back;
+//! [`query`] runs a SQL query over a demo and streams the result rows back, and [`parse`] parses
+//! a demo once for several queries;
 //! [`query_live`] does the same over a live GOTV broadcast while the match plays.
 
 #![forbid(unsafe_code)]
@@ -41,4 +42,4 @@ mod visitor;
 pub use catalog::{TableKind, TableSchema, schema, validate};
 pub use error::{DemoError, Result};
 pub use live::query_live;
-pub use query::query;
+pub use query::{ParseStats, ParsedDemo, parse, query};

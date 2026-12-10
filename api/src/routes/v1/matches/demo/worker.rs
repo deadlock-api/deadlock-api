@@ -17,8 +17,9 @@ use redis::aio::ConnectionManager;
 use reqwest::StatusCode;
 use tokio::sync::{Semaphore, mpsc};
 use tracing::{error, info, warn};
+use uuid::Uuid;
 
-use super::format::ArtifactStream;
+use super::format::{ArtifactStream, for_query, map_demofusion_err};
 use super::job::{JobRecord, JobStatus, store as store_job};
 use super::{OutputFormat, download, format};
 use crate::error::{APIError, APIResult};
@@ -51,8 +52,14 @@ pub(crate) struct QueryJob {
     pub(crate) job_id: String,
     pub(crate) match_id: u64,
     pub(crate) demo_url: String,
-    pub(crate) sql: String,
+    /// Run in order over one parse of the demo; each uploads its own artifact.
+    pub(crate) queries: Vec<String>,
     pub(crate) format: OutputFormat,
+    /// Who submitted the job, so its logged cost can be attributed: the API key, the client
+    /// (IPv4 or `worker:<zone>`), and the submit's request id (joins `request_logs`).
+    pub(crate) api_key: Option<Uuid>,
+    pub(crate) client: String,
+    pub(crate) request_id: Option<String>,
     pub(crate) enqueued_at: i64,
     /// Set by [`QuerySlot::send`].
     pub(crate) queue_ticket: u64,
@@ -134,7 +141,11 @@ async fn run_job(mut redis: ConnectionManager, r2: &AmazonS3, public_url: &str, 
         job_id = %job.job_id,
         match_id = job.match_id,
         format = job.format.extension(),
-        query = %job.sql,
+        api_key = ?job.api_key,
+        client = %job.client,
+        request_id = job.request_id.as_deref(),
+        query_count = job.queries.len(),
+        query = %job.queries.join("\n;\n"),
         "Running demo query job"
     );
 
@@ -148,6 +159,7 @@ async fn run_job(mut redis: ConnectionManager, r2: &AmazonS3, public_url: &str, 
         running_since: Some(running_since),
         completed_at: None,
         result_url: None,
+        result_urls: Vec::new(),
         error: None,
     };
     if let Err(e) = store_job(&mut redis, &job.job_id, &record).await {
@@ -170,9 +182,12 @@ async fn run_job(mut redis: ConnectionManager, r2: &AmazonS3, public_url: &str, 
             ))
         });
     match outcome {
-        Ok(result_url) => {
+        Ok(result_urls) => {
             record.status = JobStatus::Done;
-            record.result_url = Some(result_url);
+            if let [result_url] = result_urls.as_slice() {
+                record.result_url = Some(result_url.clone());
+            }
+            record.result_urls = result_urls;
         }
         Err(e) => {
             record.status = JobStatus::Failed;
@@ -186,6 +201,10 @@ async fn run_job(mut redis: ConnectionManager, r2: &AmazonS3, public_url: &str, 
         job_id = %job.job_id,
         match_id = job.match_id,
         format = job.format.extension(),
+        api_key = ?job.api_key,
+        client = %job.client,
+        request_id = job.request_id.as_deref(),
+        query_count = job.queries.len(),
         status = ?record.status,
         duration_secs = completed_at.saturating_sub(running_since),
         duration_ms = millis(started),
@@ -197,7 +216,18 @@ async fn run_job(mut redis: ConnectionManager, r2: &AmazonS3, public_url: &str, 
         decompress_ms = timings.decompress_ms,
         demo_bytes = timings.demo_bytes,
         parse_ms = timings.parse_ms,
+        plan_ms = timings.parse_stats.plan_ms,
+        parse_wall_ms = timings.parse_stats.parse_ms,
+        parse_thread_ms = timings.parse_stats.parse_thread_ms,
+        memory_wait_ms = timings.parse_stats.memory_wait_ms,
+        parse_attempts = timings.parse_stats.attempts,
+        entity_tables = timings.parse_stats.entity_tables,
+        event_tables = timings.parse_stats.event_tables,
+        entity_columns = timings.parse_stats.entity_columns,
+        table_rows = timings.parse_stats.table_rows,
+        table_bytes = timings.parse_stats.table_bytes,
         query_ms = timings.query_ms,
+        result_rows = timings.result_rows,
         upload_wait_ms = timings.upload_wait_ms,
         upload_tail_ms = timings.upload_tail_ms,
         artifact_bytes = timings.artifact_bytes,
@@ -224,14 +254,20 @@ struct PhaseTimings {
     demo_compression: &'static str,
     decompress_ms: u64,
     demo_bytes: u64,
-    /// Schema discovery, full demo parse and query planning (`demofusion::query`).
+    /// Schema discovery, query projection planning and the full demo parse (`demofusion::parse`).
     parse_ms: u64,
-    /// SQL execution and serialization, until the last artifact chunk is produced.
+    /// The parse's breakdown and cost (thread time, parsed table size, memory-pool wait), once
+    /// it finished.
+    parse_stats: demofusion::ParseStats,
+    /// SQL execution and serialization of every query, until each one's last artifact chunk is
+    /// produced.
     query_ms: u64,
     /// Time spent blocked waiting for in-flight upload parts to drain.
     upload_wait_ms: u64,
-    /// Completing the multipart upload after the last chunk.
+    /// Completing the multipart uploads after their last chunk.
     upload_tail_ms: u64,
+    /// Result rows, summed over the queries.
+    result_rows: u64,
     artifact_bytes: u64,
     upload_parts: u64,
 }
@@ -248,12 +284,13 @@ fn millis(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+/// Run the job and return the public URL of each query's artifact, in query order.
 async fn process(
     r2: &AmazonS3,
     public_url: &str,
     job: &QueryJob,
     timings: &mut PhaseTimings,
-) -> APIResult<String> {
+) -> APIResult<Vec<String>> {
     timings.phase = "download";
     let t = Instant::now();
     let compressed = download::download_demo(&job.demo_url).await?;
@@ -273,14 +310,95 @@ async fn process(
 
     timings.phase = "parse";
     let t = Instant::now();
-    let artifact = format::run_and_stream(demo, &job.sql, job.format, UPLOAD_CHUNK_SIZE).await?;
+    let queries: Vec<&str> = job.queries.iter().map(String::as_str).collect();
+    let parsed = demofusion::parse(demo, &queries)
+        .await
+        .map_err(|e| map_demofusion_err(&e))?;
     timings.parse_ms = millis(t);
+    timings.parse_stats = *parsed.stats();
 
-    let object_key = format!("{}.{}", job.job_id, job.format.object_extension());
-    upload(r2, &object_key, artifact, timings).await?;
+    // One at a time: the queries share the parsed tables, and running them side by side would
+    // only stack their operators' memory in the shared pool.
+    let total = queries.len();
+    let mut result_urls = Vec::with_capacity(total);
+    for (index, query) in queries.into_iter().enumerate() {
+        let object_key = object_key(&job.job_id, index, total, job.format);
+        run_query(r2, &parsed, job, index, query, &object_key, timings)
+            .await
+            .map_err(|e| for_query(e, index, total))?;
+        result_urls.push(format!("{public_url}/{object_key}"));
+    }
 
     timings.phase = "done";
-    Ok(format!("{public_url}/{object_key}"))
+    Ok(result_urls)
+}
+
+/// R2 key of one query's artifact. A single-query job keeps its unsuffixed key.
+fn object_key(job_id: &str, index: usize, total: usize, format: OutputFormat) -> String {
+    let extension = format.object_extension();
+    if total <= 1 {
+        format!("{job_id}.{extension}")
+    } else {
+        format!("{job_id}-{index}.{extension}")
+    }
+}
+
+/// Run one of the job's queries and upload its artifact, logging what the query cost on its own.
+async fn run_query(
+    r2: &AmazonS3,
+    parsed: &demofusion::ParsedDemo,
+    job: &QueryJob,
+    index: usize,
+    query: &str,
+    object_key: &str,
+    timings: &mut PhaseTimings,
+) -> APIResult<()> {
+    let before = (
+        timings.query_ms,
+        timings.upload_tail_ms,
+        timings.result_rows,
+        timings.artifact_bytes,
+    );
+    let started = Instant::now();
+    let outcome = run_query_inner(r2, parsed, query, object_key, job.format, timings).await;
+    info!(
+        job_id = %job.job_id,
+        match_id = job.match_id,
+        format = job.format.extension(),
+        api_key = ?job.api_key,
+        client = %job.client,
+        request_id = job.request_id.as_deref(),
+        query_index = index,
+        ok = outcome.is_ok(),
+        phase = timings.phase,
+        duration_ms = millis(started),
+        query_ms = timings.query_ms.saturating_sub(before.0),
+        upload_tail_ms = timings.upload_tail_ms.saturating_sub(before.1),
+        result_rows = timings.result_rows.saturating_sub(before.2),
+        artifact_bytes = timings.artifact_bytes.saturating_sub(before.3),
+        query = %query,
+        "Finished demo query"
+    );
+    outcome
+}
+
+async fn run_query_inner(
+    r2: &AmazonS3,
+    parsed: &demofusion::ParsedDemo,
+    query: &str,
+    object_key: &str,
+    format: OutputFormat,
+    timings: &mut PhaseTimings,
+) -> APIResult<()> {
+    timings.phase = "query";
+    let started = Instant::now();
+    let stream = parsed
+        .query(query)
+        .await
+        .map_err(|e| map_demofusion_err(&e))?;
+    timings.query_ms = timings.query_ms.saturating_add(millis(started));
+    let artifact = format::stream_artifact(stream, format, UPLOAD_CHUNK_SIZE);
+    upload(r2, object_key, artifact, timings).await
 }
 
 /// Upload the artifact as a multipart as it is serialized, applying backpressure so at most
@@ -312,15 +430,18 @@ async fn upload(
 
     // The chunk channel also closes when the query or serializer fails partway through, which
     // would otherwise commit a truncated artifact as if it were complete.
-    if let Err(e) = artifact.finish().await {
-        abort_upload(writer).await;
-        return Err(e);
+    match artifact.finish().await {
+        Ok(rows) => timings.result_rows = timings.result_rows.saturating_add(rows),
+        Err(e) => {
+            abort_upload(writer).await;
+            return Err(e);
+        }
     }
-    timings.query_ms = millis(started);
+    timings.query_ms = timings.query_ms.saturating_add(millis(started));
 
     timings.phase = "upload";
     let t = Instant::now();
     writer.finish().await?;
-    timings.upload_tail_ms = millis(t);
+    timings.upload_tail_ms = timings.upload_tail_ms.saturating_add(millis(t));
     Ok(())
 }

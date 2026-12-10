@@ -33,7 +33,12 @@ pub(crate) struct JobRecord {
     pub(crate) running_since: Option<i64>,
     /// Unix seconds the job finished (done or failed), once it has.
     pub(crate) completed_at: Option<i64>,
+    /// Result of a single-query job.
     pub(crate) result_url: Option<String>,
+    /// One result per query, in submission order. Records written before jobs could run several
+    /// queries lack it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) result_urls: Vec<String>,
     pub(crate) error: Option<String>,
 }
 
@@ -94,6 +99,7 @@ mod tests {
             running_since,
             completed_at: None,
             result_url: None,
+            result_urls: Vec::new(),
             error: None,
         }
     }

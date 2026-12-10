@@ -49,13 +49,23 @@ impl OutputFormat {
     }
 }
 
-/// Stable id for a `(match_id, query, format)` triple. Doubles as the R2 object key,
-/// so identical submissions coalesce and reuse a cached result.
-fn job_id(match_id: u64, query: &str, format: OutputFormat) -> String {
+/// Stable id for a `(match_id, queries, format)` job. Doubles as the R2 object key prefix, so
+/// identical submissions coalesce and reuse a cached result. A single query keeps the id it had
+/// before jobs could run several, so those results stay cached.
+fn job_id(match_id: u64, queries: &[String], format: OutputFormat) -> String {
     let mut hasher = Md5::new();
     hasher.update(match_id.to_le_bytes());
     hasher.update([0]);
-    hasher.update(query.as_bytes());
+    if let [query] = queries {
+        hasher.update(query.as_bytes());
+    } else {
+        // Length-prefixed, so no split of the same text into queries hashes alike.
+        hasher.update(b"multi");
+        for query in queries {
+            hasher.update((query.len() as u64).to_le_bytes());
+            hasher.update(query.as_bytes());
+        }
+    }
     hasher.update([0]);
     hasher.update(format.extension().as_bytes());
     hex::encode(hasher.finalize())
@@ -78,4 +88,58 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(submit::submit))
         .routes(routes!(status::status))
         .routes(routes!(live_query::live_query))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn queries(qs: &[&str]) -> Vec<String> {
+        qs.iter().map(|&q| q.to_owned()).collect()
+    }
+
+    #[test]
+    fn single_query_job_id_is_unchanged() {
+        // md5(match_id LE ‖ 0 ‖ query ‖ 0 ‖ format), the id single-query jobs always had.
+        let mut hasher = Md5::new();
+        hasher.update(1_u64.to_le_bytes());
+        hasher.update(b"\0SELECT 1\0parquet");
+        assert_eq!(
+            job_id(1, &queries(&["SELECT 1"]), OutputFormat::Parquet),
+            hex::encode(hasher.finalize())
+        );
+    }
+
+    #[test]
+    fn multi_query_job_ids_are_distinct() {
+        let a = job_id(
+            1,
+            &queries(&["SELECT 1", "SELECT 2"]),
+            OutputFormat::Parquet,
+        );
+        assert_ne!(
+            a,
+            job_id(
+                1,
+                &queries(&["SELECT 2", "SELECT 1"]),
+                OutputFormat::Parquet
+            )
+        );
+        assert_ne!(
+            a,
+            job_id(1, &queries(&["SELECT 1SELECT 2"]), OutputFormat::Parquet)
+        );
+        assert_ne!(
+            a,
+            job_id(1, &queries(&["SELECT 1", "SELECT 2"]), OutputFormat::Ndjson)
+        );
+        assert_ne!(
+            a,
+            job_id(
+                2,
+                &queries(&["SELECT 1", "SELECT 2"]),
+                OutputFormat::Parquet
+            )
+        );
+    }
 }

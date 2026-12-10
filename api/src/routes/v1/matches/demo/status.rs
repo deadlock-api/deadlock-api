@@ -20,10 +20,14 @@ pub(super) struct DemoQueryStatusResponse {
     /// Rough seconds until the result is ready, while `queued` or `running`.
     #[serde(skip_serializing_if = "Option::is_none")]
     estimated_wait_seconds: Option<u64>,
-    /// Public URL of the result artifact, once `done`. NDJSON results are zstd-compressed
-    /// (`.ndjson.zst`); Parquet results are served as-is.
+    /// Public URL of the result artifact, once a single-query job is `done`. NDJSON results are
+    /// zstd-compressed (`.ndjson.zst`); Parquet results are served as-is.
     #[serde(skip_serializing_if = "Option::is_none")]
     result_url: Option<String>,
+    /// Public URL of each query's result artifact, in submission order, once `done`. Set for
+    /// single-query jobs too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    result_urls: Vec<String>,
     /// Failure reason, once `failed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
@@ -41,9 +45,9 @@ pub(super) struct DemoQueryStatusResponse {
     summary = "Demo Query Status",
     description = "
 Returns the status of a demo query job. While `queued`/`running` it includes a rough
-`estimated_wait_seconds`; when `done` it includes `result_url` (a public link to the
-Parquet artifact, or the zstd-compressed `.ndjson.zst` artifact); when `failed` it
-includes `error`.
+`estimated_wait_seconds`; when `done` it includes `result_urls`, a public link to each
+query's Parquet artifact (or zstd-compressed `.ndjson.zst` artifact) in submission order,
+plus `result_url` for a single-query job; when `failed` it includes `error`.
 "
 )]
 pub(super) async fn status(
@@ -76,6 +80,11 @@ pub(super) async fn status(
             match_id: record.match_id,
             format: record.format,
             estimated_wait_seconds,
+            result_urls: if record.result_urls.is_empty() {
+                record.result_url.iter().cloned().collect()
+            } else {
+                record.result_urls
+            },
             result_url: record.result_url,
             error: record.error,
         }),

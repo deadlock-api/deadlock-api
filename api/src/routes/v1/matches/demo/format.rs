@@ -1,4 +1,4 @@
-//! Decompress a demo, run the SQL query, and stream the serialized result.
+//! Decompress a demo and stream a query's serialized result.
 
 use std::io::{Read as _, Write};
 use std::sync::Arc;
@@ -6,6 +6,7 @@ use std::sync::Arc;
 use bytes::{Bytes, BytesMut};
 use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::arrow::record_batch::RecordBatch;
+use datafusion::execution::SendableRecordBatchStream;
 use futures::StreamExt as _;
 use reqwest::StatusCode;
 use tokio::sync::mpsc;
@@ -56,11 +57,13 @@ pub(super) async fn decompress(compressed: Bytes) -> APIResult<Bytes> {
 /// otherwise run on in its task (a `GROUP BY` produces nothing to back-pressure until it ends).
 pub(super) struct ArtifactStream {
     pub(super) chunks: mpsc::Receiver<Bytes>,
-    pipeline: JoinHandle<APIResult<()>>,
+    /// Resolves to the number of result rows.
+    pipeline: JoinHandle<APIResult<u64>>,
 }
 
 impl ArtifactStream {
-    pub(super) async fn finish(mut self) -> APIResult<()> {
+    /// The pipeline's terminal result: the number of result rows serialized.
+    pub(super) async fn finish(mut self) -> APIResult<u64> {
         (&mut self.pipeline)
             .await
             .map_err(|e| APIError::internal(format!("Serialize task panicked: {e}")))?
@@ -73,22 +76,18 @@ impl Drop for ArtifactStream {
     }
 }
 
-/// Run the query over the demo and serialize the result to `format`, emitting the artifact as
-/// `chunk_size` pieces as they are produced.
+/// Serialize a query's result `stream` to `format`, emitting the artifact as `chunk_size` pieces
+/// as they are produced.
 ///
 /// Neither the full result set nor the full artifact is ever resident: batches flow from
 /// `DataFusion` into the format writer and out to the uploader, with only
 /// [`BATCH_QUEUE_DEPTH`]/[`CHUNK_QUEUE_DEPTH`] pieces in flight. The bounded channels also
 /// apply backpressure, so a slow upload throttles the query rather than growing a buffer.
-pub(super) async fn run_and_stream(
-    demo: Bytes,
-    sql: &str,
+pub(super) fn stream_artifact(
+    mut stream: SendableRecordBatchStream,
     format: OutputFormat,
     chunk_size: usize,
-) -> APIResult<ArtifactStream> {
-    let mut stream = demofusion::query(demo, sql)
-        .await
-        .map_err(|e| map_demofusion_err(&e))?;
+) -> ArtifactStream {
     let schema = stream.schema();
 
     let (batch_tx, batch_rx) = mpsc::channel::<RecordBatch>(BATCH_QUEUE_DEPTH);
@@ -99,6 +98,7 @@ pub(super) async fn run_and_stream(
     });
 
     let pipeline = tokio::spawn(async move {
+        let mut rows = 0_u64;
         while let Some(batch) = stream.next().await {
             let batch = batch.map_err(|e| {
                 if is_out_of_memory(&e) {
@@ -107,6 +107,7 @@ pub(super) async fn run_and_stream(
                     APIError::status_msg(StatusCode::BAD_REQUEST, format!("Query failed: {e}"))
                 }
             })?;
+            rows = rows.saturating_add(batch.num_rows() as u64);
             // A closed receiver means the serializer already failed; it holds the useful
             // error, so stop pumping and let the join below surface it.
             if batch_tx.send(batch).await.is_err() {
@@ -116,13 +117,14 @@ pub(super) async fn run_and_stream(
         drop(batch_tx);
         serializer
             .await
-            .map_err(|e| APIError::internal(format!("Serialize task panicked: {e}")))?
+            .map_err(|e| APIError::internal(format!("Serialize task panicked: {e}")))??;
+        Ok(rows)
     });
 
-    Ok(ArtifactStream {
+    ArtifactStream {
         chunks: chunk_rx,
         pipeline,
-    })
+    }
 }
 
 /// Drive the format writer from the batch channel on a blocking thread. Runs until the query
@@ -266,6 +268,24 @@ pub(super) fn map_demofusion_err(e: &demofusion::DemoError) -> APIError {
             format!("Live broadcast error: {e}"),
         ),
         _ => APIError::internal(format!("Failed to query demo: {e}")),
+    }
+}
+
+/// Name the failing query in a multi-query job's error; a single-query job's error is unchanged.
+pub(super) fn for_query(e: APIError, index: usize, total: usize) -> APIError {
+    if total <= 1 {
+        return e;
+    }
+    let n = index.saturating_add(1);
+    match e {
+        APIError::StatusMsg { status, message } => APIError::StatusMsg {
+            status,
+            message: format!("Query {n} of {total}: {message}"),
+        },
+        APIError::InternalError { message } => APIError::InternalError {
+            message: format!("Query {n} of {total}: {message}"),
+        },
+        other => other,
     }
 }
 
