@@ -88,18 +88,24 @@ static PARSE_POOL: LazyLock<core::result::Result<rayon::ThreadPool, rayon::Threa
 /// demo cannot be parsed, or `DataFusion` fails to plan or execute the query
 /// (see [`DemoError`](super::DemoError)).
 pub async fn query(demo: Bytes, query: &str) -> Result<SendableRecordBatchStream> {
-    parse(demo, &[query]).await?.query(query).await
+    parse(demo, &[query], &mut ParseStats::default())
+        .await?
+        .query(query)
+        .await
 }
 
 /// Parse `demo` once for all of `queries`, collecting the union of the tables and columns they
 /// reference. Run each of them with [`ParsedDemo::query`].
 ///
+/// `stats` is filled in as the parse goes, so it also says what a parse that failed had cost
+/// (most expensively: one whose tables outgrew the shared memory pool).
+///
 /// # Errors
 ///
 /// Returns an error if `queries` is empty, a query is not a single read-only `SELECT` or does not
 /// plan against the demo's tables, or the demo cannot be parsed (see [`DemoError`](super::DemoError)).
-pub async fn parse(demo: Bytes, queries: &[&str]) -> Result<ParsedDemo> {
-    parse_stream::<SyncDemoStream>(demo, queries).await
+pub async fn parse(demo: Bytes, queries: &[&str], stats: &mut ParseStats) -> Result<ParsedDemo> {
+    parse_stream::<SyncDemoStream>(demo, queries, stats).await
 }
 
 /// A demo's tables, parsed for a set of queries and held in the shared memory pool until this and
@@ -107,7 +113,6 @@ pub async fn parse(demo: Bytes, queries: &[&str]) -> Result<ParsedDemo> {
 pub struct ParsedDemo {
     ctx: SessionContext,
     tables: Arc<MemoryReservation>,
-    stats: ParseStats,
 }
 
 /// What parsing a demo cost, for accounting the work a caller's queries caused.
@@ -136,6 +141,10 @@ pub struct ParseStats {
     pub table_rows: usize,
     /// Memory the collected tables hold in the shared pool while the queries run.
     pub table_bytes: usize,
+    /// Table bytes the largest attempt parsed, including one that outgrew the pool and was dropped
+    /// (its `table_bytes` stays 0). Segments already in flight when the pool ran out are counted
+    /// too, so this can exceed the pool.
+    pub peak_parsed_bytes: usize,
 }
 
 impl core::fmt::Debug for ParsedDemo {
@@ -143,18 +152,11 @@ impl core::fmt::Debug for ParsedDemo {
         f.debug_struct("ParsedDemo")
             .field("session_id", &self.ctx.session_id())
             .field("tables", &self.tables)
-            .field("stats", &self.stats)
             .finish()
     }
 }
 
 impl ParsedDemo {
-    /// What parsing the demo cost.
-    #[must_use]
-    pub const fn stats(&self) -> &ParseStats {
-        &self.stats
-    }
-
     /// Run `query` over the parsed tables and return a stream of its result batches.
     ///
     /// `query` should be one of the queries the demo was [`parse`]d for: the tables only hold the
@@ -183,6 +185,7 @@ impl ParsedDemo {
 async fn parse_stream<D: BuildStream + 'static>(
     demo: Bytes,
     queries: &[&str],
+    stats: &mut ParseStats,
 ) -> Result<ParsedDemo> {
     if queries.is_empty() {
         return Err(DemoError::Schema("no query to run".to_owned()));
@@ -193,7 +196,6 @@ async fn parse_stream<D: BuildStream + 'static>(
     }
 
     let started = Instant::now();
-    let mut stats = ParseStats::default();
 
     let discovered = {
         let (demo, referenced) = (demo.clone(), referenced.clone());
@@ -236,10 +238,11 @@ async fn parse_stream<D: BuildStream + 'static>(
     let (collected, tables) = loop {
         let tables = Arc::new(reservation("demo tables")?);
         let waiting = Instant::now();
-        admit(&tables, need, started).await?;
+        let admitted = admit(&tables, need, started).await;
         stats.memory_wait_ms = stats
             .memory_wait_ms
             .saturating_add(millis(waiting.elapsed()));
+        admitted?;
         stats.attempts = stats.attempts.saturating_add(1);
         let parsed = Arc::new(AtomicUsize::new(0));
         let parsing = Instant::now();
@@ -263,6 +266,8 @@ async fn parse_stream<D: BuildStream + 'static>(
             .await
         };
         stats.parse_ms = stats.parse_ms.saturating_add(millis(parsing.elapsed()));
+        stats.parse_thread_ms = thread_time.load(Ordering::Relaxed) / 1000;
+        stats.peak_parsed_bytes = stats.peak_parsed_bytes.max(parsed.load(Ordering::Relaxed));
         match attempt {
             Ok(collected) => break (collected, tables),
             Err(e) if is_out_of_memory(&e) && started.elapsed() < MEMORY_WAIT => {
@@ -286,11 +291,10 @@ async fn parse_stream<D: BuildStream + 'static>(
     tables.try_resize(table_bytes)?;
     stats.table_bytes = table_bytes;
     stats.table_rows = collected.num_rows();
-    stats.parse_thread_ms = thread_time.load(Ordering::Relaxed) / 1000;
     debug!(table_bytes, "Demo tables collected");
 
     let ctx = session_with_tables(&referenced_entities, &event_types, &projections, &collected)?;
-    Ok(ParsedDemo { ctx, tables, stats })
+    Ok(ParsedDemo { ctx, tables })
 }
 
 /// A query session with the collected tables registered, each with the schema its projection
@@ -750,7 +754,9 @@ mod tests {
 
     #[tokio::test]
     async fn parse_rejects_no_queries() {
-        parse(Bytes::new(), &[]).await.unwrap_err();
+        parse(Bytes::new(), &[], &mut ParseStats::default())
+            .await
+            .unwrap_err();
     }
 
     #[tokio::test]

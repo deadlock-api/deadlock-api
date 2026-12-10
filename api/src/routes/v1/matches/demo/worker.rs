@@ -197,6 +197,29 @@ async fn run_job(mut redis: ConnectionManager, r2: &AmazonS3, public_url: &str, 
 
     let completed_at = chrono::Utc::now().timestamp();
     record.completed_at = Some(completed_at);
+    log_finished(
+        &job,
+        &record,
+        &timings,
+        running_since,
+        completed_at,
+        started,
+    );
+
+    if let Err(e) = store_job(&mut redis, &job.job_id, &record).await {
+        error!("Failed to store demo query job {} result: {e}", job.job_id);
+    }
+}
+
+/// Log one finished job: who submitted it, what it cost per phase, and how it ended.
+fn log_finished(
+    job: &QueryJob,
+    record: &JobRecord,
+    timings: &PhaseTimings,
+    running_since: i64,
+    completed_at: i64,
+    started: Instant,
+) {
     info!(
         job_id = %job.job_id,
         match_id = job.match_id,
@@ -226,6 +249,7 @@ async fn run_job(mut redis: ConnectionManager, r2: &AmazonS3, public_url: &str, 
         entity_columns = timings.parse_stats.entity_columns,
         table_rows = timings.parse_stats.table_rows,
         table_bytes = timings.parse_stats.table_bytes,
+        peak_parsed_bytes = timings.parse_stats.peak_parsed_bytes,
         query_ms = timings.query_ms,
         result_rows = timings.result_rows,
         upload_wait_ms = timings.upload_wait_ms,
@@ -235,10 +259,6 @@ async fn run_job(mut redis: ConnectionManager, r2: &AmazonS3, public_url: &str, 
         error = record.error.as_deref(),
         "Finished demo query job"
     );
-
-    if let Err(e) = store_job(&mut redis, &job.job_id, &record).await {
-        error!("Failed to store demo query job {} result: {e}", job.job_id);
-    }
 }
 
 /// Per-phase wall time and sizes of one job, logged on `Finished demo query job` so job
@@ -256,8 +276,8 @@ struct PhaseTimings {
     demo_bytes: u64,
     /// Schema discovery, query projection planning and the full demo parse (`demofusion::parse`).
     parse_ms: u64,
-    /// The parse's breakdown and cost (thread time, parsed table size, memory-pool wait), once
-    /// it finished.
+    /// The parse's breakdown and cost (thread time, parsed table size, memory-pool wait), also
+    /// for a parse that failed.
     parse_stats: demofusion::ParseStats,
     /// SQL execution and serialization of every query, until each one's last artifact chunk is
     /// produced.
@@ -311,11 +331,11 @@ async fn process(
     timings.phase = "parse";
     let t = Instant::now();
     let queries: Vec<&str> = job.queries.iter().map(String::as_str).collect();
-    let parsed = demofusion::parse(demo, &queries)
-        .await
-        .map_err(|e| map_demofusion_err(&e))?;
+    // The stats are filled in even when the parse fails: one that outgrew the memory pool is the
+    // most expensive kind of job.
+    let parsed = demofusion::parse(demo, &queries, &mut timings.parse_stats).await;
     timings.parse_ms = millis(t);
-    timings.parse_stats = *parsed.stats();
+    let parsed = parsed.map_err(|e| map_demofusion_err(&e))?;
 
     // One at a time: the queries share the parsed tables, and running them side by side would
     // only stack their operators' memory in the shared pool.
