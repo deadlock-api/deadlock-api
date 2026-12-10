@@ -6,10 +6,12 @@
 //! flushing, so each table ends up as one contiguous batch with no intermediate
 //! copies. Nothing is emitted until the whole demo has been parsed.
 
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use datafusion::arrow::record_batch::RecordBatch;
+use datafusion::error::DataFusionError;
 use haste_core::entities::{DeltaHeader, Entity};
 use haste_core::parser::{Context, Visitor};
 
@@ -45,6 +47,9 @@ pub(crate) struct CollectingVisitor {
     /// When false, callbacks update no builders. Set during the warm-up fast-forward that
     /// establishes parser state for a later segment without emitting its rows.
     collecting: bool,
+    /// Set by whoever runs this visitor alongside others to stop the parse early (another segment
+    /// outgrew the memory pool, so this one's rows will be dropped anyway).
+    abort: Option<Arc<AtomicBool>>,
 }
 
 impl CollectingVisitor {
@@ -91,7 +96,26 @@ impl CollectingVisitor {
             entities: entity_map,
             events,
             collecting: true,
+            abort: None,
         })
+    }
+
+    /// Stop the parse with an out-of-memory error once `abort` is set.
+    pub(crate) fn with_abort(mut self, abort: Arc<AtomicBool>) -> Self {
+        self.abort = Some(abort);
+        self
+    }
+
+    fn check_abort(&self) -> Result<(), DemoError> {
+        match &self.abort {
+            Some(abort) if abort.load(Ordering::Relaxed) => {
+                Err(DataFusionError::ResourcesExhausted(
+                    "demo parse stopped: the shared demo-query pool ran out".to_owned(),
+                )
+                .into())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Finish every builder into its single table batch.
@@ -141,6 +165,7 @@ impl Visitor for CollectingVisitor {
         if !self.collecting {
             return Ok(());
         }
+        self.check_abort()?;
         let hash = entity.serializer().serializer_name.hash;
         if let Some((_, collector)) = self.entities.iter_mut().find(|(h, _)| *h == hash) {
             collector
@@ -159,6 +184,7 @@ impl Visitor for CollectingVisitor {
         if !self.collecting {
             return Ok(());
         }
+        self.check_abort()?;
         if let Some((_, collector)) = self.events.iter_mut().find(|(id, _)| *id == packet_type)
             && let Some(event) = decode_event(packet_type, data)
         {

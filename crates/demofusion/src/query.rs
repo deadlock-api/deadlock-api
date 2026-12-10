@@ -16,7 +16,7 @@
 //! ```
 
 use core::pin::Pin;
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use core::task::{Context, Poll};
 use core::time::Duration;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -260,6 +260,7 @@ async fn parse_stream<D: BuildStream + 'static>(
                     parsed: &parsed,
                     thread_time: &thread_time,
                     demo_len,
+                    exhausted: Arc::new(AtomicBool::new(false)),
                 };
                 parse_and_collect::<D>(&demo, &specs, &events, &budget)
             })
@@ -601,8 +602,13 @@ fn parse_and_collect<D: BuildStream>(
         (0..num_segments)
             .into_par_iter()
             .map(|ordinal| -> Result<CollectedBatches> {
+                // Once a segment has outgrown the pool this attempt is dropped, so parsing the
+                // rest would only burn CPU and hold memory the pool no longer accounts for:
+                // segments not started yet skip, running ones stop at their next row.
+                budget.check_not_exhausted()?;
                 let segment_started = Instant::now();
-                let visitor = CollectingVisitor::new(entity_specs, event_types)?;
+                let visitor = CollectingVisitor::new(entity_specs, event_types)?
+                    .with_abort(Arc::clone(&budget.exhausted));
                 let mut parser = sync_parser::<D, _>(demo_bytes.clone(), visitor)?;
                 if let Some(shared_state) = &shared_state {
                     parser.set_shared_state(shared_state.clone());
@@ -611,6 +617,11 @@ fn parse_and_collect<D: BuildStream>(
                 // tolerated and whatever was collected so far is kept.
                 if let Err(e) = parser.run_full_packet_indexed(&full_packets, ordinal) {
                     debug!("Demo segment {ordinal} parse ended early: {e}");
+                }
+                // A segment stopped by the abort flag holds a partial table: drop it.
+                if let Err(e) = budget.check_not_exhausted() {
+                    budget.add_thread_time(segment_started);
+                    return Err(e);
                 }
                 let segment = parser.into_visitor().finish()?;
                 budget.add_thread_time(segment_started);
@@ -648,6 +659,8 @@ struct TableBudget<'a> {
     /// Microseconds the parse threads spent on this demo, across attempts.
     thread_time: &'a AtomicU64,
     demo_len: usize,
+    /// Set once a segment failed to reserve its tables, so the other segments stop parsing.
+    exhausted: Arc<AtomicBool>,
 }
 
 impl TableBudget<'_> {
@@ -669,8 +682,23 @@ impl TableBudget<'_> {
         let deficit = parsed
             .saturating_add(self.demo_len)
             .saturating_sub(self.tables.size());
-        if deficit > 0 {
-            grow_leaving_headroom(self.tables, deficit)?;
+        if deficit > 0
+            && let Err(e) = grow_leaving_headroom(self.tables, deficit)
+        {
+            self.exhausted.store(true, Ordering::Relaxed);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Fails (as out of memory, so the attempt is retried like the segment that ran out) once
+    /// another segment of this attempt outgrew the pool.
+    fn check_not_exhausted(&self) -> Result<()> {
+        if self.exhausted.load(Ordering::Relaxed) {
+            return Err(DataFusionError::ResourcesExhausted(
+                "demo tables outgrew the shared demo-query pool in another segment".to_owned(),
+            )
+            .into());
         }
         Ok(())
     }
@@ -750,6 +778,27 @@ mod tests {
         assert!(matches!(slot, EntityProjection::All));
         slot.merge(columns(&[4]));
         assert!(matches!(slot, EntityProjection::All));
+    }
+
+    #[test]
+    fn segments_stop_once_the_pool_ran_out() {
+        let tables = reservation("test tables").unwrap();
+        let (parsed, thread_time) = (AtomicUsize::new(0), AtomicU64::new(0));
+        let budget = TableBudget {
+            tables: &tables,
+            parsed: &parsed,
+            thread_time: &thread_time,
+            // More than the whole pool, so the first reservation fails.
+            demo_len: MEMORY_POOL_BYTES.saturating_add(1),
+            exhausted: Arc::new(AtomicBool::new(false)),
+        };
+        budget.check_not_exhausted().unwrap();
+        let segment = CollectedBatches {
+            entities: HashMap::new(),
+            events: HashMap::new(),
+        };
+        assert!(is_out_of_memory(&budget.reserve(&segment).unwrap_err()));
+        assert!(is_out_of_memory(&budget.check_not_exhausted().unwrap_err()));
     }
 
     #[tokio::test]
