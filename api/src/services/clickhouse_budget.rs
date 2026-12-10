@@ -112,6 +112,8 @@ pub(crate) fn acquire_slot(client: &RateLimitKey) -> APIResult<ClientSlot> {
         .acquire(client.client_id())
         .ok_or(APIError::TooManyInFlight {
             limit: SLOTS.limit(),
+            what: "requests to the analytics, bulk metadata and GraphQL endpoints run",
+            retry_after: Duration::from_secs(1),
         })
 }
 

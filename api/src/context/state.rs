@@ -315,6 +315,7 @@ impl AppState {
         let demo_query_queue = crate::routes::v1::matches::demo::DemoQueryQueue::spawn(
             redis_client.clone(),
             demo_extracts_client,
+            rate_limit_client.clone(),
             &config.demo_extracts_public_url,
         );
 

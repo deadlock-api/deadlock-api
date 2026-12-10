@@ -62,8 +62,14 @@ pub(super) enum APIError {
     },
     #[error("{0}")]
     ClickhouseBusy(crate::services::ch_admission::Busy),
-    #[error("More than {limit} requests in flight")]
-    TooManyInFlight { limit: usize },
+    /// A client has `limit` of `what` in flight already. `what` completes "At most {limit} of
+    /// your … at once".
+    #[error("More than {limit} {what} at once")]
+    TooManyInFlight {
+        limit: usize,
+        what: &'static str,
+        retry_after: Duration,
+    },
     #[error("PostgreSQL Error: {0}")]
     PostgreSQL(#[from] sqlx::Error),
     #[error("Redis Error: {0}")]
@@ -314,16 +320,17 @@ impl IntoResponse for APIError {
                     .insert(header::RETRY_AFTER, header::HeaderValue::from_static("5"));
                 res
             }
-            Self::TooManyInFlight { limit } => {
+            Self::TooManyInFlight {
+                limit,
+                what,
+                retry_after,
+            } => {
                 let mut res = build_error_response(
                     StatusCode::TOO_MANY_REQUESTS,
-                    format!(
-                        "At most {limit} of your requests to the analytics, bulk metadata and \
-                         GraphQL endpoints run at once. Wait for one to finish."
-                    ),
+                    format!("At most {limit} of your {what} at once. Wait for one to finish."),
                 );
                 res.headers_mut()
-                    .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+                    .insert(header::RETRY_AFTER, retry_after_secs(retry_after).into());
                 res
             }
             Self::PostgreSQL(e) => {

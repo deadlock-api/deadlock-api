@@ -40,6 +40,9 @@ pub(crate) struct JobRecord {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) result_urls: Vec<String>,
     pub(crate) error: Option<String>,
+    /// Rate limit units the job was charged, once it has finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cost_units: Option<u64>,
 }
 
 /// A job queued or running for longer than this has lost its worker to a restart or crash: the
@@ -101,6 +104,7 @@ mod tests {
             result_url: None,
             result_urls: Vec::new(),
             error: None,
+            cost_units: None,
         }
     }
 

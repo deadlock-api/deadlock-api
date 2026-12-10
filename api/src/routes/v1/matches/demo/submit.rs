@@ -1,5 +1,3 @@
-use core::time::Duration;
-
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
@@ -8,6 +6,7 @@ use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use super::cost::{self, BUDGET};
 use super::format::{for_query, map_demofusion_err};
 use super::job::{self, JobRecord, JobStatus};
 use super::schema::fetch_demo_schema;
@@ -17,22 +16,9 @@ use crate::context::AppState;
 use crate::error::{APIError, APIResult};
 use crate::middleware::request_id::RequestId;
 use crate::routes::v1::matches::salts::{SteamFallback, fetch_match_salts};
+use crate::services::rate_limiter::describe;
 use crate::services::rate_limiter::extractor::RateLimitKey;
-use crate::services::rate_limiter::{Quota, RateLimit, Scope, describe};
 use crate::utils::valve_replay::replay_file_url;
-
-/// The global quota is sized by the host's 1 Gbit/s inbound link: each job downloads a ~240 MB
-/// demo, and only ~60% of submits become jobs (the rest are deduplicated, invalid or have no
-/// demo). 1200 submits/h is ~45 MB/s of downloads, on top of up to ~55 MB/s of other inbound
-/// traffic in the busiest hours.
-const RATE_LIMIT: RateLimit = RateLimit::new(
-    "demo_query",
-    &[
-        Quota::new(Scope::Ip, 200, Duration::from_hours(1)),
-        Quota::new(Scope::Key, 400, Duration::from_hours(1)),
-        Quota::new(Scope::Global, 1200, Duration::from_hours(1)),
-    ],
-);
 
 /// Queries one job may run over its single parse of the demo.
 const MAX_QUERIES: usize = 16;
@@ -72,7 +58,7 @@ pub(super) struct DemoQueryJobResponse {
         (status = BAD_REQUEST, description = "Provided parameters are invalid, or the query does not plan against the demo's schema."),
         (status = NOT_FOUND, description = "No demo / salts available for the match"),
         (status = BAD_GATEWAY, description = "Valve's replay server failed to serve the demo"),
-        (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded or queue full"),
+        (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded, too many of your jobs queued or running, or the queue is full"),
         (status = INTERNAL_SERVER_ERROR, description = "Failed to queue the job")
     ),
     tags = ["Demo"],
@@ -87,8 +73,8 @@ artifact (Parquet or NDJSON).
 **Several queries over one demo:** send `queries` (up to 16) instead of `query`. The demo is
 downloaded and parsed once, collecting the columns all of them need, and the queries run one after
 another over those tables. Each produces its own artifact, listed in `result_urls` in submission
-order. This is much cheaper than a job per query, and counts as one submission against the rate
-limit. If any query fails, the whole job fails.
+order. This is much cheaper than a job per query: the download and parse, most of a job's cost,
+are paid once. If any query fails, the whole job fails.
 
 Each query is planned against the demo's schema (see `/demo/schema`) before the job is queued, so
 an unknown table or column is rejected right away with a `400`.
@@ -100,7 +86,7 @@ at a `CCitadelObserverPawn`, not the hero's `CCitadelPlayerPawn`. Join controlle
 hero id or pawn entity index rather than through `m_hPawn`.
 
     ",
-        RATE_LIMIT,
+        cost::limits(),
     )
 )]
 pub(super) async fn submit(
@@ -117,9 +103,11 @@ pub(super) async fn submit(
         )
     })?;
 
+    // Held by the job until it has finished and been charged; released on any early return.
+    let slot = cost::acquire_slot(&rate_limit_key)?;
     state
         .rate_limit_client
-        .check(&rate_limit_key, RATE_LIMIT)
+        .check(&rate_limit_key, BUDGET)
         .await?;
 
     let queries = match (req.query, req.queries) {
@@ -176,7 +164,7 @@ pub(super) async fn submit(
             .map_err(|e| for_query(map_demofusion_err(&e), index, queries.len()))?;
     }
 
-    let slot = state.demo_query_queue.reserve().ok_or_else(|| {
+    let queue_slot = state.demo_query_queue.reserve().ok_or_else(|| {
         APIError::status_msg(
             StatusCode::TOO_MANY_REQUESTS,
             "Demo query queue is full, retry later",
@@ -191,24 +179,25 @@ pub(super) async fn submit(
         status: JobStatus::Queued,
         match_id: req.match_id,
         format: req.format,
-        queue_ticket: slot.ticket,
+        queue_ticket: queue_slot.ticket,
         enqueued_at,
         running_since: None,
         completed_at: None,
         result_url: None,
         result_urls: Vec::new(),
         error: None,
+        cost_units: None,
     };
     job::store(&mut state.redis_client.clone(), &id, &record).await?;
 
-    slot.send(QueryJob {
+    queue_slot.send(QueryJob {
         job_id: id.clone(),
         match_id: req.match_id,
         demo_url,
         queries,
         format: req.format,
-        api_key: rate_limit_key.api_key,
-        client: rate_limit_key.client(),
+        rate_limit_key,
+        _slot: slot,
         request_id: request_id.map(|Extension(id)| id.0),
         enqueued_at,
         queue_ticket: 0, // overwritten by QuerySlot::send

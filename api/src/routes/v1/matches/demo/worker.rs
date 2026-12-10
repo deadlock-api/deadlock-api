@@ -17,13 +17,15 @@ use redis::aio::ConnectionManager;
 use reqwest::StatusCode;
 use tokio::sync::{Semaphore, mpsc};
 use tracing::{error, info, warn};
-use uuid::Uuid;
 
-use super::cost::JobCost;
+use super::cost::{JobCost, charge_finished};
 use super::format::{ArtifactStream, for_query, map_demofusion_err};
 use super::job::{JobRecord, JobStatus, store as store_job};
 use super::{OutputFormat, download, format};
 use crate::error::{APIError, APIResult};
+use crate::services::client_slots::ClientSlot;
+use crate::services::rate_limiter::RateLimitClient;
+use crate::services::rate_limiter::extractor::RateLimitKey;
 use crate::utils::valve_replay::is_zstd;
 
 /// Max jobs waiting in the channel before submits get a 429.
@@ -56,10 +58,11 @@ pub(crate) struct QueryJob {
     /// Run in order over one parse of the demo; each uploads its own artifact.
     pub(crate) queries: Vec<String>,
     pub(crate) format: OutputFormat,
-    /// Who submitted the job, so its logged cost can be attributed: the API key, the client
-    /// (IPv4 or `worker:<zone>`), and the submit's request id (joins `request_logs`).
-    pub(crate) api_key: Option<Uuid>,
-    pub(crate) client: String,
+    /// Who submitted the job: charged its cost once it has finished, and logged with it.
+    pub(crate) rate_limit_key: RateLimitKey,
+    /// One of the submitter's job slots, given back when the job is dropped after it was charged.
+    pub(crate) _slot: ClientSlot,
+    /// The submit's request id (joins `request_logs`).
     pub(crate) request_id: Option<String>,
     pub(crate) enqueued_at: i64,
     /// Set by [`QuerySlot::send`].
@@ -74,7 +77,12 @@ pub(crate) struct DemoQueryQueue {
 }
 
 impl DemoQueryQueue {
-    pub(crate) fn spawn(redis: ConnectionManager, r2: AmazonS3, public_url: &str) -> Self {
+    pub(crate) fn spawn(
+        redis: ConnectionManager,
+        r2: AmazonS3,
+        rate_limit_client: RateLimitClient,
+        public_url: &str,
+    ) -> Self {
         let (tx, mut rx) = mpsc::channel::<QueryJob>(MAX_QUEUE_DEPTH);
         let completed = Arc::new(AtomicU64::new(0));
         let public_url = Arc::<str>::from(public_url.trim_end_matches('/'));
@@ -91,11 +99,12 @@ impl DemoQueryQueue {
                 };
                 let redis = redis.clone();
                 let r2 = r2.clone();
+                let rate_limit_client = rate_limit_client.clone();
                 let public_url = Arc::clone(&public_url);
                 let completed = Arc::clone(&completed_worker);
                 tokio::spawn(async move {
                     let _permit = permit;
-                    run_job(redis, &r2, &public_url, job).await;
+                    run_job(redis, &r2, &rate_limit_client, &public_url, job).await;
                     completed.fetch_add(1, Ordering::Relaxed);
                 });
             }
@@ -137,13 +146,19 @@ impl QuerySlot {
     }
 }
 
-async fn run_job(mut redis: ConnectionManager, r2: &AmazonS3, public_url: &str, job: QueryJob) {
+async fn run_job(
+    mut redis: ConnectionManager,
+    r2: &AmazonS3,
+    rate_limit_client: &RateLimitClient,
+    public_url: &str,
+    job: QueryJob,
+) {
     info!(
         job_id = %job.job_id,
         match_id = job.match_id,
         format = job.format.extension(),
-        api_key = job.api_key.map(tracing::field::display),
-        client = %job.client,
+        api_key = job.rate_limit_key.api_key.map(tracing::field::display),
+        client = %job.rate_limit_key.client(),
         request_id = job.request_id.as_deref(),
         query_count = job.queries.len(),
         query = %job.queries.join("\n;\n"),
@@ -162,6 +177,7 @@ async fn run_job(mut redis: ConnectionManager, r2: &AmazonS3, public_url: &str, 
         result_url: None,
         result_urls: Vec::new(),
         error: None,
+        cost_units: None,
     };
     if let Err(e) = store_job(&mut redis, &job.job_id, &record).await {
         error!("Failed to mark demo query job {} running: {e}", job.job_id);
@@ -198,14 +214,20 @@ async fn run_job(mut redis: ConnectionManager, r2: &AmazonS3, public_url: &str, 
 
     let completed_at = chrono::Utc::now().timestamp();
     record.completed_at = Some(completed_at);
+    let cost = JobCost::of(&timings);
+    record.cost_units = Some(cost.charged_units().get());
     log_finished(
         &job,
         &record,
         &timings,
+        &cost,
         running_since,
         completed_at,
         started,
     );
+    // Charged before the record says the job finished, so a client that resubmits as soon as it
+    // sees the result is held to the cost.
+    charge_finished(rate_limit_client, &job.rate_limit_key, &cost).await;
 
     if let Err(e) = store_job(&mut redis, &job.job_id, &record).await {
         error!("Failed to store demo query job {} result: {e}", job.job_id);
@@ -217,18 +239,17 @@ fn log_finished(
     job: &QueryJob,
     record: &JobRecord,
     timings: &PhaseTimings,
+    cost: &JobCost,
     running_since: i64,
     completed_at: i64,
     started: Instant,
 ) {
-    // Shadow-logged only: what a cost-based limit would charge this job (see `cost`).
-    let cost = JobCost::of(timings);
     info!(
         job_id = %job.job_id,
         match_id = job.match_id,
         format = job.format.extension(),
-        api_key = job.api_key.map(tracing::field::display),
-        client = %job.client,
+        api_key = job.rate_limit_key.api_key.map(tracing::field::display),
+        client = %job.rate_limit_key.client(),
         request_id = job.request_id.as_deref(),
         query_count = job.queries.len(),
         status = ?record.status,
@@ -260,6 +281,7 @@ fn log_finished(
         artifact_bytes = timings.artifact_bytes,
         upload_parts = timings.upload_parts,
         cost_units = round3(cost.units()),
+        charged_units = cost.charged_units().get(),
         cost_capacity_s = round3(cost.capacity_seconds()),
         cost_link_in_s = round3(cost.link_in),
         cost_link_out_s = round3(cost.link_out),
@@ -399,8 +421,8 @@ async fn run_query(
         job_id = %job.job_id,
         match_id = job.match_id,
         format = job.format.extension(),
-        api_key = job.api_key.map(tracing::field::display),
-        client = %job.client,
+        api_key = job.rate_limit_key.api_key.map(tracing::field::display),
+        client = %job.rate_limit_key.client(),
         request_id = job.request_id.as_deref(),
         query_index = index,
         ok = outcome.is_ok(),

@@ -31,6 +31,9 @@ pub(super) struct DemoQueryStatusResponse {
     /// Failure reason, once `failed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    /// Rate limit units the job was charged, once `done` or `failed` (see `POST /demo/query`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cost_units: Option<u64>,
 }
 
 #[utoipa::path(
@@ -47,7 +50,8 @@ pub(super) struct DemoQueryStatusResponse {
 Returns the status of a demo query job. While `queued`/`running` it includes a rough
 `estimated_wait_seconds`; when `done` it includes `result_urls`, a public link to each
 query's Parquet artifact (or zstd-compressed `.ndjson.zst` artifact) in submission order,
-plus `result_url` for a single-query job; when `failed` it includes `error`.
+plus `result_url` for a single-query job; when `failed` it includes `error`. A finished job
+includes `cost_units`, what it was charged against the demo query rate limit.
 "
 )]
 pub(super) async fn status(
@@ -87,6 +91,7 @@ pub(super) async fn status(
             },
             result_url: record.result_url,
             error: record.error,
+            cost_units: record.cost_units,
         }),
     ))
 }
