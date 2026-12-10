@@ -86,4 +86,5 @@ export const TRACKER_SITES: readonly TrackerSite[] = [
   { name: "Funhaver", icon: "/tracker-sites/funhaver.webp" },
   { name: "Soulsheet", icon: "/tracker-sites/soulsheet.svg" },
   { name: "Grindlock", icon: "/tracker-sites/grindlock.svg" },
+  { name: "Deadlocked", icon: "/tracker-sites/deadlocked.webp" },
 ];
