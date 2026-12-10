@@ -346,6 +346,42 @@ function HeatGridDemo() {
   );
 }
 
+const HEAT_NAMES = ["Abrams", "Grey Talon", "Lady Geist", "Mo & Krill, a much longer name"];
+const HEAT_MODES = ["Normal", "Brawl"];
+
+function HeatGridWideDemo() {
+  return (
+    <div className="flex w-full max-w-md flex-col gap-2">
+      <HeatGrid label="Matches by hero and mode" columns={HEAT_MODES.length}>
+        <HeatGridHead corner="Hero" rowLabels="wide">
+          {HEAT_MODES.map((mode) => (
+            <HeatGridColumn key={mode}>{mode}</HeatGridColumn>
+          ))}
+        </HeatGridHead>
+        <HeatGridBody>
+          {HEAT_NAMES.map((name, row) => (
+            <HeatGridRow key={name} label={name} title={name}>
+              {HEAT_MODES.map((mode, column) => {
+                const matches = (row * 3 + column * 5) % 8;
+                return (
+                  <HeatGridCell
+                    key={mode}
+                    index={row * HEAT_MODES.length + column}
+                    label={`${name}, ${mode}: ${matches} matches`}
+                    color={
+                      matches ? `color-mix(in srgb, var(--positive) ${20 + matches * 10}%, var(--muted))` : undefined
+                    }
+                  />
+                );
+              })}
+            </HeatGridRow>
+          ))}
+        </HeatGridBody>
+      </HeatGrid>
+    </div>
+  );
+}
+
 function DataTableSpecimens() {
   const [selected, setSelected] = useState<number[]>([0, 1, 2]);
   return (
@@ -375,9 +411,14 @@ function DataTableSpecimens() {
       <Specimen
         name="HeatGrid"
         source="patterns/data-table/HeatGrid"
-        note="Readings over two axes. A real table with row and column headers and role=grid: one tab stop, arrows between cells, Home and End within a row, Control Home or End to the corners, Escape clears the inspected cell. A cell with no reading is hatched. value / onValueChange is the inspected cell."
+        note="Readings over two axes. A real table with row and column headers and role=grid: one tab stop, arrows between cells, Home and End within a row, Control Home or End to the corners, Escape clears the inspected cell. A cell with no reading is hatched. value / onValueChange is the inspected cell. HeatGridHead rowLabels: short (default) for a weekday or hour, wide for names, truncated past the column with the full name kept for assistive technology."
       >
-        <HeatGridDemo />
+        <Variants label='rowLabels="short" (default)' className="block">
+          <HeatGridDemo />
+        </Variants>
+        <Variants label='rowLabels="wide"' className="block">
+          <HeatGridWideDemo />
+        </Variants>
       </Specimen>
 
       <Specimen

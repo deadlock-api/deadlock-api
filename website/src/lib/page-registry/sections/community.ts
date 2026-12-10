@@ -69,7 +69,8 @@ export const COMMUNITY_PAGES: RegisteredPage[] = [
     title: "MCP & Data Lake",
     description:
       "the MCP server or connector for Claude, ChatGPT, Cursor and other AI assistants; download the raw match data " +
-      "or query it with SQL or DuckDB; the public data lake and data dumps",
+      "or query it with SQL or DuckDB; the public data lake and data dumps; a no-code query builder that filters, groups " +
+      "and aggregates the raw match data into automatic charts",
     path: "/data-dumps",
   },
   {

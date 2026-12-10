@@ -73,16 +73,21 @@ export function HeatGrid({
   );
 }
 
-/** The column headers. `corner` names the row axis for assistive technology; children are `HeatGridColumn`s. */
+/**
+ * The column headers. `corner` names the row axis for assistive technology; children are `HeatGridColumn`s.
+ * `rowLabels` sizes the row header column: `short` for a weekday or an hour, `wide` for names (heroes, modes), which
+ * truncate past it with the full name in their title.
+ */
 export function HeatGridHead({
   corner,
+  rowLabels = "short",
   children,
   ...props
-}: React.ComponentProps<typeof TableHeader> & { corner: string }) {
+}: React.ComponentProps<typeof TableHeader> & { corner: string; rowLabels?: "short" | "wide" }) {
   return (
-    <TableHeader data-slot="heat-grid-head" {...props}>
+    <TableHeader data-slot="heat-grid-head" data-row-labels={rowLabels} {...props}>
       <TableRow>
-        <TableHead className="h-4 w-7 p-0">
+        <TableHead className={cn("h-4 p-0", rowLabels === "wide" ? "w-36" : "w-7")}>
           <span className="sr-only">{corner}</span>
         </TableHead>
         {children}
@@ -110,7 +115,7 @@ export function HeatGridRow({
 }: React.ComponentProps<typeof TableRow> & { label: React.ReactNode }) {
   return (
     <TableRow data-slot="heat-grid-row" {...props}>
-      <TableHead scope="row" className="h-4 p-0 text-xs leading-none">
+      <TableHead scope="row" className="h-4 truncate p-0 pe-1 text-xs leading-none">
         {label}
       </TableHead>
       {children}

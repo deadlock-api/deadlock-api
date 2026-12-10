@@ -8,19 +8,21 @@ import {
   type ColumnInfo,
   type LakeTable,
   type LakeView,
-  type Manifest,
   lakeTables,
   lakeViews,
 } from "~/components/features/data-dumps/types";
 import { UsageInstructions } from "~/components/features/data-dumps/UsageInstructions";
 import { CATALOG_URL, MANIFEST_URL, formatBytes, formatTimestamp } from "~/components/features/data-dumps/utils";
 import { LakeViewRow } from "~/components/features/data-dumps/ViewRow";
+import { DataExplorer } from "~/components/features/data-explorer/DataExplorer";
 import { CopyableUrl } from "~/components/patterns/code/CopyableCode";
 import { TableEmptyRow } from "~/components/patterns/data-table/TableEmptyRow";
 import { PageHeader } from "~/components/patterns/page/PageHeader";
 import { PageShell } from "~/components/patterns/page/PageShell";
+import { Section } from "~/components/patterns/page/Section";
 import { ErrorState } from "~/components/patterns/states/ErrorState";
 import { LoadingState } from "~/components/patterns/states/LoadingState";
+import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { SearchInput } from "~/components/ui/search-input";
 import { Spinner } from "~/components/ui/spinner";
@@ -28,6 +30,7 @@ import { Inline, Stack } from "~/components/ui/stack";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/ui/table";
 import { Text } from "~/components/ui/text";
 import { datasetJsonLd, pageTitle, seo } from "~/lib/seo";
+import { lakeManifestQueryOptions } from "~/queries/lake-manifest-query";
 
 export const Route = createFileRoute("/data-dumps")({
   component: DataDumps,
@@ -52,21 +55,11 @@ export const Route = createFileRoute("/data-dumps")({
     }),
 });
 
-async function fetchManifest(): Promise<Manifest> {
-  const res = await fetch(MANIFEST_URL, { cache: "no-cache" });
-  if (!res.ok) throw new Error(`Failed to load manifest: ${res.status}`);
-  return res.json();
-}
-
 function DataDumps() {
   const [searchParam, setSearch] = useQueryState("q", parseAsString.withOptions({ history: "replace" }));
   const search = (searchParam ?? "").trim();
 
-  const manifest = useQuery({
-    queryKey: ["lake-manifest"],
-    queryFn: fetchManifest,
-    staleTime: 60_000,
-  });
+  const manifest = useQuery(lakeManifestQueryOptions);
 
   const tables: LakeTable[] = useMemo(() => (manifest.data ? lakeTables(manifest.data) : []), [manifest.data]);
   const views: LakeView[] = useMemo(() => (manifest.data ? lakeViews(manifest.data) : []), [manifest.data]);
@@ -92,7 +85,15 @@ function DataDumps() {
 
   return (
     <PageShell density="content" width="wide">
-      <PageHeader size="lg" title="MCP & Data Lake" />
+      <PageHeader
+        size="lg"
+        title="MCP & Data Lake"
+        actions={
+          <Button asChild variant="outline" size="sm">
+            <a href="#explorer">Explore without SQL</a>
+          </Button>
+        }
+      />
 
       <Stack gap={3}>
         <CopyableUrl label="Manifest" value={MANIFEST_URL} copyLabel="Copy manifest URL" />
@@ -187,6 +188,14 @@ function DataDumps() {
           </Text>
         )}
       </Stack>
+
+      <Section
+        id="explorer"
+        title="Data Explorer"
+        description="Filter, group and measure the lake without writing SQL, or edit the SQL yourself; the result is drawn as the chart that fits it."
+      >
+        <DataExplorer />
+      </Section>
     </PageShell>
   );
 }

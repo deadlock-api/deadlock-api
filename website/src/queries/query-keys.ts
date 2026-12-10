@@ -154,6 +154,11 @@ export const queryKeys = {
     ingestStatus: (accountId: number) => ["api-player-ingest-status", accountId] as const,
     yearRecap: (accountId: number, year: number) => ["api-player-year-recap", accountId, year] as const,
   },
+  lake: {
+    manifest: () => ["lake-manifest"] as const,
+    /** A `/v1/sql` query of the data explorer, by its exact text. */
+    sql: (query: string) => ["lake-sql", query] as const,
+  },
   patron: {
     all: ["patron"] as const,
     status: () => [...queryKeys.patron.all, "status"] as const,
