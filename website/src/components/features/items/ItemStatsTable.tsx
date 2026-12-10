@@ -45,10 +45,22 @@ import { formatPercent } from "~/lib/format";
 import { itemKeptRate, itemTierTotals, itemVsTier, type ItemVsTier } from "~/lib/item-table-trends";
 import { formatPp, WPA_GRADE_NAMES, wpaBarScale, wpaSignificant } from "~/lib/item-wpa";
 import { formatStatValue } from "~/lib/stat-format";
+import { cn } from "~/lib/utils";
 import { wilsonScoreInterval } from "~/lib/wilson";
 import type { SlimUpgrade } from "~/queries/asset-queries";
 
-const SORT_FIELDS = ["winRate", "vsTier", "wpa", "matches", "pickVsTier", "buyTime", "kept", "name", "tier"] as const;
+const SORT_FIELDS = [
+  "winRate",
+  "vsTier",
+  "enhanced",
+  "wpa",
+  "matches",
+  "pickVsTier",
+  "buyTime",
+  "kept",
+  "name",
+  "tier",
+] as const;
 type SortField = (typeof SORT_FIELDS)[number];
 const parseAsSortField = parseAsStringLiteral(SORT_FIELDS);
 const parseAsSortDirection = parseAsStringLiteral(["asc", "desc"] as const);
@@ -101,6 +113,11 @@ interface ItemStatsTableProps {
   /** Where the WPA column's values stand: loading, answered, or not available for these filters. */
   wpaState: WpaColumnState;
   /**
+   * Where the Enhanced column's values stand. Without it the column is left out: only Street Brawl has enhanced items, and
+   * the explorer asks for them for one hero only.
+   */
+  enhancedState?: EnhancedColumnState;
+  /**
    * What a row shows when expanded. Rendered inside each row's context, so it reads the row with `useItemStatsRow()`.
    * Without it the rows do not expand.
    */
@@ -129,7 +146,25 @@ export interface DisplayItemStats extends ItemVsTier {
   confidenceLower: number;
   /** The item's win probability added, when the WPA answer has a row for it. */
   wpa?: ItemWpaStats;
+  /** Its enhanced Street Brawl draft picks against its normal ones, when the enhanced answer has a row for it. */
+  enhanced?: EnhancedItemStats;
 }
+
+/** An item's enhanced picks (a Street Brawl draft offer of the item's enhanced version) beside its normal picks. */
+export interface EnhancedItemStats {
+  matches: number;
+  winRate: number;
+  /** The 95% range of the enhanced win rate. */
+  lower: number;
+  upper: number;
+  /** The win rate of the item's other, normal picks; undefined when every pick was enhanced. */
+  normalWinRate: number | undefined;
+  /** The share of the item's picks that were enhanced. */
+  share: number;
+}
+
+/** The Enhanced column's source: loading, answered (rows without a value had too few enhanced picks), or failed. */
+export type EnhancedColumnState = "pending" | "ready" | "error";
 
 /**
  * The WPA column's source. `ready`: rows without a value had too few purchases; `clamped` when the answer covers only the
@@ -151,20 +186,34 @@ interface ItemStatsTableRowProps {
   trendParams: AnalyticsApiItemStatsRequest;
   wpaState: WpaColumnState;
   wpaScale: number;
+  enhancedState?: EnhancedColumnState;
   prevStatsMap?: Map<number, { winrate: number; pickrate: number; normalizedPickrate: number }>;
   details?: ReactNode;
 }
 
 /**
- * Index, item, tier, WPA, win rate and pick rate (each with its difference to the tier), buy time, kept, confidence;
- * the expand toggle comes before them.
+ * Index, item, tier, WPA (Enhanced in Street Brawl, after the rates), win rate and pick rate (each with its difference to
+ * the tier), buy time, kept, confidence; the expand toggle comes before them.
  */
 const COLUMN_COUNT = 11;
+
+/**
+ * WPA measures Normal matches only and enhanced items exist in Street Brawl only, so a table shows one of the two. Enhanced
+ * is the wider (its label), so it comes in one step later and takes Bought At's step, which moves one further: Street
+ * Brawl's table is never wider than Normal's, and Street Brawl buys in fixed phases between rounds anyway.
+ */
+const WPA_COLUMN_CLASS = "hidden w-1/10 whitespace-nowrap @4xl:table-cell";
+const ENHANCED_COLUMN_CLASS = "hidden w-1/10 whitespace-nowrap @5xl:table-cell";
+/** Bought At's step: one later in Street Brawl, where the Enhanced column takes this one. */
+function boughtAtStep(enhancedState: EnhancedColumnState | undefined) {
+  return enhancedState === undefined ? "@5xl:table-cell" : "@6xl:table-cell";
+}
 
 export function getDisplayItemStats(
   data: ItemStats[] | undefined,
   assetsItems: SlimUpgrade[],
   wpaByItem?: ReadonlyMap<number, ItemWpaStats>,
+  enhancedByItem?: ReadonlyMap<number, ItemStats>,
 ): DisplayItemStats[] {
   if (!data || data.length === 0) return [];
   const baselineRow = data.reduce((max, d) => (d.matches > max.matches ? d : max), data[0]);
@@ -203,8 +252,24 @@ export function getDisplayItemStats(
       confidenceUpper: upper,
       confidenceLower: lower,
       wpa: wpaByItem?.get(d.item_id),
+      enhanced: enhancedStats(d, enhancedByItem?.get(d.item_id)),
     };
   });
+}
+
+/** `row`'s enhanced picks, from the answer that counts only those; `row` counts both kinds. */
+function enhancedStats(row: ItemStats, enhanced: ItemStats | undefined): EnhancedItemStats | undefined {
+  if (!enhanced || enhanced.matches === 0) return undefined;
+  const [lower, upper] = wilsonScoreInterval(enhanced.wins, enhanced.matches);
+  const normalMatches = row.matches - enhanced.matches;
+  return {
+    matches: enhanced.matches,
+    winRate: enhanced.wins / enhanced.matches,
+    lower,
+    upper,
+    normalWinRate: normalMatches > 0 ? (row.wins - enhanced.wins) / normalMatches : undefined,
+    share: Math.min(enhanced.matches / row.matches, 1),
+  };
 }
 
 // Confidence tier is 1-5
@@ -308,6 +373,57 @@ function WpaCell({ wpa, state, scale }: { wpa: ItemWpaStats | undefined; state: 
   );
 }
 
+/**
+ * An item's enhanced win rate, and below it the difference to its normal picks: colored only where the enhanced rate's
+ * 95% range leaves out the normal rate. The tooltip gives both rates and how many picks were enhanced.
+ */
+function EnhancedCell({
+  enhanced,
+  state,
+  itemName,
+}: {
+  enhanced: EnhancedItemStats | undefined;
+  state: EnhancedColumnState;
+  itemName: string;
+}) {
+  if (state === "pending") return <Skeleton className="h-4 w-full" />;
+  if (state === "error") return <NoValue label="Failed to load" />;
+  if (!enhanced) return <NoValue label="Too few enhanced picks" />;
+  const { normalWinRate } = enhanced;
+  const difference = normalWinRate === undefined ? undefined : enhanced.winRate - normalWinRate;
+  const significant = normalWinRate !== undefined && (enhanced.lower > normalWinRate || enhanced.upper < normalWinRate);
+  return (
+    <Tooltip
+      content={
+        <>
+          <TooltipHeader title={`Enhanced ${itemName}`} />
+          <TooltipStats>
+            <TooltipStat label="Enhanced win rate" value={formatPercent(enhanced.winRate)} />
+            <TooltipStat
+              label="Normal win rate"
+              value={normalWinRate === undefined ? "None" : formatPercent(normalWinRate)}
+            />
+            <TooltipStat label="Enhanced picks" value={enhanced.matches.toLocaleString("en-US")} />
+            <TooltipStat label="Share of picks" value={formatPercent(enhanced.share)} />
+          </TooltipStats>
+        </>
+      }
+    >
+      <TooltipTarget
+        display="block"
+        aria-label={`Enhanced win rate ${formatPercent(enhanced.winRate)}${
+          difference === undefined ? "" : `, ${formatPp(difference * 100)} vs normal`
+        }`}
+      >
+        <Stack gap={1}>
+          <span>{formatPercent(enhanced.winRate)}</span>
+          <Delta value={difference} unit=" pp" zero="visible" significant={significant} />
+        </Stack>
+      </TooltipTarget>
+    </Tooltip>
+  );
+}
+
 const ItemStatsTableRow = memo(function ItemStatsTableRow({
   row,
   index,
@@ -318,6 +434,7 @@ const ItemStatsTableRow = memo(function ItemStatsTableRow({
   trendParams,
   wpaState,
   wpaScale,
+  enhancedState,
   prevStatsMap,
   details,
 }: ItemStatsTableRowProps) {
@@ -354,9 +471,11 @@ const ItemStatsTableRow = memo(function ItemStatsTableRow({
       <TableCell className="hidden @md:table-cell">
         <div className="flex items-center gap-2">{row.item?.item_tier ?? "?"}</div>
       </TableCell>
-      <TableCell className="hidden @4xl:table-cell">
-        <WpaCell wpa={row.wpa} state={wpaState} scale={wpaScale} />
-      </TableCell>
+      {enhancedState === undefined && (
+        <TableCell className={WPA_COLUMN_CLASS}>
+          <WpaCell wpa={row.wpa} state={wpaState} scale={wpaScale} />
+        </TableCell>
+      )}
       <TableCell>
         <ItemStatTrend
           params={trendParams}
@@ -382,6 +501,11 @@ const ItemStatsTableRow = memo(function ItemStatsTableRow({
           />
         </ItemTrendValue>
       </TableCell>
+      {enhancedState !== undefined && (
+        <TableCell className={ENHANCED_COLUMN_CLASS}>
+          <EnhancedCell enhanced={row.enhanced} state={enhancedState} itemName={itemName} />
+        </TableCell>
+      )}
       <TableCell>
         <ItemStatTrend
           params={trendParams}
@@ -401,7 +525,7 @@ const ItemStatsTableRow = memo(function ItemStatsTableRow({
           {formatStatValue(row.pickVsTier, "multiple")}
         </ItemTrendValue>
       </TableCell>
-      <TableCell className="hidden text-center @5xl:table-cell">
+      <TableCell className={cn("hidden text-center", boughtAtStep(enhancedState))}>
         <ItemTrendValue {...trend} stat="buyTime">
           {formatStatValue(row.buyTime, "duration")}
         </ItemTrendValue>
@@ -470,6 +594,7 @@ export function ItemStatsTable({
   trendParams,
   prevStatsMap,
   wpaState,
+  enhancedState,
   details,
 }: ItemStatsTableProps) {
   const [sortField, setSortField] = useQueryState("item_sort_field", parseAsSortField.withDefault("winRate"));
@@ -513,43 +638,52 @@ export function ItemStatsTable({
   // One scale for every row, from all of them, so a filter or search does not rescale the bands.
   const wpaScale = useMemo(() => wpaBarScale(data?.map((row) => row.wpa) ?? []), [data]);
 
+  // A link sorted by a column the mode leaves out (Enhanced outside Street Brawl, WPA in it) sorts by win rate.
+  const hiddenSortKey = enhancedState === undefined ? "enhanced" : "wpa";
+  const rowSortField = rowSortKey === hiddenSortKey ? "winRate" : rowSortKey;
   const processedData = useMemo(() => {
     if (!data) return [];
     return [...data].sort((a, b) => {
       let aValue: number;
       let bValue: number;
 
-      if (rowSortKey === "name") {
+      if (rowSortField === "name") {
         const byName = (a.item?.name ?? "").localeCompare(b.item?.name ?? "");
         return rowSortDir === "asc" ? byName : -byName;
       }
-      if (rowSortKey === "tier") {
+      if (rowSortField === "tier") {
         // Within a tier, the stronger item first, whichever way the tiers run.
         const byTier = rowSortDir === "asc" ? a.itemTier - b.itemTier : b.itemTier - a.itemTier;
         return byTier || b.wins / b.matches - a.wins / a.matches;
       }
-      if (rowSortKey === "winRate") {
+      if (rowSortField === "winRate") {
         aValue = a.wins / a.matches;
         bValue = b.wins / b.matches;
-      } else if (rowSortKey === "vsTier") {
+      } else if (rowSortField === "vsTier") {
         aValue = a.vsTier;
         bValue = b.vsTier;
-      } else if (rowSortKey === "wpa") {
+      } else if (rowSortField === "enhanced") {
+        // Rows without a value last, whichever way the column runs.
+        if (a.enhanced === undefined || b.enhanced === undefined)
+          return (a.enhanced === undefined ? 1 : 0) - (b.enhanced === undefined ? 1 : 0);
+        aValue = a.enhanced.winRate;
+        bValue = b.enhanced.winRate;
+      } else if (rowSortField === "wpa") {
         // Rows without a value last, whichever way the column runs.
         if (a.wpa === undefined || b.wpa === undefined)
           return (a.wpa === undefined ? 1 : 0) - (b.wpa === undefined ? 1 : 0);
         aValue = a.wpa.wpa;
         bValue = b.wpa.wpa;
-      } else if (rowSortKey === "matches") {
+      } else if (rowSortField === "matches") {
         aValue = a.matches;
         bValue = b.matches;
-      } else if (rowSortKey === "pickVsTier") {
+      } else if (rowSortField === "pickVsTier") {
         aValue = a.pickVsTier;
         bValue = b.pickVsTier;
-      } else if (rowSortKey === "buyTime") {
+      } else if (rowSortField === "buyTime") {
         aValue = a.buyTime;
         bValue = b.buyTime;
-      } else if (rowSortKey === "kept") {
+      } else if (rowSortField === "kept") {
         aValue = a.keptRate;
         bValue = b.keptRate;
       } else {
@@ -558,7 +692,7 @@ export function ItemStatsTable({
 
       return rowSortDir === "asc" ? aValue - bValue : bValue - aValue;
     });
-  }, [data, rowSortKey, rowSortDir]);
+  }, [data, rowSortField, rowSortDir]);
 
   // Echo keystrokes before filtering and rendering the rows.
   const nameTerm = useDeferredValue(nameQuery).trim().toLowerCase();
@@ -674,16 +808,18 @@ export function ItemStatsTable({
                       </ColumnFilter>
                     }
                   />
-                  <SortableHeader
-                    label="WPA"
-                    sortKey="wpa"
-                    activeSortKey={sort.sortKey}
-                    sortDir={sort.dir}
-                    onSortChange={toggleSort}
-                    align="start"
-                    className="hidden w-1/10 whitespace-nowrap @4xl:table-cell"
-                    description={<WpaDescription state={wpaState} />}
-                  />
+                  {enhancedState === undefined && (
+                    <SortableHeader
+                      label="WPA"
+                      sortKey="wpa"
+                      activeSortKey={sort.sortKey}
+                      sortDir={sort.dir}
+                      onSortChange={toggleSort}
+                      align="start"
+                      className={WPA_COLUMN_CLASS}
+                      description={<WpaDescription state={wpaState} />}
+                    />
+                  )}
                   <SortableHeader
                     label="Win Rate"
                     sortKey="winRate"
@@ -720,6 +856,16 @@ export function ItemStatsTable({
                     onSortChange={toggleSort}
                     className="hidden w-1/10 whitespace-nowrap @4xl:table-cell"
                   />
+                  {enhancedState !== undefined && (
+                    <SortableHeader
+                      label="Enhanced"
+                      sortKey="enhanced"
+                      activeSortKey={sort.sortKey}
+                      sortDir={sort.dir}
+                      onSortChange={toggleSort}
+                      className={ENHANCED_COLUMN_CLASS}
+                    />
+                  )}
                   <SortableHeader
                     // Relative to the most bought item, like the hero tables' normalized pick rate; the item page's
                     // "Bought" is the share of players instead, so a bare "Pick Rate" read as a contradiction.
@@ -764,7 +910,7 @@ export function ItemStatsTable({
                     activeSortKey={sort.sortKey}
                     sortDir={sort.dir}
                     onSortChange={toggleSort}
-                    className="hidden w-1/10 whitespace-nowrap @5xl:table-cell"
+                    className={cn("hidden w-1/10 whitespace-nowrap", boughtAtStep(enhancedState))}
                   />
                   <SortableHeader
                     label="Kept"
@@ -790,6 +936,7 @@ export function ItemStatsTable({
                     trendParams={trendParams}
                     wpaState={wpaState}
                     wpaScale={wpaScale}
+                    enhancedState={enhancedState}
                     prevStatsMap={prevStatsMap}
                     details={details}
                   />

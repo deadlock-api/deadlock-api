@@ -3,6 +3,7 @@ import type { AnalyticsApiItemStatsRequest, ItemStats } from "deadlock_api_clien
 import { lazy, Suspense, useDeferredValue, useMemo } from "react";
 
 import {
+  type EnhancedColumnState,
   getDisplayItemStats,
   ItemStatsTable,
   useItemStatsRow,
@@ -156,6 +157,28 @@ export function ItemStatsExplorer({
     [wpaRequest.status, wpaQuery.data],
   );
 
+  // Street Brawl drafts sometimes offer an item's enhanced version, under the same item id: its own column compares the
+  // two. The main answer counts both, so the normal picks are the main answer less these. Asked for one hero only: the
+  // API has no rollup for enhanced picks, and a season of every hero's (2026-12-10: over 20 s) times out, one hero's
+  // takes half a second.
+  const hasEnhancedItems = gameMode === "street_brawl" && hero != null;
+  const enhancedQuery = useQuery({
+    ...itemStatsQueryOptions({ ...queryStatOptions, enhancedItems: "only" }),
+    enabled: hasEnhancedItems,
+    placeholderData: keepPreviousData,
+  });
+  const enhancedState: EnhancedColumnState | undefined = !hasEnhancedItems
+    ? undefined
+    : enhancedQuery.isError
+      ? "error"
+      : enhancedQuery.data === undefined
+        ? "pending"
+        : "ready";
+  const enhancedByItem = useMemo(
+    () => new Map((hasEnhancedItems ? (enhancedQuery.data ?? []) : []).map((row) => [row.item_id, row])),
+    [hasEnhancedItems, enhancedQuery.data],
+  );
+
   const prevQueryStatOptions: AnalyticsApiItemStatsRequest = {
     ...queryStatOptions,
     minUnixTimestamp: prevMinTimestamp ?? 0,
@@ -207,8 +230,8 @@ export function ItemStatsExplorer({
 
   const limitedData = useMemo(() => (limit ? sortedData.slice(0, limit) : sortedData), [sortedData, limit]);
   const displayData = useMemo(
-    () => getDisplayItemStats(limitedData, assetsItems || [], wpaByItem),
-    [limitedData, assetsItems, wpaByItem],
+    () => getDisplayItemStats(limitedData, assetsItems || [], wpaByItem, enhancedByItem),
+    [limitedData, assetsItems, wpaByItem, enhancedByItem],
   );
   // Every row takes these options, so a filter change re-renders the whole table. Deferred, that render is
   // interruptible and stays out of the interaction that changed the filter.
@@ -232,6 +255,7 @@ export function ItemStatsExplorer({
       trendParams={rowQueryOptions}
       prevStatsMap={prevStatsMap}
       wpaState={wpaState}
+      enhancedState={enhancedState}
       details={rowDetails}
     />
   );
