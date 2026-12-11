@@ -29,7 +29,7 @@ tower = { version = "0.5.3", features = ["limit", "tokio"] }
 tower-http = { version = "0.7.1", features = ["compression-full", "cors", "decompression-full", "normalize-path", "trace", "limit"] }
 tracing = "0.1.44"
 utoipa-scalar = { version = "0.4.0", features = ["axum"] }
-axum-prometheus = "0.10.1"
+axum-prometheus = "0.11.0"
 itertools = "0.15.0"
 futures = "0.3.34"
 snap = "1.1.2"
@@ -53,7 +53,7 @@ strum = { version = "0.28.0", features = ["derive"] }
 axum-extra = { version = "0.12.6", features = ["query"] }
 async-graphql = { version = "7", features = ["chrono", "dataloader", "tracing", "uuid"] }
 async-graphql-axum = "7"
-metrics = "0.24.6"
+metrics = "0.25.1"
 bytes = { version = "1.12.2", features = ["serde"] }
 thiserror = "2.0.21"
 rand = "0.10.4"
