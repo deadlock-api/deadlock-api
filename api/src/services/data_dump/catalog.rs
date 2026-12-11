@@ -1,5 +1,6 @@
-//! Builds the `DuckLake` catalog readers attach with
-//! `ATTACH 'ducklake:https://data.deadlock-api.com/v1/catalog.ducklake' (READ_ONLY)`.
+//! Builds the catalog readers attach: for the Parquet lake the `DuckLake` catalog
+//! (`ATTACH 'ducklake:https://data.deadlock-api.com/v1/catalog.ducklake' (READ_ONLY)`), for the
+//! Vortex lake a plain `DuckDB` database of views (see [`build_vortex`]).
 //!
 //! `DuckLake` refuses an `https://` `DATA_PATH` (it wants to create the directory), so the
 //! catalog is created with a dummy local data path and every file is registered by an absolute
@@ -17,7 +18,9 @@ use std::path::{Path, PathBuf};
 use duckdb::{Config, Connection, params};
 use tracing::warn;
 
-use super::manifest::{Column, FileKind, Manifest, PolicyKind, TableState, TableStatus, ViewState};
+use super::manifest::{
+    Column, FileEntry, FileKind, Manifest, PolicyKind, TableState, TableStatus, ViewState,
+};
 use super::{DumpError, asset_views};
 
 fn sql_str(s: &str) -> String {
@@ -134,6 +137,218 @@ pub(crate) fn build(
     })
 }
 
+/// Writes the Vortex lake's catalog into `dir` and returns its path. Blocking.
+///
+/// A plain `DuckDB` database that stock clients attach over HTTPS
+/// (`ATTACH 'https://data.deadlock-api.com/v2/catalog.duckdb' AS lake (READ_ONLY)`, after
+/// `INSTALL vortex; LOAD vortex`): a view per table over `read_vortex` of its published files
+/// (one branch per schema, `UNION ALL BY NAME`), the `<table>_latest` views, the
+/// `assets.*` views, column comments, and a `files` table with the manifest's per-file
+/// bounds for readers that pick files themselves. `read_vortex` binds from the first file
+/// of a list, so creating a view reads one footer per schema group through the public URL.
+pub(crate) fn build_vortex(dir: &Path, manifest: &Manifest) -> Result<BuiltCatalog, DumpError> {
+    std::fs::create_dir_all(dir)?;
+    let catalog_path = dir.join("catalog.duckdb");
+    let config = Config::default()
+        .with(
+            "extension_directory",
+            dir.join("extensions").to_string_lossy(),
+        )?
+        .with("temp_directory", dir.join("tmp").to_string_lossy())?;
+    let conn = Connection::open_in_memory_with_flags(config)?;
+    conn.execute_batch(
+        "INSTALL vortex; INSTALL httpfs; LOAD vortex; LOAD httpfs;
+         SET http_retries = 5; SET http_retry_wait_ms = 500;",
+    )?;
+    let duckdb_version: String = conn.query_row("SELECT version()", [], |row| row.get(0))?;
+    conn.execute_batch(&format!(
+        "ATTACH {} AS lake;",
+        sql_str(&catalog_path.to_string_lossy())
+    ))?;
+    for (name, table) in manifest
+        .tables
+        .iter()
+        .filter(|(_, t)| t.status == TableStatus::Ready)
+    {
+        register_vortex_table(&conn, name, table, &manifest.public_url)?;
+    }
+    create_files_table(&conn, manifest)?;
+    asset_views::register(&conn)?;
+    let mut views = catalog_views(&conn)?;
+    // A table's own view lists every file URL; the manifest has those already.
+    views.retain(|name, _| !manifest.tables.contains_key(name));
+    conn.execute_batch("CHECKPOINT lake; DETACH lake;")?;
+    conn.close().map_err(|(_, e)| e)?;
+    let wal = catalog_path.with_extension("duckdb.wal");
+    if let Err(e) = std::fs::remove_file(&wal)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        warn!("data dump: failed to remove {wal:?}: {e}");
+    }
+    Ok(BuiltCatalog {
+        path: catalog_path,
+        duckdb_version,
+        views,
+    })
+}
+
+/// The `SELECT` of a Vortex table's view over `files` (served under `public_url`):
+/// `read_vortex` needs every file of a list to have the first one's columns, so files are
+/// grouped by their column count, the widest group first (its column order wins), joined
+/// `UNION ALL BY NAME` (older files get `NULL` for columns added after them). Newest file
+/// first in each group. `None` without files.
+fn vortex_select(files: &[&FileEntry], public_url: &str) -> Option<String> {
+    let mut groups: BTreeMap<core::cmp::Reverse<Option<u32>>, Vec<&FileEntry>> = BTreeMap::new();
+    for file in files {
+        groups
+            .entry(core::cmp::Reverse(file.columns))
+            .or_default()
+            .push(file);
+    }
+    let selects: Vec<String> = groups
+        .into_values()
+        .map(|mut group| {
+            group.sort_by(|a, b| b.built_at.cmp(&a.built_at).then_with(|| a.key.cmp(&b.key)));
+            let urls: Vec<String> = group
+                .iter()
+                .map(|f| sql_str(&format!("{public_url}/{}", f.key)))
+                .collect();
+            format!("SELECT * FROM read_vortex([{}])", urls.join(", "))
+        })
+        .collect();
+    (!selects.is_empty()).then(|| selects.join(" UNION ALL BY NAME "))
+}
+
+/// Creates the view of table `name` in the attached `lake`, its column comments and, for
+/// incremental tables with deltas, the `<name>_latest` view.
+fn register_vortex_table(
+    conn: &Connection,
+    name: &str,
+    table: &TableState,
+    public_url: &str,
+) -> Result<(), DumpError> {
+    let files = table.published_files();
+    let Some(select) = vortex_select(&files, public_url) else {
+        return Ok(());
+    };
+    let ident = sql_ident(name);
+    conn.execute_batch(&format!("CREATE VIEW lake.{ident} AS {select};"))?;
+    comment_columns(conn, name, table);
+    create_latest_view(
+        conn,
+        name,
+        table,
+        files.iter().any(|f| f.kind != FileKind::Base),
+    );
+    Ok(())
+}
+
+/// Copies the manifest's column comments onto `lake.<name>`. Best effort.
+fn comment_columns(conn: &Connection, name: &str, table: &TableState) {
+    let ident = sql_ident(name);
+    for column in table.columns.iter().filter(|c| c.comment.is_some()) {
+        let sql = format!(
+            "COMMENT ON COLUMN lake.{ident}.{} IS {};",
+            sql_ident(&column.name),
+            sql_str(column.comment.as_deref().unwrap_or_default())
+        );
+        if let Err(e) = conn.execute_batch(&sql) {
+            warn!(
+                "data dump: could not comment column {name}.{}: {e}",
+                column.name
+            );
+        }
+    }
+}
+
+/// The `<name>_latest` view over `lake.<name>` of an incremental table that has increments.
+/// Best effort.
+fn create_latest_view(conn: &Connection, name: &str, table: &TableState, has_increments: bool) {
+    let (PolicyKind::Incremental, Some(watermark), true) =
+        (table.policy, &table.watermark, has_increments)
+    else {
+        return;
+    };
+    // Delta files can carry a newer version of a row already in a base file; this view
+    // resolves them the way ClickHouse's FINAL does. `start_time` is constant per
+    // (match_id, account_id); listing it in the partition key lets DuckDB push
+    // filters on it through the window instead of scanning the whole table.
+    let latest = sql_ident(&format!("{name}_latest"));
+    let view = format!(
+        "CREATE VIEW lake.{latest} AS SELECT * FROM lake.{} \
+         QUALIFY row_number() OVER (PARTITION BY match_id, account_id, start_time ORDER BY {} DESC) = 1;",
+        sql_ident(name),
+        sql_ident(watermark)
+    );
+    if let Err(e) = conn.execute_batch(&view) {
+        warn!("data dump: could not create {name}_latest view in the catalog: {e}");
+    } else if let Err(e) = conn.execute_batch(&format!(
+        "COMMENT ON VIEW lake.{latest} IS {};",
+        sql_str(&format!(
+            "{name} with duplicates resolved: only the newest {watermark} row per (match_id, account_id) \
+             is kept. Slower than {name}; use it when exact counts matter."
+        ))
+    )) {
+        warn!("data dump: could not comment the {name}_latest view: {e}");
+    }
+}
+
+/// `lake.files`: every published file of the ready tables with its URL and the manifest's
+/// bounds, so readers can pick the files of a `match_id` or `start_time` range themselves.
+fn create_files_table(conn: &Connection, manifest: &Manifest) -> Result<(), DumpError> {
+    conn.execute_batch(
+        "CREATE TABLE lake.files (
+            table_name VARCHAR, url VARCHAR, kind VARCHAR, generation UINTEGER, \"partition\" UBIGINT,
+            lo TIMESTAMPTZ, hi TIMESTAMPTZ, \"rows\" UBIGINT, bytes UBIGINT,
+            min_match_id UBIGINT, max_match_id UBIGINT,
+            min_start_time TIMESTAMPTZ, max_start_time TIMESTAMPTZ, built_at TIMESTAMPTZ, \"columns\" UINTEGER);
+         COMMENT ON TABLE lake.files IS 'Every data file of the tables'' views, with what it holds. \
+            To read only the files of a match_id range: SET VARIABLE f = (SELECT list(url) FROM lake.files \
+            WHERE table_name = ''match_player'' AND (kind <> ''base'' OR (min_match_id <= 105000099 AND max_match_id >= 105000000))); \
+            SELECT ... FROM read_vortex(getvariable(''f'')). Delta and residual files have no bounds: keep them. \
+            read_vortex needs every file of a list to have the same columns: files with the same columns value do; \
+            combine the lists of different values with UNION ALL BY NAME, as the table views do.';",
+    )?;
+    let mut insert = conn.prepare(
+        "INSERT INTO lake.files VALUES (?, ?, ?, ?, ?, to_timestamp(?), to_timestamp(?), ?, ?, ?, ?, \
+         to_timestamp(?), to_timestamp(?), ?::TIMESTAMPTZ, ?)",
+    )?;
+    conn.execute_batch("BEGIN;")?;
+    for (name, table) in manifest
+        .tables
+        .iter()
+        .filter(|(_, t)| t.status == TableStatus::Ready)
+    {
+        for f in table.published_files() {
+            let kind = match f.kind {
+                FileKind::Base => "base",
+                FileKind::Delta => "delta",
+                FileKind::Residual => "residual",
+                FileKind::Snapshot => "snapshot",
+            };
+            insert.execute(params![
+                name,
+                format!("{}/{}", manifest.public_url, f.key),
+                kind,
+                f.generation,
+                f.partition,
+                f.lo,
+                f.hi,
+                f.rows,
+                f.bytes,
+                f.min_match_id,
+                f.max_match_id,
+                f.min_start_time,
+                f.max_start_time,
+                f.built_at.to_rfc3339(),
+                f.columns,
+            ])?;
+        }
+    }
+    conn.execute_batch("COMMIT;")?;
+    Ok(())
+}
+
 /// The views of the attached `lake` by `<schema>.<name>` (`<name>` in `main`), each with the
 /// `SELECT` the catalog stores (`DuckLake` drops the catalog name from its references) and the
 /// columns it was bound with.
@@ -243,46 +458,13 @@ fn register_table(
     }
     conn.execute_batch("COMMIT;")?;
     // Outside the transaction: a failed statement would abort it.
-    for column in table.columns.iter().filter(|c| c.comment.is_some()) {
-        let sql = format!(
-            "COMMENT ON COLUMN lake.{ident}.{} IS {};",
-            sql_ident(&column.name),
-            sql_str(column.comment.as_deref().unwrap_or_default())
-        );
-        if let Err(e) = conn.execute_batch(&sql) {
-            warn!(
-                "data dump: could not comment column {name}.{}: {e}",
-                column.name
-            );
-        }
-    }
-    if table.policy == PolicyKind::Incremental
-        && let Some(watermark) = &table.watermark
-        && files.iter().any(|f| f.kind != FileKind::Base)
-    {
-        // Delta files can carry a newer version of a row already in a base file; this view
-        // resolves them the way ClickHouse's FINAL does. `start_time` is constant per
-        // (match_id, account_id); listing it in the partition key lets DuckDB push
-        // filters on it through the window instead of scanning the whole table.
-        let view = format!(
-            "CREATE VIEW lake.{} AS SELECT * FROM lake.{ident} \
-             QUALIFY row_number() OVER (PARTITION BY match_id, account_id, start_time ORDER BY {} DESC) = 1;",
-            sql_ident(&format!("{name}_latest")),
-            sql_ident(watermark)
-        );
-        if let Err(e) = conn.execute_batch(&view) {
-            warn!("data dump: could not create {name}_latest view in the catalog: {e}");
-        } else if let Err(e) = conn.execute_batch(&format!(
-            "COMMENT ON VIEW lake.{} IS {};",
-            sql_ident(&format!("{name}_latest")),
-            sql_str(&format!(
-                "{name} with duplicates resolved: only the newest {watermark} row per (match_id, account_id) \
-                 is kept. Slower than {name}; use it when exact counts matter."
-            ))
-        )) {
-            warn!("data dump: could not comment the {name}_latest view: {e}");
-        }
-    }
+    comment_columns(conn, name, table);
+    create_latest_view(
+        conn,
+        name,
+        table,
+        files.iter().any(|f| f.kind != FileKind::Base),
+    );
     Ok(())
 }
 
@@ -409,6 +591,125 @@ mod tests {
             v.columns.first().map(|c| c.ch_type.as_str()),
             Some("UTINYINT")
         );
+    }
+
+    fn vortex_file(key: &str, kind: FileKind, columns: Option<u32>, age_secs: i64) -> FileEntry {
+        FileEntry {
+            key: key.to_owned(),
+            kind,
+            generation: 1,
+            partition: None,
+            lo: None,
+            hi: Some(1),
+            rows: 1,
+            bytes: 1,
+            rows_by_partition: BTreeMap::new(),
+            built_at: chrono::Utc::now() - chrono::Duration::seconds(age_secs),
+            min_match_id: None,
+            max_match_id: None,
+            min_start_time: None,
+            max_start_time: None,
+            columns,
+        }
+    }
+
+    #[test]
+    fn vortex_views_read_one_list_per_schema() {
+        let old = vortex_file("t/old.vortex", FileKind::Base, Some(2), 20);
+        let new = vortex_file("t/new.vortex", FileKind::Delta, Some(3), 0);
+        let mid = vortex_file("t/mid.vortex", FileKind::Base, Some(2), 10);
+        assert_eq!(
+            vortex_select(&[&old, &new, &mid], "https://x").as_deref(),
+            Some(
+                "SELECT * FROM read_vortex(['https://x/t/new.vortex']) UNION ALL BY NAME \
+                 SELECT * FROM read_vortex(['https://x/t/mid.vortex', 'https://x/t/old.vortex'])"
+            )
+        );
+        assert_eq!(vortex_select(&[], "https://x"), None);
+    }
+
+    /// Installs the vortex extension and reads the asset JSON:
+    /// `cargo test -p deadlock-api build_vortex -- --ignored`.
+    #[test]
+    #[ignore = "downloads the vortex extension and the asset JSON"]
+    fn build_vortex_catalog_attaches_without_the_writer() {
+        let dir = std::env::temp_dir().join(format!("vortex-catalog-{}", uuid::Uuid::new_v4()));
+        let data = dir.join("data");
+        std::fs::create_dir_all(data.join("t")).unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&format!(
+            "INSTALL vortex; LOAD vortex;
+             COPY (SELECT 1::UBIGINT AS match_id, 7::UINTEGER AS account_id, TIMESTAMPTZ '2026-01-01' AS start_time, 1::UBIGINT AS created_at)
+                TO '{0}/t/a.vortex' (FORMAT vortex);
+             COPY (SELECT 1::UBIGINT AS match_id, 7::UINTEGER AS account_id, TIMESTAMPTZ '2026-01-01' AS start_time, 2::UBIGINT AS created_at, 'x' AS added)
+                TO '{0}/t/b.vortex' (FORMAT vortex);",
+            data.display()
+        ))
+        .unwrap();
+        drop(conn);
+        let mut manifest = Manifest::empty(
+            &data.to_string_lossy(),
+            super::super::manifest::LakeFormat::Vortex,
+        );
+        let mut table = TableState::new(
+            PolicyKind::Incremental,
+            vec![Column {
+                name: "added".to_owned(),
+                ch_type: "String".to_owned(),
+                comment: Some("added later".to_owned()),
+            }],
+        );
+        table.status = TableStatus::Ready;
+        table.generation = 1;
+        table.watermark = Some("created_at".to_owned());
+        table.files = vec![
+            vortex_file("t/a.vortex", FileKind::Base, Some(3), 10),
+            vortex_file("t/b.vortex", FileKind::Delta, Some(4), 0),
+        ];
+        manifest.tables.insert("t".to_owned(), table);
+
+        let built = build_vortex(&dir.join("build"), &manifest).unwrap();
+        assert!(!built.views.contains_key("t"));
+        assert!(
+            built.views.contains_key("t_latest"),
+            "{:?}",
+            built.views.keys()
+        );
+        assert!(built.views.keys().any(|v| v.starts_with("assets.")));
+
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&format!(
+            "LOAD vortex; ATTACH '{}' AS other (READ_ONLY);",
+            built.path.display()
+        ))
+        .unwrap();
+        let rows: (i64, i64, String) = conn
+            .query_row(
+                "SELECT count(*), count(added), (SELECT max(created_at)::VARCHAR FROM other.t_latest) FROM other.t",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(rows, (2, 1, "2".to_owned()));
+        let files: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM other.files WHERE table_name = 't' AND url LIKE '%.vortex'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(files, 2);
+        let comment: Option<String> = conn
+            .query_row(
+                "SELECT comment FROM duckdb_columns() WHERE database_name = 'other' \
+                 AND table_name = 't' AND column_name = 'added'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(comment.as_deref(), Some("added later"));
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

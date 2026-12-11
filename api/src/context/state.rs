@@ -18,6 +18,7 @@ use crate::services::ch_admission;
 use crate::services::ch_cache;
 use crate::services::data_dump::DataDump;
 use crate::services::data_dump::catalog::FooterSource;
+use crate::services::data_dump::manifest::LakeFormat;
 use crate::services::data_lake::{CatalogError, SnapshotCatalog};
 use crate::services::feature_flags::FeatureFlags;
 use crate::services::live_requests::LiveRequests;
@@ -448,7 +449,8 @@ impl ClickhouseClients {
     }
 }
 
-/// Spawns the hourly public data-lake dump. Only one replica works at a time (redis lease).
+/// Spawns the hourly public data-lake dump of every enabled lake (Parquet, Vortex). Only one
+/// replica works on a lake at a time (redis lease).
 fn spawn_data_dump(
     config: &Config,
     ch_client: &clickhouse::Client,
@@ -473,23 +475,44 @@ fn spawn_data_dump(
         // Exports run for up to two hours; the native protocol's progress packets keep the
         // connection busy meanwhile.
         .with_setting("wait_end_of_query", "1");
-    DataDump {
-        config: config.data_dump.clone(),
-        ch_dump: ch_client_dump,
-        ch_admin: ch_client.clone(),
-        pg: pg_client.clone(),
-        redis: redis_client.clone(),
-        feature_flags: feature_flags.clone(),
-        store: Arc::new(lake_store),
-        footer_source: FooterSource {
-            endpoint: config.r2.endpoint(),
-            bucket: config.data_dump.bucket.clone(),
-            access_key_id: config.data_dump.access_key_id.clone(),
-            secret_access_key: config.data_dump.secret_access_key.clone(),
-        },
-        work_dir: std::env::temp_dir().join("deadlock-data-dump"),
-    }
-    .spawn();
+    let store: Arc<dyn object_store::ObjectStore> = Arc::new(lake_store);
+    let lakes = [
+        (
+            config.data_dump.parquet_enabled,
+            LakeFormat::Parquet,
+            &config.data_dump.prefix,
+        ),
+        (
+            config.data_dump.vortex_enabled,
+            LakeFormat::Vortex,
+            &config.data_dump.vortex_prefix,
+        ),
+    ];
+    let dumps = lakes
+        .into_iter()
+        .filter(|(enabled, _, _)| *enabled)
+        .map(|(_, format, prefix)| DataDump {
+            config: config.data_dump.clone(),
+            format,
+            prefix: prefix.clone(),
+            ch_dump: ch_client_dump.clone(),
+            ch_admin: ch_client.clone(),
+            pg: pg_client.clone(),
+            redis: redis_client.clone(),
+            feature_flags: feature_flags.clone(),
+            store: Arc::clone(&store),
+            footer_source: FooterSource {
+                endpoint: config.r2.endpoint(),
+                bucket: config.data_dump.bucket.clone(),
+                access_key_id: config.data_dump.access_key_id.clone(),
+                secret_access_key: config.data_dump.secret_access_key.clone(),
+            },
+            work_dir: std::env::temp_dir()
+                .join("deadlock-data-dump")
+                .join(format.extension()),
+        })
+        .collect();
+    DataDump::spawn_all(dumps);
     Ok(())
 }
 

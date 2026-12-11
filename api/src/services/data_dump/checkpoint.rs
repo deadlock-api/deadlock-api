@@ -12,7 +12,6 @@ use tracing::{info, warn};
 
 use super::manifest::Manifest;
 
-const KEY: &str = "data_dump:checkpoint";
 /// A checkpoint older than this belongs to a tick that is long gone.
 const TTL_SECS: u64 = 7 * 24 * 3600;
 
@@ -24,10 +23,15 @@ fn continues(checkpoint: &Manifest, published: &Manifest) -> bool {
         && checkpoint.format_version == published.format_version
 }
 
-/// The working manifest of the tick that started from `published` and did not finish.
-pub(crate) async fn load(redis: &ConnectionManager, published: &Manifest) -> Option<Manifest> {
+/// The working manifest of the tick that started from `published` and did not finish, saved
+/// under the redis `key` of its lake.
+pub(crate) async fn load(
+    redis: &ConnectionManager,
+    key: &str,
+    published: &Manifest,
+) -> Option<Manifest> {
     let raw: Option<Vec<u8>> = match redis::cmd("GET")
-        .arg(KEY)
+        .arg(key)
         .query_async(&mut redis.clone())
         .await
     {
@@ -55,7 +59,7 @@ pub(crate) async fn load(redis: &ConnectionManager, published: &Manifest) -> Opt
 }
 
 /// Best effort: a failed save only costs the progress since the previous one.
-pub(crate) async fn save(redis: &ConnectionManager, manifest: &Manifest) {
+pub(crate) async fn save(redis: &ConnectionManager, key: &str, manifest: &Manifest) {
     let body = match serde_json::to_vec(manifest) {
         Ok(body) => body,
         Err(e) => {
@@ -64,7 +68,7 @@ pub(crate) async fn save(redis: &ConnectionManager, manifest: &Manifest) {
         }
     };
     let result: redis::RedisResult<()> = redis::cmd("SET")
-        .arg(KEY)
+        .arg(key)
         .arg(body)
         .arg("EX")
         .arg(TTL_SECS)
@@ -77,9 +81,9 @@ pub(crate) async fn save(redis: &ConnectionManager, manifest: &Manifest) {
 
 /// Drops the checkpoint after a publish. Best effort: a leftover one no longer continues the
 /// published manifest and is ignored.
-pub(crate) async fn clear(redis: &ConnectionManager) {
+pub(crate) async fn clear(redis: &ConnectionManager, key: &str) {
     let result: redis::RedisResult<()> = redis::cmd("DEL")
-        .arg(KEY)
+        .arg(key)
         .query_async(&mut redis.clone())
         .await;
     if let Err(e) = result {
@@ -92,10 +96,11 @@ mod tests {
     use chrono::Utc;
 
     use super::*;
+    use crate::services::data_dump::manifest::LakeFormat;
 
     #[test]
     fn only_a_checkpoint_of_the_published_manifest_continues() {
-        let mut published = Manifest::empty("https://data.example.com");
+        let mut published = Manifest::empty("https://data.example.com", LakeFormat::Parquet);
         published.version = 7;
         published.generated_at = Some(Utc::now());
 
