@@ -468,12 +468,15 @@ fn projection_setting(query: &PlayerPerformanceCurveQuery) -> &'static str {
     }
 }
 
-/// The player filters of `build_query`, joined.
-fn player_filters(query: &PlayerPerformanceCurveQuery) -> String {
+/// The player filters of `build_query`, joined. `match_scope` is the request's match-level filters (modes, time,
+/// badge, duration), each true or false for every player of a match alike.
+fn player_filters(query: &PlayerPerformanceCurveQuery, match_scope: &str) -> String {
     // With heroes given, a build is filtered through the matches its players had it in rather than on its column: the
     // hero curve projection has no build column, so `hero_build_id = …` reads the base table instead (58M rows and
     // 1.6 s cold for one Haze build over a season, against 0.67 s). A hero is in a match at most once, so the match and
-    // the hero name the player.
+    // the hero name the player. The match lookup takes the request's match filters too, which leave the outer read's
+    // rows as they are: without them it reads every match of the hero's build since the start (one build over 35 days
+    // at Eternus: 25.8M rows against 5.7M, -22% CPU, same result).
     let hero_ids = query.hero_ids.as_deref().filter(|ids| !ids.is_empty());
     let build_by_match = hero_ids.zip(query.hero_build_id);
     let player_filter_inputs = PlayerFilters {
@@ -508,7 +511,7 @@ fn player_filters(query: &PlayerPerformanceCurveQuery) -> String {
     ));
     if let Some((hero_ids, hero_build_id)) = build_by_match {
         player_filters.push(format!(
-            "match_id IN (SELECT match_id FROM match_player WHERE hero_id IN ({}) AND hero_build_id = {hero_build_id})",
+            "match_id IN (SELECT match_id FROM match_player WHERE {match_scope} AND hero_id IN ({}) AND hero_build_id = {hero_build_id})",
             id_list(hero_ids)
         ));
     }
@@ -517,7 +520,12 @@ fn player_filters(query: &PlayerPerformanceCurveQuery) -> String {
 
 fn build_query(query: &PlayerPerformanceCurveQuery) -> String {
     let info_filters = query.match_info().build();
-    let player_filters = player_filters(query);
+    let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
+    let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
+    let player_filters = player_filters(
+        query,
+        &format!("{match_mode_filter} AND {game_mode_filter} AND duration_s > 0 {info_filters}"),
+    );
 
     let resolution = query.resolution.unwrap_or(10);
     let (game_time_selection, position, additional_filter) = if resolution == 0 {
@@ -564,8 +572,6 @@ fn build_query(query: &PlayerPerformanceCurveQuery) -> String {
         })
         .to_string();
 
-    let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
-    let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
     // Cumulative permanent buff pickups at each stats tick, counted before the ARRAY JOIN so
     // only one UInt32 per tick is replicated (not the pickup-time array). Rows without pickup
     // timings (pre-6712 matches) are left out of the average via `has_buff_timings`.
@@ -748,10 +754,21 @@ mod proptests {
             ..Default::default()
         };
         let sql = build_query(&with_heroes);
-        assert!(sql.contains(
-            "match_id IN (SELECT match_id FROM match_player WHERE hero_id IN (8) AND hero_build_id = 696055)"
-        ));
+        assert!(sql.contains("AND hero_id IN (8) AND hero_build_id = 696055)"));
         assert_eq!(sql.matches("hero_build_id = 696055").count(), 1);
+
+        // The build's match lookup keeps to the request's matches.
+        let scoped = build_query(&PlayerPerformanceCurveQuery {
+            min_unix_timestamp: Some(1_793_908_800),
+            ..with_heroes
+        });
+        let lookup = scoped
+            .split("match_id IN (SELECT match_id FROM match_player WHERE ")
+            .nth(1)
+            .and_then(|rest| rest.split(" AND hero_id IN (8)").next())
+            .unwrap();
+        assert!(lookup.contains("start_time >= 1793908800"));
+        assert!(lookup.contains("duration_s > 0"));
 
         let without_heroes = PlayerPerformanceCurveQuery {
             hero_build_id: Some(696_055),
