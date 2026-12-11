@@ -1,7 +1,9 @@
-import type { EndOfMatchDistribution } from "~/components/features/builds/build-hooks";
+import { hasEndOfMatchDistribution, useEndOfMatchDistribution } from "~/components/features/builds/build-hooks";
 import { ChartLegend, ChartLegendItem } from "~/components/patterns/charts/ChartLegend";
 import { GAUSSIAN_COLORS, GaussianComparison } from "~/components/patterns/charts/GaussianComparison";
 import { PanelSection } from "~/components/patterns/panel/Panel";
+import { ErrorState } from "~/components/patterns/states/ErrorState";
+import { LoadingState } from "~/components/patterns/states/LoadingState";
 import { Delta } from "~/components/ui/delta";
 import { KeyValue, KeyValueCell, KeyValueList } from "~/components/ui/key-value";
 import { NoValue } from "~/components/ui/no-value";
@@ -14,17 +16,43 @@ import {
   type MetricGroup,
   metricNoise,
 } from "~/lib/build-performance";
+import type { BuildPurchaseFilters } from "~/queries/hero-build-stats-query";
 
-/** A metric's spread at the end of the match: the build's curve over the hero's. */
-function DistributionCard({ title, distribution }: { title: string; distribution: EndOfMatchDistribution }) {
+/** The build whose curve metrics open their end-of-match distributions, under the page's filters. */
+interface DistributionBuild {
+  heroId: number;
+  buildId: number;
+  filters: BuildPurchaseFilters;
+}
+
+/**
+ * A metric's spread at the end of the match: the build's curve over the hero's. Mounted when the card opens, so its
+ * curves are asked for then and not with every pick of a build.
+ */
+function DistributionCard({
+  title,
+  metric,
+  build,
+}: {
+  title: string;
+  metric: Parameters<typeof useEndOfMatchDistribution>[0]["metric"];
+  build: DistributionBuild;
+}) {
+  const { state, distribution } = useEndOfMatchDistribution({ ...build, metric });
   return (
     <div className="flex flex-col gap-2">
       <TooltipHeader title={title} subtitle="At the end of the match" />
-      <GaussianComparison
-        value={distribution.value}
-        reference={distribution.reference}
-        label={`${title} at the end of the match, this build against the hero`}
-      />
+      {state === "loading" ? (
+        <LoadingState variant="skeleton" label="distribution" className="h-20" />
+      ) : state === "error" ? (
+        <ErrorState variant="inline" title="Distribution failed to load" />
+      ) : (
+        <GaussianComparison
+          value={distribution?.value}
+          reference={distribution?.reference}
+          label={`${title} at the end of the match, this build against the hero`}
+        />
+      )}
       <ChartLegend label="Curves">
         <ChartLegendItem color={GAUSSIAN_COLORS.value} shape="line">
           This build
@@ -36,8 +64,6 @@ function DistributionCard({ title, distribution }: { title: string; distribution
     </div>
   );
 }
-
-const NO_DISTRIBUTIONS: Partial<Record<string, EndOfMatchDistribution>> = {};
 
 const GROUPS: { group: MetricGroup; title: string }[] = [
   { group: "combat", title: "Combat" },
@@ -53,7 +79,7 @@ export function BuildPlaystyle({
   totals,
   average,
   pending,
-  distributions = NO_DISTRIBUTIONS,
+  distributionBuild,
   children,
   trailing,
 }: {
@@ -61,8 +87,8 @@ export function BuildPlaystyle({
   totals: BuildPerformanceTotals | undefined;
   average: BuildPerformanceTotals | null;
   pending: boolean;
-  /** The end-of-match distributions behind some metrics, by metric key: their value opens a plot of the two. */
-  distributions?: Partial<Record<string, EndOfMatchDistribution>>;
+  /** The build whose curve metrics' values open a plot of their end-of-match distribution; none without it. */
+  distributionBuild?: DistributionBuild;
   /** A section of its own in the grid, after combat and economy: per-time numbers that need requests of their own. */
   children?: React.ReactNode;
   /** Sections under survival and support, in its column: the build's course over the match beside the souls. */
@@ -87,11 +113,13 @@ export function BuildPlaystyle({
                   <span className="inline-flex items-baseline gap-2">
                     {value === null ? (
                       <NoValue />
-                    ) : distributions[metric.key] ? (
+                    ) : distributionBuild && hasEndOfMatchDistribution(metric.key) ? (
                       <Tooltip
                         variant="preview"
                         trigger="toggle"
-                        content={<DistributionCard title={metric.label} distribution={distributions[metric.key]!} />}
+                        content={
+                          <DistributionCard title={metric.label} metric={metric.key} build={distributionBuild} />
+                        }
                       >
                         <TooltipTarget underline="dashed">{metric.format(value)}</TooltipTarget>
                       </Tooltip>

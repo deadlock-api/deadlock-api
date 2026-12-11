@@ -121,44 +121,48 @@ export interface EndOfMatchDistribution {
   reference: GaussianStats;
 }
 
+/** Whether the performance curve has a spread for the playstyle metric: its value opens a plot of it. */
+export function hasEndOfMatchDistribution(metricKey: string): metricKey is keyof typeof CURVE_FIELDS {
+  return Object.hasOwn(CURVE_FIELDS, metricKey);
+}
+
 /**
- * The build's and the hero's mean and spread of each curve metric at the end of the match (the last tenth of it), by
- * playstyle metric key: what a distribution in a tooltip is drawn from.
+ * A curve metric's mean and spread at the end of the match (the last tenth of it), the build's and the hero's. Asked for
+ * only by the card that plots it, when it opens: the build's curve reads every match of the hero in the range, about as
+ * much as the rest of the build's details together, and most picks of a build never open one.
  */
-export function useEndOfMatchDistributions({
+export function useEndOfMatchDistribution({
   heroId,
   buildId,
   filters,
-  active,
+  metric,
 }: {
   heroId: number;
   buildId: number;
   filters: BuildPurchaseFilters;
-  active: boolean;
-}): Partial<Record<keyof typeof CURVE_FIELDS, EndOfMatchDistribution>> {
+  metric: keyof typeof CURVE_FIELDS;
+}): { state: "loading" | "error" | "ready"; distribution: EndOfMatchDistribution | undefined } {
   const params = performanceCurveParams(heroId, filters, 10);
-  const buildQuery = useQuery({
-    ...playerPerformanceCurveQueryOptions({ ...params, heroBuildId: buildId }),
-    enabled: active,
-  });
-  const heroQuery = useQuery({ ...playerPerformanceCurveQueryOptions(params), enabled: active });
-  const last = <T extends { game_time: number }>(points: readonly T[] | undefined) =>
-    points?.reduce<T | undefined>(
+  const buildQuery = useQuery(playerPerformanceCurveQueryOptions({ ...params, heroBuildId: buildId }));
+  const heroQuery = useQuery(playerPerformanceCurveQueryOptions(params));
+  if (buildQuery.isPending || heroQuery.isPending) return { state: "loading", distribution: undefined };
+  if (buildQuery.isError || heroQuery.isError) return { state: "error", distribution: undefined };
+  const last = <T extends { game_time: number }>(points: readonly T[]) =>
+    points.reduce<T | undefined>(
       (latest, point) => (!latest || point.game_time > latest.game_time ? point : latest),
       undefined,
     );
   const build = last(buildQuery.data) as Record<string, number | null | undefined> | undefined;
   const hero = last(heroQuery.data) as Record<string, number | null | undefined> | undefined;
-  if (!build || !hero) return {};
-  return Object.fromEntries(
-    Object.entries(CURVE_FIELDS).map(([key, field]) => [
-      key,
-      {
-        value: { avg: build[`${field}_avg`], std: build[`${field}_std`] },
-        reference: { avg: hero[`${field}_avg`], std: hero[`${field}_std`] },
-      },
-    ]),
-  );
+  if (!build || !hero) return { state: "ready", distribution: undefined };
+  const field = CURVE_FIELDS[metric];
+  return {
+    state: "ready",
+    distribution: {
+      value: { avg: build[`${field}_avg`], std: build[`${field}_std`] },
+      reference: { avg: hero[`${field}_avg`], std: hero[`${field}_std`] },
+    },
+  };
 }
 
 /** Every item's shop category and price, by id, for `buildSlotCost`; empty until the items load. */

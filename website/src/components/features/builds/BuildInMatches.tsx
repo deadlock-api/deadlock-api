@@ -1,7 +1,7 @@
 import { Activity, ListOrdered, ShoppingBag, Swords } from "lucide-react";
 
 import { RankedEntityList, RankedEntityMetric, RankedEntityRow } from "~/components/domain/assets/RankedEntityList";
-import { useBuildItemUsage, useEndOfMatchDistributions, useSkillOrder } from "~/components/features/builds/build-hooks";
+import { useBuildItemUsage, useSkillOrder } from "~/components/features/builds/build-hooks";
 import { BuildByDuration } from "~/components/features/builds/BuildByDuration";
 import { BuildItemTile } from "~/components/features/builds/BuildItemTile";
 import { BuildMatchups } from "~/components/features/builds/BuildMatchups";
@@ -59,7 +59,6 @@ export function BuildInMatches({
 }) {
   const { usage, pending, stale } = useBuildItemUsage({ heroId, row, filters, active });
   const { slotAbilities, skillOrder } = useSkillOrder(heroId, row);
-  const distributions = useEndOfMatchDistributions({ heroId, buildId: row.hero_build_id, filters, active });
   // The items most of the build's players buy, listed or not, by when they buy them on average.
   const buyOrder = usage
     ? [...usage.byItem.values()]
@@ -238,7 +237,7 @@ export function BuildInMatches({
             totals={performance}
             average={averagePerformance}
             pending={performancePending}
-            distributions={distributions}
+            distributionBuild={active ? { heroId, buildId: row.hero_build_id, filters } : undefined}
             trailing={<BuildByDuration heroId={heroId} build={row} filters={filters} active={active} />}
           >
             <BuildSoulsByTime heroId={heroId} buildId={row.hero_build_id} filters={filters} active={active} />
