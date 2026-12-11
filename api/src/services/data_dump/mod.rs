@@ -238,8 +238,8 @@ impl DataDump {
     }
 
     /// The export target of a table with `columns`.
-    fn sink(&self, columns: &[Column]) -> sql::Sink<'_> {
-        sql::Sink::new(&self.config.named_collection, self.format, columns)
+    fn sink(&self, table: &str, columns: &[Column]) -> sql::Sink<'_> {
+        sql::Sink::new(&self.config.named_collection, self.format, table, columns)
     }
 
     /// Key of a new data file: `tables/<rest>.<extension>` under this lake's prefix.
@@ -439,20 +439,20 @@ impl DataDump {
         Ok(())
     }
 
-    /// Whether `ClickHouse` can write this lake's files: the Vortex lake needs the
-    /// `output_format_vortex_compression` setting.
+    /// Whether `ClickHouse` can write this lake's files: the Vortex lake needs the Vortex
+    /// writer settings of `ClickHouse` 26.12.
     async fn can_write(&self, exporter: &Exporter) -> Result<bool, DumpError> {
         if self.format == LakeFormat::Parquet {
             return Ok(true);
         }
         let supported = exporter
-            .fetch_i64(sql::supports_vortex_compact(), "vortex-support")
+            .fetch_i64(sql::supports_vortex_writer(), "vortex-support")
             .await?
             > 0;
         if !supported {
             warn!(
-                "data dump: ClickHouse has no output_format_vortex_compression setting \
-                 (needs a release with vortex 0.95 and ClickHouse#138096); skipping the Vortex lake"
+                "data dump: ClickHouse lacks the Vortex writer settings (needs 26.12+); \
+                 skipping the Vortex lake"
             );
         }
         Ok(supported)
@@ -559,7 +559,7 @@ impl DataDump {
         now_hi: i64,
     ) -> Result<Vec<FileEntry>, DumpError> {
         let step = format!("{name}-snapshot");
-        let sink = self.sink(columns);
+        let sink = self.sink(name, columns);
         let mut todo = match chunk_column {
             Some(column) => {
                 self.split_snapshot(
@@ -708,7 +708,7 @@ impl DataDump {
             return Ok(());
         };
         let name = table.name;
-        let sink = self.sink(&state.columns);
+        let sink = self.sink(name, &state.columns);
         let columns = column_count(&state.columns);
         state.watermark = Some(watermark.to_owned());
         state.partition_expr = Some(partition_expr.to_owned());

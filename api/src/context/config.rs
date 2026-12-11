@@ -228,8 +228,8 @@ pub(crate) struct DataDumpConfig {
     /// Vortex lake has replaced it.
     pub(crate) parquet_enabled: bool,
     /// Also export the lake as Vortex files with a plain `DuckDB` catalog under `vortex_prefix`
-    /// (`DATA_DUMP_VORTEX_ENABLED`). Needs a `ClickHouse` with the
-    /// `output_format_vortex_compression` setting; ticks are skipped until it has one.
+    /// (`DATA_DUMP_VORTEX_ENABLED`). Needs `ClickHouse` 26.12+ (its Vortex compression and
+    /// parallel encoding settings); ticks are skipped until then.
     pub(crate) vortex_enabled: bool,
     pub(crate) vortex_prefix: String,
     /// `ClickHouse` named collection holding the same R2 credentials for `INSERT INTO FUNCTION s3`.

@@ -36,11 +36,32 @@ const PARQUET_SETTINGS: &str = "output_format_parquet_compression_method = 'zstd
 
 /// The compact preset adds Zstd for strings and Pco for numbers to Vortex's default encodings.
 /// On a 262k-row `match_player` base file (2026-12-06, vortex 0.95): 369 MB instead of 779 MB
-/// (Parquet: 430 MB), 8.6 instead of 3.8 CPU-s to write on one thread, reads still 2–7x faster
-/// than Parquet in `DuckDB`. No other writer setting changed the size by more than 1%.
-/// `ClickHouse` releases before the setting (and vortex 0.95) reject it; see
-/// [`supports_vortex_compact`].
-const VORTEX_SETTINGS: &str = "output_format_vortex_compression = 'compact'";
+/// (Parquet: 430 MB), reads still 2–7x faster than Parquet in `DuckDB`. No other writer setting
+/// changed the size by more than 1%. The encoding runs on up to `max_threads` threads (4 for
+/// `dump_user`) and writes the same bytes as one thread: 4.1 s instead of 11.9 s wall for that
+/// file (`ClickHouse` 26.12). Releases before 26.12 reject both settings; see
+/// [`supports_vortex_writer`].
+const VORTEX_SETTINGS: &str =
+    "output_format_vortex_compression = 'compact', output_format_vortex_parallel_encoding = 1";
+
+/// Columns written with the default preset instead of the compact one: on the same file
+/// (2026-12-11, `DuckDB` 2.0.1, one thread) these decode ≥1.25x faster with it while their size
+/// grows ≤20%. Together +3.1 MB (+0.8%) per 369 MB file; queries filtering on
+/// `items.item_id` run 3.2x faster, on `account_id` 1.7x, hero aggregates 1.5x. The columns
+/// compact shrinks most (e.g. `stats.*` 1.3–5x, `custom_user_stats_deltas` 2.5x) stay compact
+/// although they decode ~2x slower. Names of columns the table no longer has are skipped.
+const VORTEX_DEFAULT_PRESET_COLUMNS: &[(&str, &[&str])] = &[(
+    "match_player",
+    &[
+        "items.item_id",
+        "account_id",
+        "assists",
+        "net_worth",
+        "last_hits",
+        "death_details.time_to_kill_s",
+        "accolades.accolade_id",
+    ],
+)];
 
 /// Where and how a table's files are written.
 pub(crate) struct Sink<'a> {
@@ -48,14 +69,22 @@ pub(crate) struct Sink<'a> {
     pub(crate) format: LakeFormat,
     /// The `SELECT` list of the export (see [`projection`]).
     pub(crate) projection: String,
+    /// The writer settings of the export (see [`writer_settings`]).
+    settings: String,
 }
 
 impl<'a> Sink<'a> {
-    pub(crate) fn new(named_collection: &'a str, format: LakeFormat, columns: &[Column]) -> Self {
+    pub(crate) fn new(
+        named_collection: &'a str,
+        format: LakeFormat,
+        table: &str,
+        columns: &[Column],
+    ) -> Self {
         Self {
             named_collection,
             format,
             projection: projection(format, columns),
+            settings: writer_settings(format, table, columns),
         }
     }
 
@@ -64,16 +93,38 @@ impl<'a> Sink<'a> {
     }
 
     fn settings(&self) -> String {
-        match self.format {
-            LakeFormat::Parquet => format!("{S3_SETTINGS}, {PARQUET_SETTINGS}"),
-            LakeFormat::Vortex => format!("{S3_SETTINGS}, {VORTEX_SETTINGS}"),
-        }
+        format!("{S3_SETTINGS}, {}", self.settings)
     }
 }
 
-/// Whether the server knows the Vortex compression setting the Vortex lake is written with.
-pub(crate) const fn supports_vortex_compact() -> &'static str {
-    "SELECT toInt64(count()) FROM system.settings WHERE name = 'output_format_vortex_compression'"
+/// The format settings that export `table` (with `columns`) in `format`.
+fn writer_settings(format: LakeFormat, table: &str, columns: &[Column]) -> String {
+    if format == LakeFormat::Parquet {
+        return PARQUET_SETTINGS.to_owned();
+    }
+    let overrides: Vec<String> = VORTEX_DEFAULT_PRESET_COLUMNS
+        .iter()
+        .filter(|(t, _)| *t == table)
+        .flat_map(|(_, names)| names.iter())
+        .filter(|name| columns.iter().any(|c| c.name == **name))
+        .map(|name| format!("{}: 'default'", quote(name)))
+        .collect();
+    if overrides.is_empty() {
+        VORTEX_SETTINGS.to_owned()
+    } else {
+        format!(
+            "{VORTEX_SETTINGS}, output_format_vortex_compression_by_column = {{{}}}",
+            overrides.join(", ")
+        )
+    }
+}
+
+/// Whether the server has the Vortex writer settings the Vortex lake is written with
+/// (`ClickHouse` 26.12+).
+pub(crate) const fn supports_vortex_writer() -> &'static str {
+    "SELECT toInt64(count() = 3) FROM system.settings WHERE name IN \
+     ('output_format_vortex_compression', 'output_format_vortex_compression_by_column', \
+     'output_format_vortex_parallel_encoding')"
 }
 
 /// The `SELECT` list that exports a table with `columns`: `*`, and for Vortex every column
@@ -493,7 +544,7 @@ mod tests {
     use super::*;
 
     fn parquet() -> Sink<'static> {
-        Sink::new("r2_dump", LakeFormat::Parquet, &[])
+        Sink::new("r2_dump", LakeFormat::Parquet, "t", &[])
     }
 
     fn column(name: &str, ch_type: &str) -> Column {
@@ -646,6 +697,7 @@ mod tests {
             column("match_id", "UInt64"),
             column("start_time", "DateTime"),
             column("team", "Enum8('Team0' = 0, 'Team1' = 1)"),
+            column("account_id", "UInt32"),
         ];
         assert_eq!(projection(LakeFormat::Parquet, &columns), "*");
         assert_eq!(
@@ -654,7 +706,7 @@ mod tests {
              CAST(`team` AS String) AS `team`)"
         );
         assert_eq!(projection(LakeFormat::Vortex, &columns[..1]), "*");
-        let sink = Sink::new("r2_dump", LakeFormat::Vortex, &columns);
+        let sink = Sink::new("r2_dump", LakeFormat::Vortex, "match_player", &columns);
         let sql = delta_export(&sink, "match_player", "v2/x.vortex", "created_at", 1, 2);
         assert!(
             sql.starts_with(
@@ -663,8 +715,21 @@ mod tests {
             "{sql}"
         );
         assert!(
-            sql.contains("output_format_vortex_compression = 'compact'"),
+            sql.contains(
+                "output_format_vortex_compression = 'compact', output_format_vortex_parallel_encoding = 1"
+            ),
             "{sql}"
+        );
+        // Only the overridden columns the table has.
+        assert!(
+            sql.contains("output_format_vortex_compression_by_column = {'account_id': 'default'}"),
+            "{sql}"
+        );
+        let other = Sink::new("r2_dump", LakeFormat::Vortex, "steam_profiles", &columns);
+        assert!(
+            !other.settings().contains("by_column"),
+            "{}",
+            other.settings()
         );
         assert!(!sql.contains("parquet"), "{sql}");
         assert!(
