@@ -31,6 +31,13 @@ const CLAIM_TTL_SECS: u64 = 75 * 60;
 const POOL_LIMIT: usize = 200_000;
 /// Pool entries the claim script walks per call. A call holds Redis for ~10-30 ms.
 const CLAIM_SCAN_CHUNK: usize = 1_000;
+/// Chunks one walk over a pool checks at most; the next walk goes on from where it stopped,
+/// so a sparse pool is still covered within a few minutes of polls. Unbounded, a walk over a
+/// pool with few claimable matches left visited all of it: on 2026-12-12 the ~1M demo-salt
+/// matches were nearly out of handouts, every poll walked ~500 chunks, Redis spent 55-100% of
+/// its time in claim scripts, and to-fetch p50 went from ~50 ms to 30 s (every other Redis
+/// caller queued behind them).
+const MAX_WALK_CHUNKS: usize = 8;
 const CLAIM_PREFIX: &str = "matches_to_fetch:claimed:";
 /// How often a match was handed out while still pending, keyed by match id. A successful
 /// fetch takes it out of the pool within a minute, so a match handed out this often is one
@@ -300,7 +307,7 @@ struct PendingPools {
 #[derive(Debug, Default)]
 struct PendingPool {
     entries: Vec<PoolEntry>,
-    /// Index just past the last match a walk claimed. Everything before it was claimed or
+    /// Index just past the last match a walk checked. Everything before it was claimed or
     /// skipped (held by another worker, or out of handouts) when that walk passed, so the next
     /// walk starts here instead of re-checking the pool's head: with tens of thousands of
     /// matches held at a time, every request used to walk ~30 chunks (2026-11-16: global
@@ -320,6 +327,20 @@ fn walk_chunks(len: usize, start: usize) -> impl Iterator<Item = Range<usize>> {
             .map(move |from| from..from.saturating_add(CLAIM_SCAN_CHUNK).min(range.end))
     };
     chunks(start..len).chain(chunks(0..start))
+}
+
+/// Index just past the last pool entry the claim script checked in the chunk over `range`,
+/// given its `claims` (indexes into the chunk, in order) out of `needed`: the script stops at
+/// the claim that fills the list, and otherwise checks the whole chunk.
+fn walked_to(range: &Range<usize>, claims: &[(usize, u32)], needed: usize) -> usize {
+    match claims.last() {
+        Some(&(index, _)) if claims.len() >= needed => range
+            .start
+            .saturating_add(index)
+            .saturating_add(1)
+            .min(range.end),
+        _ => range.end,
+    }
 }
 
 /// Cache key of [`pending_pool`]: the pool depends on the prioritized accounts.
@@ -427,7 +448,7 @@ async fn claim_pending(
     let mut result = Ok(());
     let mut resume_at = None;
     let start = pool.resume_at.load(Ordering::Relaxed);
-    for range in walk_chunks(pool.entries.len(), start) {
+    for range in walk_chunks(pool.entries.len(), start).take(MAX_WALK_CHUNKS) {
         let needed = limit.saturating_sub(claims.claimed.len());
         if needed == 0 {
             break;
@@ -438,11 +459,11 @@ async fn claim_pending(
         let ids: Vec<u64> = entries.iter().map(|e| e.match_id).collect();
         match claim_chunk(conn, &ids, PENDING_HANDOUTS, token, needed).await {
             Ok(chunk_claims) => {
+                resume_at = Some(walked_to(&range, &chunk_claims, needed));
                 for (index, handouts) in chunk_claims {
                     let Some(entry) = entries.get(index) else {
                         continue;
                     };
-                    resume_at = Some(range.start.saturating_add(index).saturating_add(1));
                     claims.claimed.push(entry.match_id);
                     if entry.requested {
                         claims.requested.push(entry.match_id);
@@ -545,17 +566,23 @@ async fn claim_demo_matches(
     needed: usize,
 ) -> Vec<u64> {
     let mut claimed = Vec::with_capacity(needed);
+    let mut resume_below = None;
     let start = demo_walk_start(pool, DEMO_RESUME_BELOW.load(Ordering::Relaxed));
-    for range in walk_chunks(pool.len(), start) {
+    for range in walk_chunks(pool.len(), start).take(MAX_WALK_CHUNKS) {
         let still_needed = needed.saturating_sub(claimed.len());
         if still_needed == 0 {
             break;
         }
-        let Some(ids) = pool.get(range) else {
+        let Some(ids) = pool.get(range.clone()) else {
             break;
         };
         match claim_chunk(conn, ids, DEMO_HANDOUTS, token, still_needed).await {
-            Ok(claims) => claimed.extend(claims.iter().filter_map(|&(i, _)| ids.get(i))),
+            Ok(claims) => {
+                // The next walk starts below the last match this one checked.
+                let checked = walked_to(&range, &claims, still_needed).checked_sub(1);
+                resume_below = checked.and_then(|i| pool.get(i)).copied().or(resume_below);
+                claimed.extend(claims.iter().filter_map(|&(i, _)| ids.get(i)));
+            }
             Err(e) => {
                 // Release what the failed script may have claimed (see `matches_to_fetch`).
                 let _released = release_claims(conn, ids, token).await;
@@ -565,8 +592,8 @@ async fn claim_demo_matches(
         }
     }
     // Concurrent walks race here, as for the pending pool.
-    if let Some(&last) = claimed.last() {
-        DEMO_RESUME_BELOW.store(last, Ordering::Relaxed);
+    if let Some(resume_below) = resume_below {
+        DEMO_RESUME_BELOW.store(resume_below, Ordering::Relaxed);
     }
     claimed
 }
@@ -1355,6 +1382,26 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(pending, None, "demo handouts are counted apart");
+    }
+
+    #[test]
+    fn walks_go_on_past_the_last_checked_match() {
+        // The claim that fills the list ends the script's walk.
+        assert_eq!(walked_to(&(1_000..2_000), &[(3, 1), (40, 2)], 2), 1_041);
+        // A chunk that didn't fill the list was checked to its end.
+        assert_eq!(walked_to(&(1_000..2_000), &[(3, 1), (40, 2)], 5), 2_000);
+        assert_eq!(walked_to(&(1_000..1_500), &[], 5), 1_500);
+        // Past the pool's end, the next walk wraps around.
+        assert_eq!(walk_chunks(1_500, 1_500).next(), Some(0..1_000));
+        // A bounded walk checks MAX_WALK_CHUNKS chunks, then the next one goes on from there.
+        let len = CLAIM_SCAN_CHUNK * (MAX_WALK_CHUNKS + 2);
+        let first: Vec<_> = walk_chunks(len, 0).take(MAX_WALK_CHUNKS).collect();
+        let end = first.last().map_or(0, |r| walked_to(r, &[], 1));
+        assert_eq!(end, CLAIM_SCAN_CHUNK * MAX_WALK_CHUNKS);
+        assert_eq!(
+            walk_chunks(len, end).next(),
+            Some(end..end + CLAIM_SCAN_CHUNK)
+        );
     }
 
     #[test]
