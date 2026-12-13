@@ -12,6 +12,14 @@ use serde::Deserialize;
 use strum::Display;
 use utoipa::ToSchema;
 
+/// `SETTINGS` suffix (starts with a comma) that makes hero-led reads use the
+/// `item_stats_by_hero_mode_badge_v5` projection instead of `hero_stats_by_hero`, ahead of
+/// dropping the latter (43 GiB). v5 has all of its columns; on production shapes (2026-12-13)
+/// player-stats-metrics and player-scoreboard were equal or better on CPU and memory, with the
+/// same results. Queries that read no projection stay on the base table.
+pub(super) const PREFER_V5_PROJECTION: &str =
+    ", preferred_optimize_projection_name = 'item_stats_by_hero_mode_badge_v5'";
+
 /// Bit of `items.upgrade_info` marking a corrupted item (build 6712+): the Broker swaps
 /// a T3/T4 upgrade for a corrupted version that keeps the normal item's `item_id`. Only
 /// ever test this bit; the other bits changed with the patch (0x10001 -> 0x10000).

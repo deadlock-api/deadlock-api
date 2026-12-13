@@ -14,8 +14,8 @@ use utoipa::openapi::{Ref, RefOr};
 use utoipa::{IntoParams, PartialSchema as _, ToSchema};
 
 use super::common_filters::{
-    MatchScope, PlayerFilters, account_match_prefilter, filter_protected_accounts, join_filters,
-    round_timestamps,
+    MatchScope, PREFER_V5_PROJECTION, PlayerFilters, account_match_prefilter,
+    filter_protected_accounts, join_filters, round_timestamps,
 };
 use crate::context::AppState;
 use crate::error::APIResult;
@@ -614,7 +614,7 @@ fn build_query(query: &PlayerStatsMetricsQuery) -> String {
         "
     SELECT {bucket_select}{selects}
     FROM {t_data}{group_by}
-    SETTINGS log_comment = 'player_stats_metrics', apply_patch_parts = 0, max_threads = 32{account_settings}
+    SETTINGS log_comment = 'player_stats_metrics', apply_patch_parts = 0, max_threads = 32{account_settings}{PREFER_V5_PROJECTION}
     "
     )
 }

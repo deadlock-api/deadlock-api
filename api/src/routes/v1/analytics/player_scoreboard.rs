@@ -12,8 +12,8 @@ use tracing::debug;
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    MatchScope, default_min_matches_u32, filter_protected_accounts, is_non_empty, range_filters,
-    round_timestamps,
+    MatchScope, PREFER_V5_PROJECTION, default_min_matches_u32, filter_protected_accounts,
+    is_non_empty, range_filters, round_timestamps,
 };
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
@@ -265,7 +265,7 @@ GROUP BY account_id
 {having_clause}
 ORDER BY {order_by}
 LIMIT {limit} OFFSET {offset}
-SETTINGS log_comment = 'player_scoreboard', apply_patch_parts = 0, do_not_merge_across_partitions_select_final = 1
+SETTINGS log_comment = 'player_scoreboard', apply_patch_parts = 0, do_not_merge_across_partitions_select_final = 1{PREFER_V5_PROJECTION}
     "
     )
 }

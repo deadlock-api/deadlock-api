@@ -12,8 +12,8 @@ use tracing::debug;
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    BucketQuery, MatchScope, PlayerFilters, filter_protected_accounts, is_non_empty, join_filters,
-    range_filters, rollup_oldest_servable, round_timestamps,
+    BucketQuery, MatchScope, PREFER_V5_PROJECTION, PlayerFilters, filter_protected_accounts,
+    is_non_empty, join_filters, range_filters, rollup_oldest_servable, round_timestamps,
 };
 use super::rollup_window::{Coverage, DaySplit, EdgeRows, Reach, Rollup, RollupFilters};
 use crate::context::AppState;
@@ -1325,7 +1325,7 @@ fn build_query(query: &HeroStatsQuery) -> String {
         GROUP BY hero_id, bucket, day"
         ),
         "hero_stats",
-        extra_settings,
+        &format!("{extra_settings}{PREFER_V5_PROJECTION}"),
     )
 }
 

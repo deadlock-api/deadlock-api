@@ -10,7 +10,7 @@ use tracing::debug;
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    MatchScope, PlayerFilters, filter_protected_accounts, round_timestamps,
+    MatchScope, PREFER_V5_PROJECTION, PlayerFilters, filter_protected_accounts, round_timestamps,
 };
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
@@ -144,7 +144,7 @@ WHERE {player_filters}
 GROUP BY hero_id
 {player_having}
 ORDER BY value {}
-SETTINGS log_comment = 'hero_scoreboard', apply_patch_parts = 0, max_threads = 32
+SETTINGS log_comment = 'hero_scoreboard', apply_patch_parts = 0, max_threads = 32{PREFER_V5_PROJECTION}
     ",
         query.sort_direction,
     )
