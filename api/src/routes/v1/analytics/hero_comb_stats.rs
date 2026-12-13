@@ -241,15 +241,20 @@ fn build_query(query: &HeroCombStatsQuery) -> String {
         .sorted_unstable()
         .dedup()
         .collect_vec();
+    // Matches that contain every required hero: one match id bitmap per hero, intersected. The
+    // `count()` guard keeps the set empty when a required hero has no rows at all. Bitmaps over
+    // a few heroes are far cheaper than a `GROUP BY match_id` over all of their rows (an
+    // all-time 6-hero request held a 2.5 GB hash table).
     let hero_prefilter = if required_hero_ids.is_empty() {
         String::new()
     } else {
         let hero_list = id_list(&required_hero_ids);
-        let hero_mask = hero_id_mask(&required_hero_ids);
+        let hero_count = required_hero_ids.len();
         format!(
-            " AND match_id IN (SELECT match_id FROM match_player WHERE {scope_filters} AND \
-             hero_id IN ({hero_list}) GROUP BY match_id \
-             HAVING groupBitOr(bitShiftLeft(toUInt128(1), hero_id)) = {hero_mask})"
+            " AND match_id IN (SELECT arrayJoin(if(count() = {hero_count}, \
+             bitmapToArray(groupBitmapAndState(hero_matches)), [])) FROM (SELECT \
+             groupBitmapState(match_id) AS hero_matches FROM match_player WHERE {scope_filters} \
+             AND hero_id IN ({hero_list}) GROUP BY hero_id))"
         )
     };
     let (cte_account_select, array_join_account) = if has_account_filter {
@@ -260,6 +265,17 @@ fn build_query(query: &HeroCombStatsQuery) -> String {
         )
     } else {
         ("", "")
+    };
+    // `optimize_use_projections = 0`: the per-match `GROUP BY match_id` and the `match_id IN`
+    // probe stay cache-friendly on the base table (sorted by match_id); the hero-sorted
+    // projection scatters them. On prod (2026-12-13) that cut CPU 30-54% on the heavy shapes.
+    // Exception: a badge filter without a hero prefilter, where the projection's badge key
+    // prunes ~4x the rows (base table +51% CPU there). Badge plus heroes was unchanged.
+    let has_badge_filter = query.min_average_badge.is_some() || query.max_average_badge.is_some();
+    let projections_setting = if has_badge_filter && required_hero_ids.is_empty() {
+        ""
+    } else {
+        ", optimize_use_projections = 0"
     };
     format!(
         "
@@ -288,7 +304,7 @@ WHERE true {grouped_filters}
 GROUP BY hero_mask
 {having_clause}
 ORDER BY wins / greatest(1, matches) DESC
-SETTINGS log_comment = 'hero_comb_stats', apply_patch_parts = 0, query_plan_execute_functions_after_sorting = 0, use_index_for_in_with_subqueries_max_values = 100000
+SETTINGS log_comment = 'hero_comb_stats', apply_patch_parts = 0, query_plan_execute_functions_after_sorting = 0, use_index_for_in_with_subqueries_max_values = 100000{projections_setting}
     "
     )
 }
