@@ -85,6 +85,16 @@ fn build_query(query: &HeroBanStatsQuery) -> String {
     let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
     let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
     let bucket_expr = query.bucket.base_expr();
+    // The per-match `GROUP BY match_id` is cache-friendly on the base table (sorted by match_id)
+    // and scattered on the hero-sorted projection: CPU -54% / memory -51% on prod (2026-12-13).
+    // With a badge filter the projection's badge key prunes ~3x the rows and wins (+127% CPU on
+    // the base table), so keep it there.
+    let projections_setting =
+        if query.min_average_badge.is_some() || query.max_average_badge.is_some() {
+            ""
+        } else {
+            ", optimize_use_projections = 0"
+        };
     format!(
         "
     SELECT arrayJoin(banned) AS hero_id,
@@ -103,7 +113,7 @@ fn build_query(query: &HeroBanStatsQuery) -> String {
     )
     GROUP BY hero_id, bucket
     ORDER BY hero_id, bucket
-    SETTINGS log_comment = 'hero_ban_stats', apply_patch_parts = 0
+    SETTINGS log_comment = 'hero_ban_stats', apply_patch_parts = 0{projections_setting}
     "
     )
 }
