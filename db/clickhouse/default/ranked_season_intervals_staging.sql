@@ -1,4 +1,4 @@
-CREATE TABLE default.ranked_season_intervals_staging_staging
+CREATE TABLE default.ranked_season_intervals_staging
 (
     `rank_interval` UInt32 COMMENT 'Ranked interval, as in match_player.rank_interval and the rank_interval field of CMsgClientToGCGetMatchHistory.',
     `season` LowCardinality(String) COMMENT 'Class name of the season the interval belongs to, e.g. season_2.',
@@ -10,4 +10,5 @@ CREATE TABLE default.ranked_season_intervals_staging_staging
 )
 ENGINE = ReplacingMergeTree
 ORDER BY rank_interval
+SETTINGS index_granularity = 8192
 COMMENT 'The ranked intervals of the game files (scripts/ranked_seasons.vdata), one row per interval, refreshed hourly by the update-assets-tables worker. Read through ranked_intervals_dict.';

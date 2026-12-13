@@ -166,7 +166,7 @@ async fn fetch_history(
 }
 
 /// The region with the most matches in the latest month that has any known region; ties go to
-/// the greater region name. The same rule as `player_latest_region_dict`.
+/// the greater region name.
 fn current_region(history: &[PlayerClusterMonth]) -> Option<(String, u32)> {
     let month = history
         .iter()
