@@ -142,7 +142,7 @@ fn from_clause_parts(
 ) -> (String, bool, &'static str) {
     // FINAL streams the ReplacingMergeTree merge during read and beats the
     // hand-rolled (account_id, match_id) GROUP BY dedup 3-7x, but blocks the
-    // planner from picking hero_stats_by_hero or the account_id bloom-filter
+    // planner from picking a hero-sorted projection or the account_id bloom-filter
     // index — so when hero_id or account_ids is set, the inline dedup wins.
     // On the unscoped full-table read FINAL + count() also beats the raw
     // uniq(match_id) scan (measured 41% less wall time, 90% less peak memory)

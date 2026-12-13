@@ -13,10 +13,10 @@ use strum::Display;
 use utoipa::ToSchema;
 
 /// `SETTINGS` suffix (starts with a comma) that makes hero-led reads use the
-/// `item_stats_by_hero_mode_badge_v5` projection instead of `hero_stats_by_hero`, ahead of
-/// dropping the latter (43 GiB). v5 has all of its columns; on production shapes (2026-12-13)
-/// player-stats-metrics and player-scoreboard were equal or better on CPU and memory, with the
-/// same results. Queries that read no projection stay on the base table.
+/// `item_stats_by_hero_mode_badge_v5` projection. It replaced `hero_stats_by_hero` (dropped
+/// 2026-12-13, 43 GiB): on production shapes player-stats-metrics and player-scoreboard were
+/// equal or better on CPU and memory on v5, with the same results. Queries that read no
+/// projection stay on the base table.
 pub(super) const PREFER_V5_PROJECTION: &str =
     ", preferred_optimize_projection_name = 'item_stats_by_hero_mode_badge_v5'";
 

@@ -330,50 +330,6 @@ CREATE TABLE default.match_player
     INDEX idx_avg_badge_team1 average_badge_team1 TYPE minmax GRANULARITY 1,
     INDEX idx_created_at created_at TYPE minmax GRANULARITY 1,
     INDEX idx_demo_processed demo_processed TYPE set(2) GRANULARITY 4,
-    PROJECTION hero_stats_by_hero
-    (
-        SELECT
-            hero_id,
-            account_id,
-            match_id,
-            won,
-            kills,
-            deaths,
-            assists,
-            denies,
-            net_worth,
-            last_hits,
-            max_level,
-            max_player_damage,
-            max_player_damage_taken,
-            max_creep_kills,
-            max_boss_damage,
-            max_shots_hit,
-            max_shots_missed,
-            max_hero_bullets_hit,
-            max_hero_bullets_hit_crit,
-            player_level,
-            max_neutral_kills,
-            max_creep_damage,
-            max_neutral_damage,
-            max_max_health,
-            duration_s,
-            match_mode,
-            game_mode,
-            start_time,
-            max_self_healing,
-            max_player_healing,
-            max_teammate_healing,
-            max_teammate_barriering,
-            max_heal_prevented,
-            average_badge_team0,
-            average_badge_team1,
-            average_badge
-        ORDER BY
-            hero_id,
-            account_id,
-            match_id
-    ),
     PROJECTION player_performance_curve_by_hero_v2
     (
         SELECT

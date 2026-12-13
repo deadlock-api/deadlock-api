@@ -1089,10 +1089,10 @@ fn build_query(query: &HeroStatsQuery) -> String {
     } else {
         "match_player"
     };
-    // The window-wide read dedups with FINAL: it streams the ReplacingMergeTree merge in
-    // parallel where `LIMIT 1 BY` funnels every row through one hash set (measured 30-76% less
-    // wall time on 5-week to 7-month windows, same bytes read, peak memory within 1.4x). FINAL
-    // also keeps the planner off the hero_stats_by_hero projection, which cannot prune by
+    // The window-wide read dedups with FINAL: it streams the ReplacingMergeTree merge in parallel
+    // where `LIMIT 1 BY` funnels every row through one hash set (measured 30-76% less wall time on
+    // 5-week to 7-month windows, same bytes read, peak memory within 1.4x). FINAL also keeps the
+    // planner off the item_stats_by_hero_mode_badge_v5 projection, which cannot prune by
     // start_time. Account- and hero-CTE-scoped reads are primary-key or join bound and keep
     // `LIMIT 1 BY`. The entire-history CTE is a set filter on the window-wide read, so it takes
     // FINAL too (measured 56-90% less wall time than `LIMIT 1 BY` on a 10-week window).
