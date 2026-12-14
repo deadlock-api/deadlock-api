@@ -88,4 +88,5 @@ export const TRACKER_SITES: readonly TrackerSite[] = [
   { name: "Grindlock", icon: "/tracker-sites/grindlock.svg" },
   { name: "Deadlocked", icon: "/tracker-sites/deadlocked.webp" },
   { name: "Deadlock France", icon: "/tracker-sites/deadlock-france.webp" },
+  { name: "SoulCup", icon: "/tracker-sites/soulcup.webp" },
 ];
