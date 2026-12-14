@@ -37,12 +37,21 @@ use crate::utils::types::MatchIdQuery;
 use crate::utils::valve_replay::replay_file_url;
 
 /// Fetching salts from Steam.
+///
+/// Sized to the bots' `GetMatchMetaData` quota at Valve, not to the bots' cooldown. On
+/// 2026-12-11..14 Valve answered ~280 calls/h on average: ~1000/h for about 8 h after its quota
+/// reset (~19-20 UTC), then ~120/h with ~80% of calls `KEResultRateLimited`. With 1500/h global
+/// and 300/h per key, three keys took the quota within hours, and everyone else got 404s for the
+/// rest of the day. The global limit keeps the calls within what Valve answers, so an admitted
+/// request gets its salts. The small per-client limits spread that budget: replaying two of those
+/// days, the in-game clients served went from ~2.1k to ~3.7k IPs and from ~74 to ~210 salts/h.
+/// A rejected request queues its match for the to-fetch workers.
 pub(crate) const RATE_LIMIT: RateLimit = RateLimit::new(
     "salts",
     &[
-        Quota::new(Scope::Ip, 3, Duration::from_hours(1)),
-        Quota::new(Scope::Key, 300, Duration::from_hours(1)),
-        Quota::new(Scope::Global, 1500, Duration::from_hours(1)),
+        Quota::new(Scope::Ip, 2, Duration::from_hours(1)),
+        Quota::new(Scope::Key, 20, Duration::from_hours(1)),
+        Quota::new(Scope::Global, 300, Duration::from_hours(1)),
     ],
 );
 
