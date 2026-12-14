@@ -1,4 +1,5 @@
 pub(super) mod api_key;
+pub(super) mod banned_sites;
 pub(super) mod cache;
 pub(super) mod cache_bust;
 pub(super) mod ch_caller;
