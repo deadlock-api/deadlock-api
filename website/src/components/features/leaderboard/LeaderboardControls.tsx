@@ -1,9 +1,12 @@
 import { JumpInput } from "~/components/patterns/data-table/JumpInput";
 import { PaginationControls } from "~/components/patterns/data-table/PaginationControls";
+import { SearchInput } from "~/components/ui/search-input";
 
 export interface LeaderboardControlsProps {
-  /** `header`: jump and paging above the rows (the name search is in the Account Name head). `footer`: the paging. */
+  /** `header`: name search, jump and paging above the rows. `footer`: only the paging, under them. */
   placement: "header" | "footer";
+  searchQuery: string;
+  onSearchQueryChange: (query: string) => void;
   itemsPerPage: number;
   setItemsPerPage: (items: number) => void;
   currentPage: number;
@@ -14,6 +17,8 @@ export interface LeaderboardControlsProps {
 
 export function LeaderboardControls({
   placement,
+  searchQuery,
+  onSearchQueryChange,
   itemsPerPage,
   setItemsPerPage,
   currentPage,
@@ -33,6 +38,18 @@ export function LeaderboardControls({
       }}
       totalPages={totalPages}
     >
+      {/* In plain sight, not behind a funnel in the Account Name head: looking a player up is what most visitors come
+          for. */}
+      <SearchInput
+        size="sm"
+        placeholder="Search player…"
+        aria-label="Search player"
+        value={searchQuery}
+        onValueChange={(query) => {
+          onSearchQueryChange(query);
+          if (query.length > 0) setCurrentPage(0);
+        }}
+      />
       <JumpInput
         min={1}
         placeholder="Jump to rank"
