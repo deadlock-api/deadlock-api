@@ -240,6 +240,8 @@ struct MetricNames {
     batches: &'static str,
     query_duration_seconds: &'static str,
     errors: &'static str,
+    /// Batches dropped because every request waiting for them was gone.
+    canceled: &'static str,
 }
 
 macro_rules! metric_names {
@@ -252,6 +254,7 @@ macro_rules! metric_names {
             batches: concat!($prefix, ".batches"),
             query_duration_seconds: concat!($prefix, ".query_duration_seconds"),
             errors: concat!($prefix, ".errors"),
+            canceled: concat!($prefix, ".canceled"),
         }
     };
 }
@@ -481,14 +484,21 @@ async fn execute_batch<I: BatcherInner>(
         Vec<oneshot::Sender<BatchResult<Served<<I as BatcherInner>::Value>>>>,
     >;
 
-    let batch_size = pending.len();
+    let metrics = &I::METRICS;
     let mut senders: SenderMap<I> = HashMap::new();
     for req in pending {
-        senders.entry(req.key).or_default().push(req.response_tx);
+        // Its request was canceled while the batch gathered: leave its key out.
+        if !req.response_tx.is_closed() {
+            senders.entry(req.key).or_default().push(req.response_tx);
+        }
+    }
+    if senders.is_empty() {
+        counter!(metrics.canceled).increment(1);
+        return;
     }
 
+    let batch_size: usize = senders.values().map(Vec::len).sum();
     let unique_ids = senders.len();
-    let metrics = &I::METRICS;
     histogram!(metrics.batch_size).record(batch_size as f64);
     histogram!(metrics.unique_ids).record(unique_ids as f64);
     counter!(metrics.batches).increment(1);
@@ -497,7 +507,21 @@ async fn execute_batch<I: BatcherInner>(
     let query = I::build_query(group, &keys);
 
     let start = tokio::time::Instant::now();
-    let result = fetch_all_with_cost::<I::Value>(ch_client.query(&query)).await;
+    let fetch = fetch_all_with_cost::<I::Value>(ch_client.query(&query));
+    // Completes once every request waiting for this batch is gone.
+    let abandoned = async {
+        for tx in senders.values_mut().flatten() {
+            tx.closed().await;
+        }
+    };
+    let result = tokio::select! {
+        result = fetch => result,
+        () = abandoned => {
+            // Dropping the query cancels it in `ClickHouse`: nobody would read its rows.
+            counter!(metrics.canceled).increment(1);
+            return;
+        }
+    };
     histogram!(metrics.query_duration_seconds).record(start.elapsed().as_secs_f64());
 
     let (rows, cost) = match result {
@@ -844,6 +868,22 @@ mod tests {
                 peak_memory_bytes: 4096,
             }
         );
+    }
+
+    #[tokio::test]
+    async fn batches_without_waiters_are_not_queried() {
+        let mock = Mock::new();
+        // The only response: a query for the abandoned batch would take it from `load(2)`.
+        mock.add(handlers::provide_with_summary([Item { id: 2 }], SUMMARY));
+        let batcher = ClickhouseBatcher::<Items>::new(client(&mock));
+
+        // Enqueued, then canceled while its batch lingers.
+        tokio::time::timeout(Duration::from_millis(10), batcher.load(1))
+            .await
+            .unwrap_err();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        assert_eq!(batcher.load(2).await.unwrap(), Item { id: 2 });
     }
 
     #[tokio::test]
