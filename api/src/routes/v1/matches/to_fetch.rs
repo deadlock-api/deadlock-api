@@ -1,7 +1,9 @@
 use core::ops::Range;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::time::Duration;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::Json;
 use axum::extract::State;
@@ -343,6 +345,94 @@ fn walked_to(range: &Range<usize>, claims: &[(usize, u32)], needed: usize) -> us
     }
 }
 
+/// How long a built pool is served before a request rebuilds it.
+const POOL_TTL: Duration = Duration::from_mins(1);
+/// After a failed build, requests get the last pool (or the error) for this long instead of
+/// starting another build.
+const POOL_RETRY_AFTER: Duration = Duration::from_secs(30);
+/// The oldest pool served when a rebuild fails. Some of its matches have been fetched since,
+/// and workers handed those fetch them again.
+const POOL_MAX_STALE: Duration = Duration::from_mins(15);
+
+/// This replica's [`pending_pool`]: the last build and when the last build failed.
+struct PoolCache {
+    built: Option<(u64, Instant, Arc<PendingPools>)>,
+    failed_at: Option<Instant>,
+}
+
+static POOL_CACHE: tokio::sync::Mutex<PoolCache> = tokio::sync::Mutex::const_new(PoolCache {
+    built: None,
+    failed_at: None,
+});
+
+/// [`build_pending_pool`], cached for [`POOL_TTL`] and built by one request at a time per
+/// replica. A failed build is retried after [`POOL_RETRY_AFTER`], and meanwhile (and when the
+/// retry fails too) the last pool is served for up to [`POOL_MAX_STALE`].
+///
+/// The build runs in its own task, holding the cache lock until its query ends. Workers time
+/// out on slow to-fetch requests; when that dropped the build mid-query, its `ClickHouse` query
+/// kept running to the 20 s limit while the next waiting request started another one. On
+/// 2026-12-14 a slow build after a `ClickHouse` restart turned into ~100 pool queries a minute
+/// (~26 at once per replica, all timing out), which kept `ClickHouse` saturated for hours.
+#[expect(
+    clippy::rc_buffer,
+    reason = "the prioritized accounts come shared from their own cache; the build task needs them 'static"
+)]
+async fn pending_pool(
+    ch_client: &clickhouse::Client,
+    prioritized: Arc<Vec<u32>>,
+) -> APIResult<Arc<PendingPools>> {
+    let ch_client = ch_client.clone();
+    let build = tokio::spawn(async move {
+        let key = pool_key(&prioritized);
+        let mut cache = POOL_CACHE.lock().await;
+        let stale = match &cache.built {
+            Some((built_key, at, pools)) if *built_key == key => {
+                if at.elapsed() < POOL_TTL {
+                    return Ok(Arc::clone(pools));
+                }
+                (at.elapsed() < POOL_MAX_STALE).then(|| Arc::clone(pools))
+            }
+            _ => None,
+        };
+        if cache
+            .failed_at
+            .is_some_and(|at| at.elapsed() < POOL_RETRY_AFTER)
+        {
+            return stale.ok_or_else(pool_unavailable);
+        }
+        match build_pending_pool(&ch_client, &prioritized).await {
+            Ok(pools) => {
+                cache.built = Some((key, Instant::now(), Arc::clone(&pools)));
+                cache.failed_at = None;
+                Ok(pools)
+            }
+            Err(e) => {
+                cache.failed_at = Some(Instant::now());
+                let Some(pools) = stale else {
+                    return Err(e.into());
+                };
+                warn!("Failed to rebuild the pool of matches to fetch, serving the last one: {e}");
+                Ok(pools)
+            }
+        }
+    });
+    match build.await {
+        Ok(result) => result,
+        Err(e) => {
+            warn!("The pool of matches to fetch failed to build: {e}");
+            Err(pool_unavailable())
+        }
+    }
+}
+
+fn pool_unavailable() -> APIError {
+    APIError::status_msg(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "The matches to fetch are unavailable right now, try again later.",
+    )
+}
+
 /// Cache key of [`pending_pool`]: the pool depends on the prioritized accounts.
 fn pool_key(prioritized: &[u32]) -> u64 {
     use core::hash::{BuildHasher as _, BuildHasherDefault};
@@ -368,14 +458,7 @@ async fn replay_window_start(ch_client: &clickhouse::Client) -> clickhouse::erro
 /// the newest.
 /// Holds every pending prioritized match plus the newest others, up to `POOL_LIMIT`, split into
 /// [`PendingPools`] by [`replay_window_start`] (all `current` if that fails).
-#[cached(
-    max_size = 2,
-    ttl_secs = 60,
-    convert = "{ pool_key(prioritized) }",
-    key = "u64",
-    sync_writes = "default"
-)]
-async fn pending_pool(
+async fn build_pending_pool(
     ch_client: &clickhouse::Client,
     prioritized: &[u32],
 ) -> clickhouse::error::Result<Arc<PendingPools>> {
@@ -403,7 +486,10 @@ async fn pending_pool(
                           5),
                   badge DESC,
                   match_id DESC
-         SETTINGS log_comment = 'matches_to_fetch_pool'"
+         SETTINGS log_comment = 'matches_to_fetch_pool',
+                  -- One build at a time per replica (see `pending_pool`), so a slow one under
+                  -- load may finish instead of failing at the client's 20 s.
+                  max_execution_time = 60"
     );
     let entries: Vec<PoolEntry> = ch_client.query(&query).fetch_all_tracked().await?;
     let window_start = replay_window_start(ch_client).await.unwrap_or_else(|e| {
@@ -678,7 +764,7 @@ pub(super) async fn matches_to_fetch(
     }
 
     let prioritized = prioritized_account_ids(&state.pg_client).await;
-    let pools = pending_pool(&state.ch_client_ro, prioritized.as_slice()).await?;
+    let pools = pending_pool(&state.ch_client_ro, prioritized).await?;
 
     // Matches whose salts can't expire wait for the demo-salt pool: the claims carry this
     // request's token, so a failed chunk can release exactly its own.
