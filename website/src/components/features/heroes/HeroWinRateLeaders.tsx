@@ -9,6 +9,7 @@ import { Panel, PanelBody, PanelHeader } from "~/components/patterns/panel/Panel
 import { Delta } from "~/components/ui/delta";
 import { Grid } from "~/components/ui/grid";
 import { ProgressBar } from "~/components/ui/progress-bar";
+import { Inline } from "~/components/ui/stack";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/ui/table";
 import { TextLink } from "~/components/ui/text-link";
 import { getPickrateMultiplier } from "~/lib/constants";
@@ -144,7 +145,7 @@ function LeaderTable({ label, leaders, maxPickRate }: { label: string; leaders: 
 /**
  * The heroes winning the most and the least right now, six of each, with how their win rate moved since the previous
  * period: the question most visitors of a stats site arrive with, answered on its front page. Each hero links to its
- * page, the header to the full table. The route prefetches both queries, so the panel renders with the page.
+ * page, the header to the tier list and the full table. The route prefetches both queries, so the panel renders with the page.
  */
 export function HeroWinRateLeaders({
   range,
@@ -169,9 +170,14 @@ export function HeroWinRateLeaders({
   return (
     <Panel className={className}>
       <PanelHeader title={`Hero win rates in ${period}`} icon={Swords} size="sm">
-        <TextLink asChild tone="muted" underline="always" size="sm">
-          <SmartLink href="/analytics/heroes">All heroes</SmartLink>
-        </TextLink>
+        <Inline gap={3} wrap="nowrap">
+          <TextLink asChild tone="muted" underline="always" size="sm">
+            <SmartLink href="/analytics/heroes/tier-list">Hero tier list</SmartLink>
+          </TextLink>
+          <TextLink asChild tone="muted" underline="always" size="sm">
+            <SmartLink href="/analytics/heroes">All heroes</SmartLink>
+          </TextLink>
+        </Inline>
       </PanelHeader>
       <PanelBody size="sm">
         <Grid columns={{ base: 1, md: 2 }} gap={4}>
