@@ -35,12 +35,12 @@ impl Server {
         String::from_utf8(buf).unwrap()
     }
 
-    async fn write(&mut self, data: &[u8]) {
+    pub(super) async fn write(&mut self, data: &[u8]) {
         self.stream.write_all(data).await.unwrap();
     }
 
     /// Read everything that the client sent until it stops writing for a moment.
-    async fn read_available(&mut self) -> Vec<u8> {
+    pub(super) async fn read_available(&mut self) -> Vec<u8> {
         let mut data = Vec::new();
         let mut buf = [0u8; 1];
 

@@ -465,6 +465,14 @@ impl<T> Sink<T> {
         }
     }
 
+    /// Whether nobody reads the response anymore: the caller dropped the query before the
+    /// response started, or its cursor after.
+    fn is_closed(&self) -> bool {
+        self.header_tx
+            .as_ref()
+            .map_or_else(|| self.chunk_tx.is_closed(), oneshot::Sender::is_closed)
+    }
+
     /// Send the start of the response, if not sent yet.
     fn start(&mut self, summary: QuerySummary) {
         if self.buffer.is_none()
@@ -564,6 +572,12 @@ async fn run<C: Converter>(
         Ok(pooled) => pooled,
         Err(e) => return sink.fail(e).await,
     };
+
+    // The caller gave up while waiting for a connection: don't start the query.
+    if sink.is_closed() {
+        pooled.release(true);
+        return;
+    }
 
     let result = match pooled.conn() {
         Ok(conn) => execute(conn, &request, sql.as_bytes(), &mut converter, &mut sink).await,
@@ -949,6 +963,18 @@ async fn execute<C: Converter>(
             continue;
         }
 
+        // Nobody reads the response anymore (e.g. the API request that ran the query was
+        // canceled): cancel the query instead of letting it run to the end. Checked on every
+        // packet, not only on data: an aggregation sends no data until it is done, but the
+        // server sends `Progress` every `interactive_delay` (100 ms) while the query runs.
+        if !matches!(
+            packet,
+            ServerPacket::EndOfStream | ServerPacket::Exception(_)
+        ) && sink.is_closed()
+        {
+            return Ok(Outcome::Canceled { compression });
+        }
+
         let block = match packet {
             ServerPacket::Data(block) => block,
             ServerPacket::Progress(increment) => {
@@ -1027,7 +1053,99 @@ async fn cancel(pooled: &mut PooledConnection, compression: Compression) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::varuint;
+    use crate::tcp::{protocol, server_tests};
     use core::assert_matches;
+
+    /// A `Progress` packet at [`protocol::CLIENT_REVISION`].
+    fn progress_packet() -> Vec<u8> {
+        let mut out = Vec::new();
+        for value in [3, 10, 100, 1000, 1, 2, 5] {
+            varuint::write(&mut out, value);
+        }
+        out
+    }
+
+    /// Runs a query against the scripted server, which answers with `response` once it has read
+    /// the query, and returns how `execute` ended (`None` on an error or after 5 s).
+    async fn run_execute(cursor_alive: bool, response: &[u8]) -> Option<Outcome> {
+        let (mut conn, mut server) = server_tests::connect(protocol::CLIENT_REVISION).await;
+        let client = Client::default()
+            .with_url("tcp://localhost")
+            .with_compression(Compression::None);
+        let request = Request::new(&client).unwrap();
+        let (header_tx, header_rx) = oneshot::channel();
+        let (item_tx, item_rx) = mpsc::channel(CHANNEL_CAPACITY);
+        let mut sink = Sink::new(header_tx, item_tx);
+        let receivers = cursor_alive.then_some((header_rx, item_rx));
+        let mut converter = BlockConverter;
+
+        let script = async {
+            assert!(!server.read_available().await.is_empty(), "the query");
+            server.write(response).await;
+        };
+        let executed = execute(
+            &mut conn,
+            &request,
+            b"SELECT count() FROM numbers(10)",
+            &mut converter,
+            &mut sink,
+        );
+        // Without a timeout, a query that should have been canceled waits forever for more.
+        let ran = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(executed, script).0
+        })
+        .await;
+        drop(receivers);
+        ran.ok()?.ok()
+    }
+
+    #[tokio::test]
+    async fn a_dropped_cursor_cancels_the_query_on_progress() {
+        // No data comes before the end, as with an aggregation: the progress is enough.
+        let outcome = run_execute(false, &progress_packet()).await;
+        assert!(matches!(outcome, Some(Outcome::Canceled { .. })));
+    }
+
+    #[tokio::test]
+    async fn a_live_cursor_reads_on_past_progress() {
+        let mut response = progress_packet();
+        response.extend(progress_packet());
+        varuint::write(&mut response, 5); // EndOfStream
+        let outcome = run_execute(true, &response).await;
+        assert!(matches!(outcome, Some(Outcome::Completed { .. })));
+    }
+
+    /// Dropping a query mid-aggregation cancels it on a real server: it ends with
+    /// `QUERY_WAS_CANCELLED` well before its own end, instead of running on with nobody reading.
+    #[tokio::test]
+    #[ignore = "needs a throwaway ClickHouse at TEST_CLICKHOUSE_TCP_URL (tcp://host:port)"]
+    async fn dropping_a_query_cancels_it_on_the_server() {
+        let url = std::env::var("TEST_CLICKHOUSE_TCP_URL").unwrap();
+        let client = Client::default().with_url(url);
+        let query_id = format!("cancel-test-{}", std::process::id());
+        // Runs for minutes and sends no data until the end.
+        let slow = client
+            .query("SELECT count() FROM numbers(100000000000) WHERE sipHash64(number) % 3 = 7")
+            .with_setting("query_id", query_id.clone())
+            .fetch_one::<u64>();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), slow)
+                .await
+                .is_err(),
+            "the query should still be running"
+        );
+        // Dropped by the timeout; give the server a moment to see the `Cancel` packet.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        let running: u64 = client
+            .query("SELECT count() FROM system.processes WHERE query_id = ?")
+            .bind(&query_id)
+            .fetch_one()
+            .await
+            .unwrap();
+        assert_eq!(running, 0, "the query should be canceled");
+    }
 
     #[test]
     fn text_formats() {
