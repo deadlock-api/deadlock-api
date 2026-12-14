@@ -14,7 +14,7 @@ use clickhouse::Row;
 use clickhouse_utils::{BatchQuery, ClickhouseBatcher, in_clause};
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
-use steam_proxy::{SteamProxyError, SteamProxyOptions, SteamProxyReply};
+use steam_proxy::{SteamProxyOptions, SteamProxyReply};
 use tracing::{debug, warn};
 use url::Url;
 use utoipa::{IntoParams, ToSchema};
@@ -306,15 +306,6 @@ impl From<(u64, CMsgClientToGcGetMatchMetaDataResponse)> for MatchSaltsResponse 
     }
 }
 
-/// Whether the Steam proxy turned the request away for want of a bot: all bots of the group
-/// are on cooldown (429) or none is alive (503).
-const fn is_proxy_exhausted(e: &SteamProxyError) -> bool {
-    matches!(
-        e,
-        SteamProxyError::Cooldown { .. } | SteamProxyError::NoAliveBots(_)
-    )
-}
-
 /// Salts for a match, and whether they are known to be its real ones.
 #[derive(Debug, Clone)]
 pub(crate) struct MatchSalts {
@@ -452,7 +443,42 @@ async fn fetch_match_salts_cached(
         .await
         .inspect_err(|_| queue_requested_match(state, match_id))?;
 
-    // If not in Clickhouse, fetch from Steam
+    match fetch_steam_salts(state, match_id, is_custom).await {
+        Ok(salts) => Ok(salts),
+        Err(SteamLookupError::InvalidMatch) => {
+            // Steam doesn't know the match: stop handing it out to the to-fetch workers.
+            resolve_invalid_match(state, match_id).await;
+            Err(not_found(match_id))
+        }
+        // No bot to spare, Valve throttling our bots, a timeout, or no salts in the answer:
+        // queue the match so the to-fetch workers pick it up instead.
+        Err(SteamLookupError::Failed(e)) => {
+            queue_requested_match(state, match_id);
+            Err(e)
+        }
+    }
+}
+
+/// Why a Steam lookup returned no salts.
+enum SteamLookupError {
+    /// Steam doesn't know the match.
+    InvalidMatch,
+    /// Anything else: the match may well exist, so the to-fetch workers should try it.
+    Failed(APIError),
+}
+
+impl<E: Into<APIError>> From<E> for SteamLookupError {
+    fn from(e: E) -> Self {
+        Self::Failed(e.into())
+    }
+}
+
+/// The match's salts from Steam, stored once fetched.
+async fn fetch_steam_salts(
+    state: &AppState,
+    match_id: u64,
+    is_custom: bool,
+) -> Result<MatchSalts, SteamLookupError> {
     let msg = CMsgClientToGcGetMatchMetaData {
         match_id: Some(match_id),
         metadata_salt: None,
@@ -481,24 +507,12 @@ async fn fetch_match_salts_cached(
                 username: None,
             },
         )
-        .await;
-    let result = match result {
-        Ok(result) => result,
-        Err(e) => {
-            // No bot to spare: queue the match so the to-fetch workers pick it up instead.
-            if is_proxy_exhausted(&e) {
-                queue_requested_match(state, match_id);
-            }
-            return Err(e.into());
-        }
-    };
+        .await?;
     let username = format!("{API_FETCH_USERNAME_PREFIX}{}", result.username);
     let salts: SteamProxyReply<CMsgClientToGcGetMatchMetaDataResponse> = result.try_into()?;
     let salts = salts.msg;
     if salts.result == Some(EResult::KEResultInvalidMatch as i32) {
-        // Steam doesn't know the match: stop handing it out to the to-fetch workers.
-        resolve_invalid_match(state, match_id).await;
-        return Err(not_found(match_id));
+        return Err(SteamLookupError::InvalidMatch);
     }
     if salts
         .result
@@ -507,7 +521,8 @@ async fn fetch_match_salts_cached(
         return Err(APIError::status_msg(
             StatusCode::NOT_FOUND,
             format!("Failed to fetch match salts for match {match_id}"),
-        ));
+        )
+        .into());
     }
     if salts.replay_group_id.is_some() && salts.metadata_salt.unwrap_or_default() != 0 {
         insert_salts(&state.ch_client, &[(match_id, salts, username).into()]).await?;
@@ -517,7 +532,7 @@ async fn fetch_match_salts_cached(
             proven: true,
         });
     }
-    Err(not_found(match_id))
+    Err(not_found(match_id).into())
 }
 
 #[derive(Deserialize, IntoParams)]
