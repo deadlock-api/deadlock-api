@@ -105,6 +105,7 @@ export function HeroTierList({
   maxDate,
   gameMode,
   matchMode,
+  accountIds,
 }: {
   groupByType?: boolean;
   /** What the tiers rank by; the combined tier score by default. */
@@ -117,6 +118,8 @@ export function HeroTierList({
   maxDate?: Dayjs;
   gameMode?: GameMode;
   matchMode?: MatchMode;
+  /** Only these players' matches. */
+  accountIds?: number[];
 }) {
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(minDate, maxDate);
   const range = { minUnixTimestamp: minUnixTimestamp ?? 0, maxUnixTimestamp };
@@ -129,7 +132,7 @@ export function HeroTierList({
   const inputsQuery = useQuery({
     ...heroTierInputsQueryOptions(
       queryClient,
-      { minHeroMatches, minHeroMatchesTotal, ...ranks, ...range, gameMode, matchMode },
+      { minHeroMatches, minHeroMatchesTotal, ...ranks, ...range, gameMode, matchMode, accountIds },
       supportsBans ? { ...ranks, ...range, matchMode } : null,
     ),
     placeholderData: keepPreviousData,
@@ -142,11 +145,11 @@ export function HeroTierList({
     () =>
       rankHeroes(
         (inputsQuery.data?.stats ?? []).map((row) => Object.assign({}, row, { heroId: row.hero_id })),
-        getPickrateMultiplier(gameMode),
+        getPickrateMultiplier(gameMode, accountIds),
         banRates,
         metric,
       ),
-    [inputsQuery.data, banRates, gameMode, metric],
+    [inputsQuery.data, banRates, gameMode, accountIds, metric],
   );
   const heroById = useMemo(() => new Map((heroesQuery.data ?? []).map((hero) => [hero.id, hero])), [heroesQuery.data]);
 

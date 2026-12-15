@@ -26,6 +26,8 @@ type HeroFiltersProps = Pick<
   | "period"
   | "handlePeriodChange"
   | "defaultPeriod"
+  | "accountId"
+  | "setAccountId"
 > & {
   /** View controls that remain visible beside the primary filters. */
   children?: React.ReactNode;
@@ -51,6 +53,8 @@ export function HeroFiltersSection({
   period,
   handlePeriodChange,
   defaultPeriod,
+  accountId,
+  setAccountId,
   children,
   advancedControls,
 }: HeroFiltersProps) {
@@ -59,6 +63,7 @@ export function HeroFiltersSection({
   const showTotal = statsTab && tab !== "stats-by-experience";
   return (
     <Filter.Root>
+      <Filter.Account value={accountId} onValueChange={setAccountId} />
       <Filter.ModeWithRank
         value={{ mode, rank: [minRankId, maxRankId] }}
         defaultValue={{ mode: DEFAULT_MODE, rank: [DEFAULT_RANK_RANGE.min, DEFAULT_RANK_RANGE.max] }}

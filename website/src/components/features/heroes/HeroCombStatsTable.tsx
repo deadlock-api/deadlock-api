@@ -67,6 +67,7 @@ export function HeroCombStatsTable({
   prevMaxDate,
   gameMode,
   matchMode,
+  accountIds,
 }: {
   columns: string[];
   limit?: number;
@@ -81,6 +82,8 @@ export function HeroCombStatsTable({
   prevMaxDate?: Dayjs;
   gameMode?: GameMode;
   matchMode?: MatchMode;
+  /** Only these players' matches. */
+  accountIds?: number[];
 }) {
   const { combSize: combSizeFilter, combsToShow, includeHeroIds, excludeHeroIds } = useHeroCombFilters(gameMode, limit);
 
@@ -100,6 +103,7 @@ export function HeroCombStatsTable({
     maxAverageBadge: maxRankId,
     gameMode,
     matchMode,
+    accountIds,
   };
   const {
     data: heroData,

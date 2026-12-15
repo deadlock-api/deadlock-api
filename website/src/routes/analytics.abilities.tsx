@@ -9,6 +9,7 @@ import { PageHeader } from "~/components/patterns/page/PageHeader";
 import { PageShell } from "~/components/patterns/page/PageShell";
 import { ChunkErrorBoundary } from "~/components/patterns/states/ChunkErrorBoundary";
 import { LoadingState } from "~/components/patterns/states/LoadingState";
+import { useAccountFilter } from "~/hooks/useAccountFilter";
 import { useKnownHeroId } from "~/hooks/useAssetById";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
 import { useModeState } from "~/hooks/useModeState";
@@ -23,6 +24,8 @@ import { loadPeriodLists } from "~/queries/asset-queries";
 const DEFAULT_HERO_ID = 2;
 /** Per node of the tree: a branch with fewer matches is noise, and a season's tree for a popular hero stays near 8k nodes. */
 const DEFAULT_MIN_MATCHES = 100;
+/** One player's own matches rarely reach the global floor on any path: their tree shows every path they took. */
+const ACCOUNT_MIN_MATCHES = 1;
 
 export const Route = createFileRoute("/analytics/abilities")({
   component: AbilitiesPage,
@@ -61,8 +64,12 @@ function AbilitiesPage() {
   const [maxRankId, setMaxRankId] = useQueryState("max_rank", parseAsInteger.withDefault(MAX_BADGE));
   const { mode, setMode, gameMode, matchMode } = useModeState();
   const { period, startDate, endDate, handlePeriodChange, defaultPeriod } = useDateRangeState();
-  // An advanced filter; its default is the minimum the loader warms.
-  const [minMatches, setMinMatches] = useQueryState("min_matches", parseAsInteger.withDefault(DEFAULT_MIN_MATCHES));
+  const { accountId, accountIds, setAccountId } = useAccountFilter();
+  // An advanced filter; its default is the minimum the loader warms, or every path of a patron's own matches.
+  const defaultMinMatches = accountIds ? ACCOUNT_MIN_MATCHES : DEFAULT_MIN_MATCHES;
+  const [minMatchesParam, setMinMatchesParam] = useQueryState("min_matches", parseAsInteger);
+  const minMatches = minMatchesParam ?? defaultMinMatches;
+  const setMinMatches = (next: number) => void setMinMatchesParam(next === defaultMinMatches ? null : next);
   // In the URL like every other filter, so a shared or reloaded link and Back keep them. One update sets both lists.
   const [items, setItems] = useQueryStates({
     include_items: parseAsArrayOf(parseAsInteger).withDefault([]),
@@ -102,6 +109,7 @@ function AbilitiesPage() {
       </PageHeader>
 
       <Filter.Root>
+        <Filter.Account value={accountId} onValueChange={setAccountId} />
         <Filter.Hero
           value={heroId}
           defaultValue={DEFAULT_HERO_ID}
@@ -126,7 +134,7 @@ function AbilitiesPage() {
             value={minMatches}
             onValueChange={setMinMatches}
             min={0}
-            defaultValue={DEFAULT_MIN_MATCHES}
+            defaultValue={defaultMinMatches}
           />
         </>
       </Filter.Root>
@@ -145,6 +153,7 @@ function AbilitiesPage() {
             defaultDepth={2}
             includeItemIds={includeItemIds}
             excludeItemIds={excludeItemIds}
+            accountIds={accountIds}
           />
         </Suspense>
       </ChunkErrorBoundary>

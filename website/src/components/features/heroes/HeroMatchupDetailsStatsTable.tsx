@@ -36,6 +36,8 @@ export interface HeroMatchupParams {
   minHeroMatches?: number;
   gameMode?: GameMode;
   matchMode?: MatchMode;
+  /** Only these players' matches. */
+  accountIds?: number[];
 }
 
 /** Teammate and opponent rows for `heroId`, each sorted from the biggest win rate gain to the biggest loss. */
@@ -51,6 +53,7 @@ export function useHeroMatchupRows({
   minHeroMatches,
   gameMode,
   matchMode,
+  accountIds,
 }: HeroMatchupParams) {
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(minDate, maxDate);
   const { minUnixTimestamp: prevMinTimestamp, maxUnixTimestamp: prevMaxTimestamp } = useNormalizedTimeRange(
@@ -61,7 +64,7 @@ export function useHeroMatchupRows({
   const hasPreviousInterval = prevMinDate != null && prevMaxDate != null;
   const range = { minUnixTimestamp: minUnixTimestamp ?? 0, maxUnixTimestamp };
   const prevRange = { minUnixTimestamp: prevMinTimestamp ?? 0, maxUnixTimestamp: prevMaxTimestamp };
-  const filters = { minAverageBadge: minRankId, maxAverageBadge: maxRankId, gameMode, matchMode };
+  const filters = { minAverageBadge: minRankId, maxAverageBadge: maxRankId, gameMode, matchMode, accountIds };
   const heroStatsQuery = { ...filters, minHeroMatches: minHeroMatches ?? 0 };
   const matchupQuery = { ...filters, sameLaneFilter, minMatches: minHeroMatches ?? 0 };
 

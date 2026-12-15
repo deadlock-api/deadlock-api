@@ -1,5 +1,6 @@
 import { parseAsBoolean, parseAsInteger, parseAsStringLiteral, useQueryState } from "nuqs";
 
+import { useAccountFilter } from "~/hooks/useAccountFilter";
 import { useAnalyticsTab } from "~/hooks/useAnalyticsTab";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
 import { useModeState } from "~/hooks/useModeState";
@@ -39,6 +40,8 @@ export function useHeroFilters() {
   const { period, startDate, endDate, prevStartDate, prevEndDate, handlePeriodChange, defaultPeriod } =
     useDateRangeState();
   const [tab, setTab] = useAnalyticsTab("heroes");
+  // A patron's own matches only; every tab passes `accountIds` on to its queries.
+  const { accountId, accountIds, setAccountId } = useAccountFilter();
   const [heroId, setHeroId] = useQueryState("hero_id", parseAsInteger.withDefault(2));
   const [chosenHeroStat, setHeroStat] = useQueryState(
     "hero_stat",
@@ -102,5 +105,8 @@ export function useHeroFilters() {
     setByRankY,
     effectiveMinRankId,
     effectiveMaxRankId,
+    accountId,
+    accountIds,
+    setAccountId,
   };
 }

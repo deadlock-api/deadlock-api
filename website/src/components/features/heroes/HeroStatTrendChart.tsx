@@ -47,7 +47,7 @@ export default function HeroStatTrendChart({ params, heroId, stat }: HeroStatTre
       bans: needsBans ? completeTimeBuckets(banQuery.data ?? [], BUCKET, range) : [],
       heroId,
       stat,
-      pickrateMultiplier: getPickrateMultiplier(params.gameMode),
+      pickrateMultiplier: getPickrateMultiplier(params.gameMode, params.accountIds),
       normalizedPickrate,
       minMatchesPerBucket,
     });
@@ -58,6 +58,7 @@ export default function HeroStatTrendChart({ params, heroId, stat }: HeroStatTre
     heroId,
     stat,
     params.gameMode,
+    params.accountIds,
     params.minUnixTimestamp,
     params.maxUnixTimestamp,
     normalizedPickrate,

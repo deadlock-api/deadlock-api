@@ -29,6 +29,8 @@ interface AbilityOrderTreeProps {
   defaultDepth: number;
   includeItemIds?: number[];
   excludeItemIds?: number[];
+  /** Only these players' matches. */
+  accountIds?: number[];
 }
 
 export default function AbilityOrderTree({
@@ -43,6 +45,7 @@ export default function AbilityOrderTree({
   defaultDepth,
   includeItemIds,
   excludeItemIds,
+  accountIds,
 }: AbilityOrderTreeProps) {
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
   const [focusedPaths, setFocusedPaths] = useState<Set<string>>(new Set());
@@ -60,6 +63,7 @@ export default function AbilityOrderTree({
     matchMode,
     includeItemIds: includeItemIds?.length ? includeItemIds : undefined,
     excludeItemIds: excludeItemIds?.length ? excludeItemIds : undefined,
+    accountIds,
   };
 
   const {

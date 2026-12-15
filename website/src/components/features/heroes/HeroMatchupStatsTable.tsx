@@ -274,6 +274,7 @@ export function HeroMatchupStatsTable({
   sameLaneFilter,
   gameMode,
   matchMode,
+  accountIds,
 }: {
   hideHeader?: boolean;
   minRankId?: number;
@@ -286,6 +287,8 @@ export function HeroMatchupStatsTable({
   sameLaneFilter?: boolean;
   gameMode?: GameMode;
   matchMode?: MatchMode;
+  /** Only these players' matches. */
+  accountIds?: number[];
 }) {
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(minDate, maxDate);
   const { minUnixTimestamp: prevMinTimestamp, maxUnixTimestamp: prevMaxTimestamp } = useNormalizedTimeRange(
@@ -296,7 +299,7 @@ export function HeroMatchupStatsTable({
   const hasPreviousInterval = prevMinDate != null && prevMaxDate != null;
   const range = { minUnixTimestamp: minUnixTimestamp ?? 0, maxUnixTimestamp };
   const prevRange = { minUnixTimestamp: prevMinTimestamp ?? 0, maxUnixTimestamp: prevMaxTimestamp };
-  const filters = { minAverageBadge: minRankId, maxAverageBadge: maxRankId, gameMode, matchMode };
+  const filters = { minAverageBadge: minRankId, maxAverageBadge: maxRankId, gameMode, matchMode, accountIds };
   const heroStatsQuery = { ...filters, minHeroMatches: minMatches };
   const matchupQuery = { ...filters, sameLaneFilter, minMatches };
 

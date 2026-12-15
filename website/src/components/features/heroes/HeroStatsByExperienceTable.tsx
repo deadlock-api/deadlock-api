@@ -57,6 +57,8 @@ interface HeroStatsByExperienceTableProps {
   maxDate?: Dayjs;
   gameMode?: GameMode;
   matchMode?: MatchMode;
+  /** Only these players' matches. */
+  accountIds?: number[];
 }
 
 export function HeroStatsByExperienceTable({
@@ -68,6 +70,7 @@ export function HeroStatsByExperienceTable({
   maxDate,
   gameMode,
   matchMode,
+  accountIds,
 }: HeroStatsByExperienceTableProps) {
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(minDate, maxDate);
 
@@ -83,6 +86,7 @@ export function HeroStatsByExperienceTable({
       bucket: "no_bucket",
       gameMode,
       matchMode,
+      accountIds,
     }),
     // A changed filter keeps the old table on screen, washed out, until the new one lands.
     placeholderData: keepPreviousData,

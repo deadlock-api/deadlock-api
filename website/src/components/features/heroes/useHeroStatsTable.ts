@@ -42,6 +42,8 @@ export interface HeroStatsTableFilters {
   prevMaxDate?: Dayjs;
   gameMode?: GameMode;
   matchMode?: MatchMode;
+  /** Only these players' matches. */
+  accountIds?: number[];
   /** Shows only the heroes whose name contains it. */
   nameQuery?: string;
   /** Shows only the heroes at or above it, in percent, in the pick rate column's metric (pick rate, ban rate or
@@ -140,6 +142,7 @@ export function useHeroStatsTable({
   prevMaxDate,
   gameMode,
   matchMode,
+  accountIds,
   nameQuery,
   minPickRate = 0,
   minWinRate = 0,
@@ -188,6 +191,7 @@ export function useHeroStatsTable({
     maxUnixTimestamp,
     gameMode,
     matchMode,
+    accountIds,
   };
   const prevStatsParams = {
     ...statsParams,
@@ -227,7 +231,7 @@ export function useHeroStatsTable({
   // Ignore cached normal-mode bans when switching to Brawl.
   const banData = supportsBans ? normalBanData : undefined;
   const prevBanData = supportsBans ? normalPrevBanData : undefined;
-  const pickrateMultiplier = getPickrateMultiplier(gameMode);
+  const pickrateMultiplier = getPickrateMultiplier(gameMode, accountIds);
   const normalized = Boolean(minHeroMatchesTotal || minHeroMatches);
 
   const { heroNameMap, heroTypeMap } = useMemo(() => {

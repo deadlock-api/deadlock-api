@@ -143,7 +143,15 @@ export const PATCHES: readonly PatchInfo[] = [
 
 export const MAX_GAME_DURATION_S = 60 * 60;
 
-export function getPickrateMultiplier(gameMode?: "normal" | "street_brawl"): number {
+/**
+ * The player slots of a match, which a hero's share of all picks is scaled by into a pick rate. Stats narrowed to some
+ * players' own matches (`accountIds`, the patron filter) are one pick per match each: their share is the pick rate.
+ */
+export function getPickrateMultiplier(
+  gameMode?: "normal" | "street_brawl",
+  accountIds?: readonly number[] | null,
+): number {
+  if (accountIds?.length) return 1;
   return gameMode === "street_brawl" ? 8 : 12;
 }
 

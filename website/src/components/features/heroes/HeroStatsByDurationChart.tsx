@@ -41,6 +41,8 @@ interface HeroStatsByDurationChartProps {
   maxDate?: Dayjs;
   gameMode?: GameMode;
   matchMode?: MatchMode;
+  /** Only these players' matches. */
+  accountIds?: number[];
 }
 
 export function HeroStatsByDurationChart({
@@ -53,6 +55,7 @@ export function HeroStatsByDurationChart({
   maxDate,
   gameMode,
   matchMode,
+  accountIds,
 }: HeroStatsByDurationChartProps) {
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(minDate, maxDate);
 
@@ -85,6 +88,7 @@ export function HeroStatsByDurationChart({
         bucket: "no_bucket" as const,
         gameMode,
         matchMode,
+        accountIds,
       };
       // A changed filter keeps the old chart on screen, washed out, until the new one lands.
       return {

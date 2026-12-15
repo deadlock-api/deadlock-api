@@ -267,6 +267,7 @@ export function HeroOverallStatsTab({ filters }: { filters: HeroFilters }) {
         prevMaxDate={filters.prevEndDate}
         gameMode={filters.gameMode}
         matchMode={filters.matchMode}
+        accountIds={filters.accountIds}
       />
     </Section>
   );
@@ -289,6 +290,7 @@ export function HeroTierListTab({ filters }: { filters: HeroFilters }) {
           maxDate={filters.endDate || undefined}
           gameMode={filters.gameMode}
           matchMode={filters.matchMode}
+          accountIds={filters.accountIds}
         />
       </LazyTab>
     </Section>
@@ -310,6 +312,7 @@ export function HeroOverTimeTab({ filters }: { filters: HeroFilters }) {
           maxDate={filters.endDate}
           gameMode={filters.gameMode}
           matchMode={filters.matchMode}
+          accountIds={filters.accountIds}
         />
       </LazyTab>
     </Section>
@@ -336,6 +339,7 @@ export function HeroByDurationTab({ filters }: { filters: HeroFilters }) {
           maxDate={filters.endDate}
           gameMode={filters.gameMode}
           matchMode={filters.matchMode}
+          accountIds={filters.accountIds}
         />
       </LazyTab>
     </Section>
@@ -356,6 +360,7 @@ export function HeroByRankTab({ filters }: { filters: HeroFilters }) {
               maxDate={filters.endDate}
               gameMode={filters.gameMode}
               matchMode={filters.matchMode}
+              accountIds={filters.accountIds}
               xStat={filters.byRankX}
               yStat={filters.byRankY}
             />
@@ -393,6 +398,7 @@ export function HeroByExperienceTab({ filters }: { filters: HeroFilters }) {
           maxDate={filters.endDate}
           gameMode={filters.gameMode}
           matchMode={filters.matchMode}
+          accountIds={filters.accountIds}
         />
       </LazyTab>
     </Section>
@@ -414,6 +420,7 @@ export function HeroMatchupsTab({ filters }: { filters: HeroFilters }) {
           sameLaneFilter={filters.sameLaneFilter}
           gameMode={filters.gameMode}
           matchMode={filters.matchMode}
+          accountIds={filters.accountIds}
         />
       </LazyTab>
     </Section>
@@ -435,6 +442,7 @@ export function HeroCombosTab({ filters }: { filters: HeroFilters }) {
           minMatches={filters.minMatches}
           gameMode={filters.gameMode}
           matchMode={filters.matchMode}
+          accountIds={filters.accountIds}
         />
       </LazyTab>
     </Section>
@@ -460,6 +468,7 @@ export function HeroMatchupDetailsTab({ filters }: { filters: HeroFilters }) {
           minHeroMatches={filters.minMatches}
           gameMode={filters.gameMode}
           matchMode={filters.matchMode}
+          accountIds={filters.accountIds}
         />
       </LazyTab>
     </Section>
@@ -484,6 +493,7 @@ export function HeroScoreboardTab({ filters }: { filters: HeroFilters }) {
       maxAverageBadge: filters.effectiveMaxRankId,
       minUnixTimestamp: minUnixTimestamp ?? 0,
       maxUnixTimestamp,
+      accountIds: filters.accountIds,
     }),
   );
   return (

@@ -43,6 +43,8 @@ interface HeroStatsByRankChartProps {
   maxDate?: Dayjs;
   gameMode?: GameMode;
   matchMode?: MatchMode;
+  /** Only these players' matches; ban rates stay everyone's. */
+  accountIds?: number[];
   xStat?: ByRankStat;
   yStat?: ByRankStat;
 }
@@ -132,13 +134,13 @@ function CustomTooltip({
 function getStatValue(
   stat: ByRankStat,
   agg: AggregatedTier,
-  gameMode: GameMode | undefined,
+  pickrateMultiplier: number,
   banRateByTier: Map<number, Map<number, number>> | undefined,
   heroId: number,
   tier: number,
 ): number {
   if (stat === "ban_rate") return banRateByTier?.get(tier)?.get(heroId) ?? 0;
-  if (stat === "pickrate") return heroPickRate(agg, getPickrateMultiplier(gameMode)) * 100;
+  if (stat === "pickrate") return heroPickRate(agg, pickrateMultiplier) * 100;
   return hero_stats_transform(agg, stat);
 }
 
@@ -198,6 +200,7 @@ export function HeroStatsByRankChart({
   maxDate,
   gameMode,
   matchMode,
+  accountIds,
   xStat = "pickrate",
   yStat = "winrate",
 }: HeroStatsByRankChartProps) {
@@ -213,6 +216,7 @@ export function HeroStatsByRankChart({
     bucket: "avg_badge" as const,
     gameMode,
     matchMode,
+    accountIds,
   };
   const {
     data: heroData,
@@ -311,8 +315,8 @@ export function HeroStatsByRankChart({
         const hero = heroIdMap[heroId];
         grouped[heroId].push({
           badge,
-          xValue: getStatValue(xStat, agg, gameMode, banRateByTier, heroId, tier),
-          yValue: getStatValue(yStat, agg, gameMode, banRateByTier, heroId, tier),
+          xValue: getStatValue(xStat, agg, getPickrateMultiplier(gameMode, accountIds), banRateByTier, heroId, tier),
+          yValue: getStatValue(yStat, agg, getPickrateMultiplier(gameMode, accountIds), banRateByTier, heroId, tier),
           rankName: rank?.name ?? `Rank ${tier}`,
           subtier: 6,
           matches: agg.matches,
@@ -324,7 +328,7 @@ export function HeroStatsByRankChart({
       grouped[heroId].sort((a, b) => a.badge - b.badge);
     }
     return grouped;
-  }, [tierAggByHero, ranksData, gameMode, heroIdMap, xStat, yStat, banRateByTier]);
+  }, [tierAggByHero, ranksData, gameMode, accountIds, heroIdMap, xStat, yStat, banRateByTier]);
 
   const heroIdsWithData = useMemo(
     () =>

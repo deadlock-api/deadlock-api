@@ -147,6 +147,7 @@ export function HeroStatsOverTimeChart({
   maxDate,
   gameMode,
   matchMode,
+  accountIds,
 }: {
   heroStat: HeroTrendStat;
   /** A bucket both the hero and the ban stats take: the chart draws either over it. */
@@ -159,6 +160,8 @@ export function HeroStatsOverTimeChart({
   maxDate?: Dayjs;
   gameMode?: GameMode;
   matchMode?: MatchMode;
+  /** Only these players' matches; ban rates stay everyone's. */
+  accountIds?: number[];
 }) {
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(minDate, maxDate);
 
@@ -175,6 +178,7 @@ export function HeroStatsOverTimeChart({
     bucket: heroTimeInterval,
     gameMode: gameMode,
     matchMode,
+    accountIds,
   };
   const heroQuery = useQuery({
     ...heroChartStatsQueryOptions("over-time", heroStatsOverTimeQuery),
@@ -231,7 +235,7 @@ export function HeroStatsOverTimeChart({
     if (isPickRate) {
       if (!heroData) return {};
       const rows = wholeTimeBuckets(heroData, heroTimeInterval, { minUnixTimestamp, maxUnixTimestamp });
-      const multiplier = getPickrateMultiplier(gameMode);
+      const multiplier = getPickrateMultiplier(gameMode, accountIds);
       // Every match has one pick per player slot, so a bucket's matches are its picks over the slots, counted from each
       // hero's first day (`heroPickRate`): the bucket a hero came out in does not average in the days before. Like ban
       // rate: a bucket with only a handful of matches is left out, and a hero nobody picked in a bucket is 0%, not a gap.
@@ -273,6 +277,7 @@ export function HeroStatsOverTimeChart({
     isBanRate,
     isPickRate,
     gameMode,
+    accountIds,
     banData,
     minUnixTimestamp,
     maxUnixTimestamp,
