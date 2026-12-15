@@ -63,6 +63,7 @@ import { Stat, StatGroup } from "~/components/ui/stat";
 import type { Dayjs } from "~/dayjs";
 import { useHeroById } from "~/hooks/useAssetById";
 import { useNormalizedTimeRange } from "~/hooks/useNormalizedTimeRange";
+import { sampleFloor } from "~/lib/account-filter";
 import { type BuildFocus, type BuildGoal, type CompleterStep, completeBuild, SELL_REFUND } from "~/lib/build-completer";
 import { PHASE_COUNT, STREET_BRAWL_ROUNDS, stageLabel, stageNames } from "~/lib/build-designer-code";
 import type { GameMode, MatchMode } from "~/lib/game-mode";
@@ -1079,10 +1080,14 @@ function BuildDesigner({
         // A confident build, and a one-press one (a whole build to start from), stops at 200: its win rate is to rest
         // on games, not a streak of 50.
         const tiers = [
-          [...stepView.byKey.values()].filter((c) => c.matches >= COMPLETE_MIN_GAMES),
+          [...stepView.byKey.values()].filter((c) => c.matches >= sampleFloor(COMPLETE_MIN_GAMES, accountIds)),
           ...(goal === "confident" || control !== "complete"
             ? []
-            : [[...stepView.byKey.values()].filter((c) => c.matches >= COMPLETE_FALLBACK_GAMES)]),
+            : [
+                [...stepView.byKey.values()].filter(
+                  (c) => c.matches >= sampleFloor(COMPLETE_FALLBACK_GAMES, accountIds),
+                ),
+              ]),
         ];
         let next: CompleterStep | undefined;
         for (const choices of tiers) {
@@ -1148,8 +1153,9 @@ function BuildDesigner({
       if (!stopped()) setCompleting(null);
     }
   };
-  // A win rate from a handful of games (13, 1) reads like a fact; under this many it is not shown.
-  const tooFewGames = summary.matches < MIN_RATE_GAMES;
+  // A win rate from a handful of games (13, 1) reads like a fact; under this many it is not shown. A patron's own
+  // build shows its record from one game.
+  const tooFewGames = summary.matches < sampleFloor(MIN_RATE_GAMES, accountIds);
   // A build nobody played in these filters: its numbers are not zeros but missing.
   const noGames = summary.matches === 0;
 

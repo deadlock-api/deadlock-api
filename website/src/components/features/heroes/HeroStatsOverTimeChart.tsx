@@ -49,6 +49,7 @@ import { Badge } from "~/components/ui/badge";
 import { type Dayjs, day } from "~/dayjs";
 import { useHeroColorMap } from "~/hooks/useChartHeroVisibility";
 import { useNormalizedTimeRange } from "~/hooks/useNormalizedTimeRange";
+import { sampleFloor } from "~/lib/account-filter";
 import { banMatchesByBucket, computeBanRatesByBucket } from "~/lib/ban-rate";
 import { formatCompactAxisTick, niceTicks } from "~/lib/chart-axis";
 import { getPickrateMultiplier, MIN_MATCHES_PER_BUCKET } from "~/lib/constants";
@@ -212,8 +213,9 @@ export function HeroStatsOverTimeChart({
     if (!requiresSampleFloor) return 0;
     // Rates need a representative sample; exact counts remain useful even for tiny buckets.
     const sampleSizes = heroData?.map((hero) => hero.matches).sort((a, b) => a - b) ?? [];
-    return Math.ceil(Math.max(MIN_MATCHES_PER_BUCKET, 0.1 * (sampleSizes[Math.floor(sampleSizes.length / 2)] ?? 0)));
-  }, [heroData, requiresSampleFloor]);
+    const floor = sampleFloor(MIN_MATCHES_PER_BUCKET, accountIds);
+    return Math.ceil(Math.max(floor, 0.1 * (sampleSizes[Math.floor(sampleSizes.length / 2)] ?? 0)));
+  }, [heroData, requiresSampleFloor, accountIds]);
 
   // Entries are [heroId, stat, matches]; ban rates carry no match count.
   const heroStatMap: HeroTrendBuckets = useMemo(() => {
@@ -249,7 +251,8 @@ export function HeroStatsOverTimeChart({
       const map: Record<number, [number, number, number?][]> = {};
       for (const [bucket, heroRows] of rowsByBucket) {
         const picks = [...heroRows.values()].reduce((sum, row) => sum + row.matches, 0);
-        if (bucket < (minUnixTimestamp ?? 0) || picks / multiplier < MIN_MATCHES_PER_BUCKET) continue;
+        if (bucket < (minUnixTimestamp ?? 0) || picks / multiplier < sampleFloor(MIN_MATCHES_PER_BUCKET, accountIds))
+          continue;
         map[bucket] = heroIds.map((heroId) => {
           const row = heroRows.get(heroId);
           return [heroId, row ? 100 * heroPickRate(row, multiplier) : 0, row?.matches ?? 0];

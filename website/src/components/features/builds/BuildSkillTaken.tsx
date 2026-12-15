@@ -7,6 +7,7 @@ import { LoadingState } from "~/components/patterns/states/LoadingState";
 import { StaleOverlay } from "~/components/patterns/states/StaleOverlay";
 import { InlineStat } from "~/components/ui/inline-stat";
 import { Skeleton } from "~/components/ui/skeleton";
+import { sampleFloor } from "~/lib/account-filter";
 import type { BuildRow } from "~/lib/build-stats";
 import { formatPercent } from "~/lib/format";
 import type { BuildPurchaseFilters } from "~/queries/hero-build-stats-query";
@@ -33,6 +34,8 @@ export function BuildSkillTaken({
   /** False while the selection is still moving: nothing is asked for yet. */
   active: boolean;
 }) {
+  // A patron's own matches show the order they took from one match.
+  const minOrderMatches = sampleFloor(MIN_ORDER_MATCHES, filters.accountIds);
   const { orderQuery, slotAbilities, path } = useHeroSkillPath(
     heroId,
     {
@@ -45,7 +48,7 @@ export function BuildSkillTaken({
       minDurationS: filters.minDurationS,
       maxDurationS: filters.maxDurationS,
       accountIds: filters.accountIds,
-      minMatches: Math.max(MIN_ORDER_MATCHES, skillPathMinMatches(build.matches)),
+      minMatches: filters.accountIds ? minOrderMatches : Math.max(minOrderMatches, skillPathMinMatches(build.matches)),
     },
     active,
     true,
@@ -68,7 +71,7 @@ export function BuildSkillTaken({
       <PanelSection variant="label" title="Most taken skill order" />
       <div className="flex flex-col gap-2 px-3 py-1.5">
         {empty ? (
-          <EmptyState variant="plain" title={`No skill order taken in ${MIN_ORDER_MATCHES}+ matches`} />
+          <EmptyState variant="plain" title={`No skill order taken in ${minOrderMatches}+ matches`} />
         ) : !path && slotAbilities.length > 0 && stepsHint > 0 ? (
           // The final shape while it loads: the stat line, and the grid's empty cells at the length the build's
           // written order suggests, so the grid lands in place.

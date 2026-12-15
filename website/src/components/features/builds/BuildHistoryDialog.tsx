@@ -36,6 +36,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { NoValue } from "~/components/ui/no-value";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { day } from "~/dayjs";
+import { sampleFloor } from "~/lib/account-filter";
 import {
   BUILD_HISTORY_MIN_MATCHES,
   buildHistoryBuckets,
@@ -56,11 +57,17 @@ type ChartPoint = HistoryRow & {
   confidence: [number, number] | null;
 };
 
-function withEmptyBuckets(rows: HistoryRow[], start: number, end: number, interval: Interval): ChartPoint[] {
+function withEmptyBuckets(
+  rows: HistoryRow[],
+  start: number,
+  end: number,
+  interval: Interval,
+  minMatches: number,
+): ChartPoint[] {
   const byBucket = new Map(rows.map((row) => [row.bucket, row]));
   return buildHistoryBuckets(start, end, interval).map((bucket) => {
     const { matches = 0, wins = 0, losses = 0, players = 0 } = byBucket.get(bucket) ?? {};
-    const showRate = matches >= BUILD_HISTORY_MIN_MATCHES;
+    const showRate = matches >= minMatches;
     return {
       bucket,
       matches,
@@ -128,9 +135,12 @@ function BuildHistory({ heroId, buildId, name, publishedAt, filters }: BuildHist
       interval,
     }),
   );
+  // A patron's own matches show a win rate for every week they played.
+  const historyFloor = sampleFloor(BUILD_HISTORY_MIN_MATCHES, filters.accountIds);
   const matches = query.data?.reduce((total, row) => total + row.matches, 0) ?? 0;
   const wins = query.data?.reduce((total, row) => total + row.wins, 0) ?? 0;
-  const points = matches > 0 && query.data ? withEmptyBuckets(query.data, minUnixTimestamp, today, interval) : [];
+  const points =
+    matches > 0 && query.data ? withEmptyBuckets(query.data, minUnixTimestamp, today, interval, historyFloor) : [];
   const period = interval === "weekly" ? "week" : "day";
 
   return (
@@ -203,10 +213,11 @@ function BuildHistory({ heroId, buildId, name, publishedAt, filters }: BuildHist
             {" · "}
             {matches.toLocaleString("en-US")} matches
           </p>
-          <BuildHistoryCharts points={points} interval={interval} />
+          <BuildHistoryCharts points={points} interval={interval} minMatches={historyFloor} />
           <p className="text-sm text-muted-foreground">
-            {period === "week" ? "Weeks" : "Days"} with fewer than {BUILD_HISTORY_MIN_MATCHES} matches have lighter bars
-            and no win-rate point. Shading shows the 95% confidence interval.
+            {historyFloor > 1 &&
+              `${period === "week" ? "Weeks" : "Days"} with fewer than ${historyFloor} matches have lighter bars and no win-rate point. `}
+            Shading shows the 95% confidence interval.
           </p>
         </>
       )}
@@ -214,7 +225,16 @@ function BuildHistory({ heroId, buildId, name, publishedAt, filters }: BuildHist
   );
 }
 
-function BuildHistoryCharts({ points, interval }: { points: ChartPoint[]; interval: Interval }) {
+function BuildHistoryCharts({
+  points,
+  interval,
+  minMatches,
+}: {
+  points: ChartPoint[];
+  interval: Interval;
+  /** Buckets with fewer matches get lighter bars and no win rate. */
+  minMatches: number;
+}) {
   const syncId = useId();
   const { ref, width } = useSharedAxisWidth<HTMLDivElement>();
   const observedBounds = points.flatMap((point) => point.confidence ?? []);
@@ -287,9 +307,7 @@ function BuildHistoryCharts({ points, interval }: { points: ChartPoint[]; interv
             fill={WIN_RATE_COLOR}
             maxBarSize={40}
             isAnimationActive={false}
-            shape={(props) => (
-              <Rectangle {...props} fillOpacity={Number(props.value) < BUILD_HISTORY_MIN_MATCHES ? 0.35 : 0.85} />
-            )}
+            shape={(props) => <Rectangle {...props} fillOpacity={Number(props.value) < minMatches ? 0.35 : 0.85} />}
           />
         </BarChart>
       </ChartSurface>

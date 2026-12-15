@@ -22,6 +22,7 @@ import { StaleOverlay } from "~/components/patterns/states/StaleOverlay";
 import type { Dayjs } from "~/dayjs";
 import { useHeroColorMap } from "~/hooks/useChartHeroVisibility";
 import { useNormalizedTimeRange } from "~/hooks/useNormalizedTimeRange";
+import { sampleFloor } from "~/lib/account-filter";
 import { formatCompactAxisTick, niceTicks } from "~/lib/chart-axis";
 import { DURATION_BUCKETS, MIN_MATCHES_PER_BUCKET } from "~/lib/constants";
 import type { GameMode, MatchMode } from "~/lib/game-mode";
@@ -114,13 +115,13 @@ export function HeroStatsByDurationChart({
 
       const row: Record<string, string | number> = { label: bucket.label };
       for (const entry of queryData) {
-        if (requiresSampleFloor && entry.matches < MIN_MATCHES_PER_BUCKET) continue;
+        if (requiresSampleFloor && entry.matches < sampleFloor(MIN_MATCHES_PER_BUCKET, accountIds)) continue;
         const statValue = hero_stats_transform(entry, heroStat);
         if (Number.isFinite(statValue)) row[entry.hero_id] = statValue;
       }
       return row;
     });
-  }, [allLoaded, bucketData, heroStat, requiresSampleFloor]);
+  }, [allLoaded, bucketData, heroStat, requiresSampleFloor, accountIds]);
 
   const heroIdsWithData = useMemo(
     () => [

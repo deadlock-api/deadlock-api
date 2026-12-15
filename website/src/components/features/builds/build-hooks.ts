@@ -1,7 +1,8 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
-import { buildItemIds, buildItemUsage, type BuildRow } from "~/lib/build-stats";
+import { sampleFloor } from "~/lib/account-filter";
+import { buildItemIds, buildItemUsage, type BuildRow, MIN_WITHOUT_MATCHES } from "~/lib/build-stats";
 import type { GaussianStats } from "~/lib/gaussian";
 import { abilitiesQueryOptions, heroesQueryOptions, itemUpgradesQueryOptions } from "~/queries/asset-queries";
 import { type BuildPurchaseFilters, buildItemPurchasesQueryOptions } from "~/queries/hero-build-stats-query";
@@ -60,9 +61,15 @@ export function useBuildItemUsage({
   const usage = useMemo(
     () =>
       shownPurchases && shownRow?.meta
-        ? buildItemUsage(shownPurchases, shownRow, buildItemIds(shownRow.meta))
+        ? buildItemUsage(
+            shownPurchases,
+            shownRow,
+            buildItemIds(shownRow.meta),
+            undefined,
+            sampleFloor(MIN_WITHOUT_MATCHES, filters.accountIds),
+          )
         : undefined,
-    [shownPurchases, shownRow],
+    [shownPurchases, shownRow, filters.accountIds],
   );
   // A failed request leaves the items without their rates rather than holding skeletons.
   const pending = query.isPending && meta != null && (!active || query.fetchStatus !== "idle");

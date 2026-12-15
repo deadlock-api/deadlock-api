@@ -4,7 +4,8 @@ import { useAnswerWithRow } from "~/components/features/builds/build-hooks";
 import { StaleOverlay } from "~/components/patterns/states/StaleOverlay";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Stat, StatGroup } from "~/components/ui/stat";
-import { buildAdherence, type BuildRow, buildUnlockOrder } from "~/lib/build-stats";
+import { sampleFloor } from "~/lib/account-filter";
+import { buildAdherence, type BuildRow, buildUnlockOrder, MIN_ADHERENCE_MATCHES } from "~/lib/build-stats";
 import { formatPercent, formatShare } from "~/lib/format";
 import { type BuildPurchaseFilters, heroBuildStatsQueryOptions } from "~/queries/hero-build-stats-query";
 
@@ -17,16 +18,19 @@ function AdherenceStat({
   row,
   followed,
   pending,
+  minMatches,
 }: {
   label: string;
   row: BuildRow;
   followed: { wins: number; matches: number } | undefined;
   pending: boolean;
+  /** The matches a group needs for its win rate to be shown. */
+  minMatches: number;
 }) {
   if (pending || !followed) {
     return <Stat label={label} value={pending ? <Skeleton className="h-5 w-12" /> : null} />;
   }
-  const adherence = buildAdherence(row, followed);
+  const adherence = buildAdherence(row, followed, minMatches);
   return (
     <Stat
       label={label}
@@ -98,6 +102,8 @@ export function BuildSkillAdherence({
   const unlock = useAnswerWithRow(unlockQuery.data, unlockQuery.isPlaceholderData, row);
   const points = useAnswerWithRow(pointsQuery.data, pointsQuery.isPlaceholderData, row);
 
+  // A patron's own matches show a win rate from one game.
+  const adherenceFloor = sampleFloor(MIN_ADHERENCE_MATCHES, filters.accountIds);
   return (
     <StaleOverlay active={unlockQuery.isPlaceholderData || pointsQuery.isPlaceholderData} label="skill order followed">
       <StatGroup size="xs" variant="joined" className="grid-cols-2">
@@ -106,12 +112,14 @@ export function BuildSkillAdherence({
           row={unlock?.row ?? row}
           followed={followed(unlock?.data)}
           pending={unlockQuery.isPending && unlockOrder.length >= 2}
+          minMatches={adherenceFloor}
         />
         <AdherenceStat
           label={`Same first ${FIRST_POINTS} points`}
           row={points?.row ?? row}
           followed={followed(points?.data)}
           pending={pointsQuery.isPending && firstPoints.length === FIRST_POINTS}
+          minMatches={adherenceFloor}
         />
       </StatGroup>
     </StaleOverlay>

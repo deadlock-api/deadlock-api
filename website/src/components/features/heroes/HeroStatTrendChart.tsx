@@ -4,6 +4,7 @@ import { useMemo } from "react";
 
 import { usePatchMarkers } from "~/components/domain/charts/PatchMarkers";
 import StatTrendChart, { type StatTrendBucket } from "~/components/patterns/charts/StatTrendChart";
+import { sampleFloor } from "~/lib/account-filter";
 import { getPickrateMultiplier, MIN_MATCHES_PER_BUCKET } from "~/lib/constants";
 import type { GameMode } from "~/lib/game-mode";
 import { buildHeroTableTrend, HERO_TABLE_TRENDS, type HeroTableTrend } from "~/lib/hero-table-trends";
@@ -40,7 +41,10 @@ export default function HeroStatTrendChart({ params, heroId, stat }: HeroStatTre
     const heroes = completeTimeBuckets(heroQuery.data ?? [], BUCKET, range);
     const sampleSizes = heroes.map((hero) => hero.matches).sort((a, b) => a - b);
     const minMatchesPerBucket = Math.ceil(
-      Math.max(MIN_MATCHES_PER_BUCKET, 0.1 * (sampleSizes[Math.floor(sampleSizes.length / 2)] ?? 0)),
+      Math.max(
+        sampleFloor(MIN_MATCHES_PER_BUCKET, params.accountIds),
+        0.1 * (sampleSizes[Math.floor(sampleSizes.length / 2)] ?? 0),
+      ),
     );
     return buildHeroTableTrend({
       heroes,

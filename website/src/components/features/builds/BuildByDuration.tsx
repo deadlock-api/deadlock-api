@@ -6,6 +6,7 @@ import { StaleOverlay } from "~/components/patterns/states/StaleOverlay";
 import { Delta } from "~/components/ui/delta";
 import { KeyValue, KeyValueCell, KeyValueList } from "~/components/ui/key-value";
 import { Skeleton } from "~/components/ui/skeleton";
+import { sampleFloor } from "~/lib/account-filter";
 import type { BuildRow } from "~/lib/build-stats";
 import { formatPercent } from "~/lib/format";
 import { winRateNoise } from "~/lib/wilson";
@@ -121,7 +122,7 @@ export function BuildByDuration({
           {LENGTHS.map((length, index) => {
             const stats = lengths[index];
             const hero = heroLengths[index].data;
-            const enough = stats && stats.matches >= MIN_MATCHES;
+            const enough = stats && stats.matches >= sampleFloor(MIN_MATCHES, filters.accountIds);
             return (
               <KeyValue
                 key={length.label}

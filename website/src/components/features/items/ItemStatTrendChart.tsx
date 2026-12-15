@@ -4,6 +4,7 @@ import { useMemo } from "react";
 
 import { usePatchMarkers } from "~/components/domain/charts/PatchMarkers";
 import StatTrendChart, { type StatTrendBucket } from "~/components/patterns/charts/StatTrendChart";
+import { sampleFloor } from "~/lib/account-filter";
 import { MIN_MATCHES_PER_BUCKET } from "~/lib/constants";
 import {
   ITEM_TABLE_TRENDS,
@@ -36,6 +37,8 @@ export default function ItemStatTrendChart({ params, itemId, stat }: ItemStatTre
   const { data: assetsItems } = useQuery({ ...itemUpgradesQueryOptions, enabled: byTier });
   const itemQuery = useQuery(itemStatsQueryOptions(itemParams));
   const itemData = itemQuery.data;
+  // A patron's own matches keep every day they bought the item on.
+  const minMatchesPerBucket = sampleFloor(MIN_MATCHES_PER_BUCKET, params.accountIds);
   const chartData = useMemo(() => {
     const range = { minUnixTimestamp: params.minUnixTimestamp, maxUnixTimestamp: params.maxUnixTimestamp };
     const rows = completeTimeBuckets(itemData ?? [], BUCKET, range);
@@ -45,7 +48,7 @@ export default function ItemStatTrendChart({ params, itemId, stat }: ItemStatTre
     const rate = (wins: number, matches: number, bucketStart: number) =>
       stat === "winRate" ? wins / matches : matches / (mostBought.get(bucketStart) ?? matches);
     const itemRows = rows
-      .filter((row) => row.item_id === itemId && row.matches >= MIN_MATCHES_PER_BUCKET)
+      .filter((row) => row.item_id === itemId && row.matches >= minMatchesPerBucket)
       .sort((a, b) => a.bucket - b.bucket);
     if (stat === "buyTime" || stat === "kept") {
       return itemRows.map((row): StatTrendPoint => ({
@@ -81,7 +84,16 @@ export default function ItemStatTrendChart({ params, itemId, stat }: ItemStatTre
       value: rate(row.wins, row.matches, row.bucket),
       matches: row.matches,
     }));
-  }, [itemData, assetsItems, byTier, itemId, stat, params.minUnixTimestamp, params.maxUnixTimestamp]);
+  }, [
+    itemData,
+    assetsItems,
+    byTier,
+    itemId,
+    stat,
+    params.minUnixTimestamp,
+    params.maxUnixTimestamp,
+    minMatchesPerBucket,
+  ]);
 
   const pending = itemQuery.isPending || (byTier && !assetsItems);
   const failed = itemQuery.isError;

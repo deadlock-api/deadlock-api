@@ -32,6 +32,7 @@ import { Separator } from "~/components/ui/separator";
 import { Inline } from "~/components/ui/stack";
 import { SwitchField } from "~/components/ui/switch-field";
 import { TooltipCard, TooltipHeader, TooltipProvider, TooltipStat, TooltipStats } from "~/components/ui/tooltip";
+import { sampleFloor } from "~/lib/account-filter";
 import { formatRange } from "~/lib/format";
 import { hasSoulEconomy } from "~/lib/game-mode";
 import { itemWpaRequest, WPA_MAX_WINDOW_DAYS } from "~/lib/item-wpa";
@@ -238,8 +239,10 @@ export function ItemBuyTimingChart({
   // A table row's chart merges the fine buckets into wider intervals, so its floor applies to the merged points: on the
   // fine buckets it dropped whole tail intervals that together had enough matches. Elsewhere each bucket is a point and
   // takes the page's Min Matches.
-  const mergedMinMatches = rowTotalMatches ? rowPointMinMatches(rowTotalMatches) : undefined;
-  const minMatches = rowTotalMatches ? 2 : (baseQueryOptions.minMatches ?? 2);
+  // A patron's own matches keep every point they have.
+  const { accountIds } = baseQueryOptions;
+  const mergedMinMatches = rowTotalMatches ? sampleFloor(rowPointMinMatches(rowTotalMatches), accountIds) : undefined;
+  const minMatches = rowTotalMatches ? sampleFloor(2, accountIds) : (baseQueryOptions.minMatches ?? 2);
 
   const { data: itemsData } = useQuery(itemUpgradesQueryOptions);
   const itemNameMap = useMemo(

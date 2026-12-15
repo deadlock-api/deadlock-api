@@ -182,12 +182,13 @@ export interface BuildAdherence {
 }
 
 /** A group of a build's matches needs this many for its win rate to be shown: 100% from 2 matches is noise. */
-const MIN_ADHERENCE_MATCHES = 20;
+export const MIN_ADHERENCE_MATCHES = 20;
 
 /** How many of a build's matches followed some part of it (`followed`), and how both groups won. */
 export function buildAdherence(
   build: { wins: number; matches: number },
   followed: { wins: number; matches: number },
+  minMatches = MIN_ADHERENCE_MATCHES,
 ): BuildAdherence {
   // The two counts come from two requests; a later match can put the part ahead of the whole by a few.
   const matches = Math.min(followed.matches, build.matches);
@@ -195,8 +196,8 @@ export function buildAdherence(
   const otherMatches = build.matches - matches;
   return {
     share: build.matches > 0 ? matches / build.matches : 0,
-    winRate: matches >= MIN_ADHERENCE_MATCHES ? wins / matches : null,
-    otherWinRate: otherMatches >= MIN_ADHERENCE_MATCHES ? (build.wins - wins) / otherMatches : null,
+    winRate: matches >= minMatches ? wins / matches : null,
+    otherWinRate: otherMatches >= minMatches ? (build.wins - wins) / otherMatches : null,
   };
 }
 
@@ -221,7 +222,7 @@ export interface BuildItemUsage {
 }
 
 /** The matches without an item a win rate without it needs. */
-const MIN_WITHOUT_MATCHES = 10;
+export const MIN_WITHOUT_MATCHES = 10;
 
 /** One item's purchases by the players of one build, as the item stats with a `hero_build_id` count them. */
 export interface BuildItemPurchase {
@@ -242,6 +243,7 @@ export function buildItemUsage(
   build: { wins: number; matches: number },
   listed: readonly number[],
   minRate = 0.2,
+  minWithoutMatches = MIN_WITHOUT_MATCHES,
 ): { byItem: Map<number, BuildItemUsage>; offBuild: BuildItemUsage[] } {
   const { matches } = build;
   const byItem = new Map<number, BuildItemUsage>();
@@ -255,7 +257,7 @@ export function buildItemUsage(
       // Two endpoints count the two numbers; a share past 1 would only be their rounding apart.
       boughtRate: matches > 0 ? Math.min(1, row.matches / matches) : 0,
       winRate: row.wins / row.matches,
-      winRateWithout: withoutMatches >= MIN_WITHOUT_MATCHES ? withoutWins / withoutMatches : null,
+      winRateWithout: withoutMatches >= minWithoutMatches ? withoutWins / withoutMatches : null,
       avgBuyTimeS: row.avg_buy_time_s,
       soldRate: row.sold / row.matches,
       avgSellTimeS: row.avg_sell_time_s,

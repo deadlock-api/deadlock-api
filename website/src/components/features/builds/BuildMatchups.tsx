@@ -8,6 +8,7 @@ import { EmptyState } from "~/components/patterns/states/EmptyState";
 import { StaleOverlay } from "~/components/patterns/states/StaleOverlay";
 import { Skeleton } from "~/components/ui/skeleton";
 import { CACHE_DURATIONS } from "~/constants/cache";
+import { sampleFloor } from "~/lib/account-filter";
 import { api } from "~/lib/api";
 import type { BuildRow } from "~/lib/build-stats";
 import { formatPercent, formatSignedPoints } from "~/lib/format";
@@ -155,7 +156,7 @@ export function BuildMatchups({
       </div>
     );
   }
-  const often = query.data.filter((matchup) => matchup.matches >= MIN_MATCHUP_MATCHES);
+  const often = query.data.filter((matchup) => matchup.matches >= sampleFloor(MIN_MATCHUP_MATCHES, filters.accountIds));
   const pool = often.length >= SHOWN * 2 ? often : query.data;
   const sorted = [...pool].sort((a, b) => b.winRate - a.winRate || b.matches - a.matches);
   // A build of few matches meets few heroes often enough: it says so in the room the lists would take, and a handful

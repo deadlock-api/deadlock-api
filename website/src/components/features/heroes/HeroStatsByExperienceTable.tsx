@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~
 import { Tooltip, TooltipHeader, TooltipStat, TooltipStats, TooltipTarget } from "~/components/ui/tooltip";
 import type { Dayjs } from "~/dayjs";
 import { useNormalizedTimeRange } from "~/hooks/useNormalizedTimeRange";
+import { sampleFloor } from "~/lib/account-filter";
 import { EXPERIENCE_BUCKET_BOUNDS, EXPERIENCE_BUCKETS } from "~/lib/constants";
 import { findKey } from "~/lib/find-keys";
 import { formatSignedPercent } from "~/lib/format";
@@ -121,7 +122,7 @@ export function HeroStatsByExperienceTable({
     for (const heroId of heroIds) {
       const bucketEntries = EXPERIENCE_BUCKETS.map((_, i) => {
         const entry = experienceData.find((e) => e.hero_id === heroId && e.bucket === EXPERIENCE_BUCKETS[i].min);
-        if (!entry || entry.matches < MIN_MATCHES_PER_BUCKET) return null;
+        if (!entry || entry.matches < sampleFloor(MIN_MATCHES_PER_BUCKET, accountIds)) return null;
         return entry;
       });
 
@@ -146,7 +147,7 @@ export function HeroStatsByExperienceTable({
     }
 
     return rows;
-  }, [anyLoaded, experienceData, heroStat]);
+  }, [anyLoaded, experienceData, heroStat, accountIds]);
 
   const [sortKey, setSortKey] = useQueryState("exp_sort_key", parseAsStringLiteral(SORT_KEYS).withDefault("trend"));
   const [sortAsc, setSortAsc] = useQueryState("exp_sort_asc", parseAsBoolean.withDefault(false));

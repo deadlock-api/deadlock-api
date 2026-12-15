@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 import type { AnalyticsApiHeroBuildStatsByHeroesRequest, AnalyticsApiItemStatsRequest } from "deadlock_api_client";
 
 import { CACHE_DURATIONS } from "~/constants/cache";
+import { sampleFloor } from "~/lib/account-filter";
 import { api } from "~/lib/api";
 import { BUILD_HISTORY_MIN_MATCHES } from "~/lib/build-history";
 import { buildNoteStats, type CopyOrigin } from "~/lib/build-notes";
@@ -108,7 +109,7 @@ export function buildHistoryQueryOptions({
     accountIds,
     minUnixTimestamp,
     bucket: interval === "weekly" ? "start_time_week" : "start_time_day",
-    minMatches: heroBuildId === undefined ? BUILD_HISTORY_MIN_MATCHES : 1,
+    minMatches: heroBuildId === undefined ? sampleFloor(BUILD_HISTORY_MIN_MATCHES, accountIds) : 1,
   };
   return queryOptions({
     queryKey: queryKeys.analytics.heroBuildStats(request),
