@@ -48,7 +48,6 @@ jobs:
     uses: ./.github/workflows/rust-checks.yml
     with:
       packages: deadlock-live-events
-      paths: live-events
       typos-paths: live-events
       cache-key: live-events-build-cache
 

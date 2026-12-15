@@ -55,7 +55,6 @@ jobs:
     secrets: inherit
     with:
       packages: deadlock-api
-      paths: api
       typos-paths: api
       test: true
       cache-key: api-build-cache

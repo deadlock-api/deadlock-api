@@ -4,11 +4,7 @@ const PERIOD_THRESHOLD: Duration = Duration::from_hours(8760);
 
 // === Instant ===
 
-// More efficient `Instant` based on TSC.
-#[cfg(not(feature = "test-util"))]
-type Instant = quanta::Instant;
-
-#[cfg(feature = "test-util")]
+// `std::time::Instant`, except under tokio's `test-util`, where tests can pause and advance it.
 type Instant = tokio::time::Instant;
 
 // === Ticks ===
@@ -91,7 +87,6 @@ impl Ticks {
 mod tests {
     use super::*;
 
-    #[cfg(feature = "test-util")] // only with `tokio::time::Instant`
     #[tokio::test(start_paused = true)]
     async fn smoke() {
         // No bias.
@@ -138,7 +133,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "test-util")] // only with `tokio::time::Instant`
     #[tokio::test(start_paused = true)]
     async fn skip_extra_ticks() {
         let mut ticks = Ticks::default();

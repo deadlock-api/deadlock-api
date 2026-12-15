@@ -47,7 +47,6 @@ jobs:
         active-matches-scraper builds-fetcher demo-analyzer
         history-fetcher hltv-scraper ingest-worker matchdata-downloader metadata-packer player-match-history salt-scraper
         steam-profile-fetcher update-assets-tables wpa-tool
-      paths: workers
       typos-paths: workers
       cache-key: tools-build-cache
 

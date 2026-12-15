@@ -45,7 +45,6 @@ jobs:
         haste haste_core haste_broadcast haste_vartype
         dungers dungers_bitbuf dungers_charsor dungers_varint
         crosshair-wasm hero-build wasm-abi
-      paths: crates website/wasm
       typos-paths: crates website/wasm
       test: true
       cache-key: crates-build-cache

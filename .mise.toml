@@ -6,7 +6,6 @@ java = "temurin-21"
 uv = "latest"
 lefthook = "latest"
 "cargo:typos-cli" = "latest"
-"cargo:cargo-machete" = "latest"
 
 [tasks.setup]
 description = "Install dev tools and git hooks"

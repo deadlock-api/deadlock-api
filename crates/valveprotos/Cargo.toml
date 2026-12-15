@@ -9,10 +9,6 @@ links = "valveprotos"
 [lib]
 path = "lib.rs"
 
-# Only referenced by the generated code include!d from OUT_DIR.
-[package.metadata.cargo-machete]
-ignored = ["prost"]
-
 [dependencies]
 prost = "0.14.6"
 prost-reflect = { version = "0.16", features = ["derive"], optional = true }

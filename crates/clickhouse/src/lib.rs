@@ -40,6 +40,15 @@ use std::collections::HashSet;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::RwLock;
 
+// With native-tls and a rustls backend both enabled (`--all-features`), native-tls wins and the
+// rustls HTTP connector is compiled out: hyper-rustls stays linked on purpose, for cargo's
+// `unused_dependencies` lint.
+#[cfg(all(
+    feature = "native-tls",
+    any(feature = "rustls-tls-aws-lc", feature = "rustls-tls-ring")
+))]
+use hyper_rustls as _;
+
 pub mod error;
 pub mod insert;
 pub mod insert_formatted;

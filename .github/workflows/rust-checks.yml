@@ -10,10 +10,6 @@ on:
         description: "Space-separated cargo packages of the component (passed as -p)."
         required: true
         type: string
-      paths:
-        description: "Space-separated directories of the component, checked by cargo machete."
-        required: true
-        type: string
       typos-paths:
         description: "Space-separated directories to run typos on (empty: skip). Config: _typos.toml."
         required: false
@@ -43,9 +39,10 @@ env:
   SQLX_OFFLINE: "true"
 
 jobs:
-  # Nothing here compiles, so one small job covers formatting, dependencies and spelling.
+  # Nothing here compiles, so one small job covers formatting and spelling. Unused dependencies are
+  # cargo's `unused_dependencies` lint (denied in the workspace), reported by the clippy job.
   hygiene:
-    name: Format, Dependencies & Typos
+    name: Format & Typos
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,16 +50,11 @@ jobs:
         with:
           components: rustfmt
       - uses: taiki-e/cache-cargo-install-action@9ee83daaa7b96a6fab930949ecf1122bba04a389 # v3.0.8
-        with:
-          tool: cargo-machete
-      - uses: taiki-e/cache-cargo-install-action@9ee83daaa7b96a6fab930949ecf1122bba04a389 # v3.0.8
         if: inputs.typos-paths != ''
         with:
           tool: typos-cli
       - name: Rustfmt
         run: cargo fmt $(printf -- '-p %s ' ${{ inputs.packages }}) -- --check
-      - name: Machete
-        run: cargo machete ${{ inputs.paths }}
       - name: Typos
         if: inputs.typos-paths != ''
         run: typos ${{ inputs.typos-paths }}

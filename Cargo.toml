@@ -135,6 +135,12 @@ unreachable_pub = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 unused_lifetimes = "deny"
 
+# Unused [dependencies] and [build-dependencies]; reported when cargo builds every target of a package
+# (`cargo clippy --all-targets`). [dev-dependencies] are not checked.
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+unused_workspace_dependencies = "deny"
+
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }

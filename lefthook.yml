@@ -6,11 +6,6 @@ pre-commit:
       run: cargo fmt --all && git add -u {staged_files}
       fail_text: "Rust formatting failed"
 
-    rust-machete:
-      glob: "{*.rs,**/Cargo.toml}"
-      run: cargo machete
-      fail_text: "Unused dependencies in the cargo workspace. Run 'cargo machete --fix' to fix."
-
     # The crates CI also runs typos on (config: _typos.toml).
     rust-typos:
       glob: "{api,live-events,crates,workers}/**"
