@@ -3,7 +3,13 @@ import { test } from "node:test";
 
 import { PAGE_REGISTRY } from "~/lib/page-registry";
 
-import { decideRequestBody, intentFromDecision, questionEntities } from "./decide";
+import {
+  CLEF_MIN_PAGE_PROBABILITY,
+  decideRequestBody,
+  intentFromDecision,
+  MERCURY_MIN_PAGE_PROBABILITY,
+  questionEntities,
+} from "./decide";
 import { findMentions, itemTiersOf } from "./entities";
 import { directIntent, NO_FILTERS, type SearchIntent } from "./intent";
 import { type Catalog, resolveIntent } from "./resolve";
@@ -119,6 +125,7 @@ test("a decision becomes the likeliest page and the filters the question set", (
     question,
     entities,
     vocabulary.rankNames,
+    MERCURY_MIN_PAGE_PROBABILITY,
   );
   assert.deepEqual(decided, {
     ...NO_FILTERS,
@@ -140,6 +147,7 @@ test("an item question with a vs keeps both sides: what to buy as one hero again
     question,
     questionEntities(question, vocabulary),
     vocabulary.rankNames,
+    MERCURY_MIN_PAGE_PROBABILITY,
   );
   assert.deepEqual([decided.heroes, decided.enemy_heroes], [["Haze"], ["Bebop"]]);
   assert.equal(url(decided), '/analytics/items/item-purchase-analysis{"hero":13,"enemy":15}');
@@ -152,6 +160,7 @@ test("shop tiers are read in code and narrow the item table", () => {
     question,
     questionEntities(question, vocabulary),
     vocabulary.rankNames,
+    MERCURY_MIN_PAGE_PROBABILITY,
   );
   assert.equal(url(decided), '/analytics/items{"hero":15,"item_tiers":1}');
   assert.deepEqual(itemTiersOf("tier 3 and 4 items on haze"), [3, 4]);
@@ -164,11 +173,21 @@ test("shop tiers are read in code and narrow the item table", () => {
 test("a question the model cannot place opens nothing", () => {
   const entities = questionEntities("test", vocabulary);
   const decide = (page: Record<string, number>) =>
-    intentFromDecision({ page: choice(page) }, "test", entities, vocabulary.rankNames).page;
+    intentFromDecision({ page: choice(page) }, "test", entities, vocabulary.rankNames, MERCURY_MIN_PAGE_PROBABILITY)
+      .page;
   assert.equal(decide({ none: 0.94, tier_list: 0.04, hero_stats: 0.02 }), null);
   // Not "none", but no page it would stand behind either.
   assert.equal(decide({ tier_list: 0.45, hero_stats: 0.35, none: 0.2 }), null);
   assert.equal(decide({ tier_list: 0.6, none: 0.4 }), "tier_list");
+  // Clef spreads its probability more, and opens the page Mercury would not stand behind.
+  const clef = intentFromDecision(
+    { page: choice({ tier_list: 0.42, heroes_by_rank: 0.37, none: 0.21 }) },
+    "test",
+    entities,
+    vocabulary.rankNames,
+    CLEF_MIN_PAGE_PROBABILITY,
+  );
+  assert.equal(clef.page, "tier_list");
 });
 
 test("items against several heroes take them all as the enemy, one id stays a number", () => {
@@ -178,6 +197,7 @@ test("items against several heroes take them all as the enemy, one id stays a nu
     question,
     questionEntities(question, vocabulary),
     vocabulary.rankNames,
+    MERCURY_MIN_PAGE_PROBABILITY,
   );
   assert.equal(url(decided), '/analytics/items/item-purchase-analysis{"enemy":"18,15"}');
   assert.equal(
@@ -193,6 +213,7 @@ test("a mode the question does not name is dropped", () => {
     question,
     questionEntities(question, vocabulary),
     vocabulary.rankNames,
+    MERCURY_MIN_PAGE_PROBABILITY,
   );
   assert.equal(decided.mode, null);
 });

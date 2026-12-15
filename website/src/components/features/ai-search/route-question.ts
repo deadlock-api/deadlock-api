@@ -113,7 +113,7 @@ export async function routeQuestion(
     const decided = await decideSearch({ data: { question, entities, rankNames: [...vocabulary.rankNames] } });
     if (!decided.ok && decided.reason === "rate_limited") return done({ kind: "rate_limited" });
     if (!decided.ok) throw new Error("The search model is unavailable");
-    intent = intentFromDecision(decided.answers, question, entities, vocabulary.rankNames);
+    intent = intentFromDecision(decided.answers, question, entities, vocabulary.rankNames, decided.minPageProbability);
   }
   const target = resolveIntent(intent, catalog, { patches, seasons, now: Date.now() / 1000 });
   if (!target) {

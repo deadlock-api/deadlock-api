@@ -19,7 +19,8 @@ tanstack-start
 │   ├── components/dev/         # dev-only design system showcase (never bundled in production)
 │   ├── lib/page-registry/      # every page and tab with the URL params it reads; a new page or tab registers itself in
 │   │                           # sections/*.ts (registry.test.ts fails otherwise). The AI search routes on it
-│   ├── lib/ai-search/          # AI search: Mercury Decide picks the page (server fn, secret INCEPTION_API_KEY);
+│   ├── lib/ai-search/          # AI search: a decision model picks the page (server fn): Mercury Decide (secret
+│   │                           # INCEPTION_API_KEY) until 2026-12-20, then Clef 2 on the Workers AI binding `AI`;
 │   │                           # hero and item names are matched in code
 │   ├── lib/server-api-key.ts   # the website's own API key (secret DEADLOCK_API_KEY), sent only on server-side requests
 │   ├── lib/wasm/               # loader for the wasm modules (module.ts) and their typed wrappers; load one only on the

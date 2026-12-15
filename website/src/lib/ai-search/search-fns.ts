@@ -1,12 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeader } from "@tanstack/react-start/server";
 
-import { type DecideAnswers, decideRequestBody, decideWithFallback, type QuestionEntities } from "./decide";
+import { decide, decideRequestBody, type Decision, type QuestionEntities } from "./decide";
 import { MAX_QUESTION_LENGTH } from "./limits";
 import { allowQuestion } from "./rate-limit";
 
-// The one call that needs the Mercury API key, so it runs in the Worker and the key never reaches a browser. The
-// browser sends the question and the names it found in it; the Worker adds the routing questions and the key.
+// The one call that needs the model's key or binding, so it runs in the Worker and the key never reaches a browser.
+// The browser sends the question and the names it found in it; the Worker adds the routing questions and the key.
 
 const MAX_NAMES = 12;
 const MAX_NAME_LENGTH = 40;
@@ -49,11 +49,11 @@ export function validateDecideInput(input: unknown): DecideSearchInput {
  * What the browser hears when there is no decision: the visitor asked too much, or the model failed (an outage, an
  * empty balance, a missing key). The cause of a failure goes to the Worker's logs, not to the visitor.
  */
-type DecideSearchResult = { ok: true; answers: DecideAnswers } | { ok: false; reason: "rate_limited" | "unavailable" };
+type DecideSearchResult = ({ ok: true } & Decision) | { ok: false; reason: "rate_limited" | "unavailable" };
 
 /**
- * Mercury Decide's answers for a question: a choice with probabilities for the page and for each filter. Inception's
- * API answers first; OpenRouter's free endpoint answers when it fails.
+ * The decision model's answers for a question: a choice with probabilities for the page and for each filter, and how
+ * sure that model has to be of a page (`decide` picks Mercury or Clef 2 by date).
  */
 export const decideSearch = createServerFn({ method: "POST" })
   .validator(validateDecideInput)
@@ -61,10 +61,14 @@ export const decideSearch = createServerFn({ method: "POST" })
     // The dev server has no Cloudflare in front, and counts everyone as one visitor.
     const ip = getRequestHeader("cf-connecting-ip") ?? "local";
     if (!(await allowQuestion(ip, context.env?.AI_SEARCH_RATE_LIMITER))) return { ok: false, reason: "rate_limited" };
-    const answers = await decideWithFallback(
+    const decision = await decide(
       decideRequestBody(data.question, data.entities, data.rankNames),
-      process.env,
-      { timeoutMs: 8_000, onFailure: (provider, why) => console.error(`ai-search: ${provider} ${why}`) },
+      { ai: context.env?.AI, vars: process.env },
+      {
+        now: Date.now(),
+        timeoutMs: 8_000,
+        onFailure: (provider, why) => console.error(`ai-search: ${provider} ${why}`),
+      },
     );
-    return answers ? { ok: true, answers } : { ok: false, reason: "unavailable" };
+    return decision ? { ok: true, ...decision } : { ok: false, reason: "unavailable" };
   });

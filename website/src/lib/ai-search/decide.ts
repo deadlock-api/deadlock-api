@@ -10,14 +10,19 @@ import {
   SORT_KEYS,
   TIMES,
 } from "~/lib/page-registry";
+import type { AiBinding } from "~/lib/worker-env";
 
 import { findMentions, heroTeams, itemTiersOf } from "./entities";
 import { type IntentVocabulary, NO_FILTERS, type SearchIntent } from "./intent";
 
-// The search asks Mercury Decide, a classifier, where a question's answer lives. Each part of the routing is one
-// multiple-choice question about the visitor's question, answered with a probability per choice, which also says how
-// sure the model is. Heroes and items are found in code (`entities.ts`), which is certain and instant,
-// and handed to the model as context.
+// The search asks a decision model, a classifier, where a question's answer lives: Mercury Decide until Inception
+// winds its API down, then Cloudflare's Clef 2 on Workers AI, which takes the same request and gives the same answer.
+// Each part of the routing is one multiple-choice question about the visitor's question, answered with a probability
+// per choice, which also says how sure the model is. Heroes and items are found in code (`entities.ts`), which is
+// certain and instant, and handed to the model as context.
+
+/** From this moment the search asks Clef 2; Mercury's API stops answering after 2026-12-28. */
+export const CLEF_FROM = Date.parse("2026-12-20T00:00:00Z");
 
 /** Where Mercury Decide can be asked: the same request and answer, at another address and under another name. */
 export interface DecisionProvider {
@@ -92,11 +97,104 @@ export async function decideWithFallback(
 }
 
 /**
- * The search opens a page only when the model gives its best page at least this much and does not pick "none". On
- * 1,000 real questions and 50 off-topic ones ("test", other games, support), this kept every real question and stopped
- * 48 of the off-topic ones.
+ * The search opens a page only when the model gives its best page at least this much and does not pick "none". For
+ * Mercury, on 1,000 real questions and 50 off-topic ones ("test", other games, support), this kept every real question
+ * and stopped 48 of the off-topic ones.
  */
-const MIN_PAGE_PROBABILITY = 0.5;
+export const MERCURY_MIN_PAGE_PROBABILITY = 0.5;
+
+/**
+ * Clef spreads its probability over pages that are close ("tier list" 0.42, "heroes by rank" 0.37), so 0.5 refused a
+ * fifth of the real questions. At 0.3 it opened the right page for 90% of 53 sampled ones, refused 4%, and stopped
+ * 49 of the 50 off-topic ones.
+ */
+export const CLEF_MIN_PAGE_PROBABILITY = 0.3;
+
+/** Clef 2's Workers AI model, and the selector its request repeats. */
+const CLEF_MODEL = "@cf/cloudflare/clef-2";
+
+/** Clef 2 through the Workers AI REST API, for the dev server and the eval, which have no binding. */
+export function requestClef(
+  accountId: string,
+  token: string,
+  body: DecideRequestBody,
+  timeoutMs: number,
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
+  return fetcher(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${CLEF_MODEL}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: "clef-2", ...body }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
+
+/** The binding takes no abort signal: the promise's answer, or an error once `ms` pass without one. */
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Clef 2's answers: through the binding in the Worker, else through the REST API with `CLOUDFLARE_AI_ACCOUNT_ID` and
+ * `CLOUDFLARE_AI_TOKEN`. Throws when it does not answer.
+ */
+async function decideWithClef(
+  body: DecideRequestBody,
+  ai: AiBinding | undefined,
+  vars: Readonly<Record<string, string | undefined>>,
+  timeoutMs: number,
+  fetcher: typeof fetch,
+): Promise<DecideAnswers> {
+  if (ai) {
+    const run = ai.run(CLEF_MODEL, { model: "clef-2", ...body }) as Promise<{ answers: DecideAnswers }>;
+    return (await withTimeout(run, timeoutMs)).answers;
+  }
+  const accountId = vars.CLOUDFLARE_AI_ACCOUNT_ID;
+  const token = vars.CLOUDFLARE_AI_TOKEN;
+  if (!accountId || !token)
+    throw new Error("no AI binding, and CLOUDFLARE_AI_ACCOUNT_ID or CLOUDFLARE_AI_TOKEN is not set");
+  const response = await requestClef(accountId, token, body, timeoutMs, fetcher);
+  if (!response.ok) throw new Error(`answered ${response.status}: ${(await response.text()).slice(0, 300)}`);
+  return ((await response.json()) as { result: { answers: DecideAnswers } }).result.answers;
+}
+
+/** A model's answers, and how sure it has to be of a page for the search to open it. */
+export interface Decision {
+  answers: DecideAnswers;
+  minPageProbability: number;
+}
+
+/** The decision for a request: Mercury and its fallback before `CLEF_FROM`, Clef 2 from then on. */
+export async function decide(
+  body: DecideRequestBody,
+  { ai, vars }: { ai?: AiBinding; vars: Readonly<Record<string, string | undefined>> },
+  {
+    now,
+    timeoutMs,
+    onFailure,
+    fetcher = fetch,
+  }: { now: number; timeoutMs: number; onFailure: (provider: string, why: string) => void; fetcher?: typeof fetch },
+): Promise<Decision | undefined> {
+  if (now < CLEF_FROM) {
+    const answers = await decideWithFallback(body, vars, { timeoutMs, onFailure, fetcher });
+    return answers && { answers, minPageProbability: MERCURY_MIN_PAGE_PROBABILITY };
+  }
+  try {
+    const answers = await decideWithClef(body, ai, vars, timeoutMs, fetcher);
+    return { answers, minPageProbability: CLEF_MIN_PAGE_PROBABILITY };
+  } catch (error) {
+    onFailure("Clef", String(error));
+    return undefined;
+  }
+}
 
 const NONE = "none";
 
@@ -244,19 +342,23 @@ function chosen<T extends string>(answer: ChoiceAnswer | undefined, values: read
   return answer && values.includes(answer.choice as T) ? (answer.choice as T) : null;
 }
 
-/** The decision as an intent: the likeliest page and the filters the question set; no page for a question the model could not place. */
+/**
+ * The decision as an intent: the likeliest page and the filters the question set; no page for a question the model
+ * could not place, or gave its best page less than `minPageProbability`.
+ */
 export function intentFromDecision(
   answers: DecideAnswers,
   question: string,
   entities: QuestionEntities,
   rankNames: readonly string[],
+  minPageProbability: number,
 ): SearchIntent {
   const [best] = Object.entries(answers.page?.probabilities ?? {})
     .filter(([id]) => registeredPage(id) !== undefined)
     .sort((a, b) => b[1] - a[1]);
   // "test", a question about another game: no page at all, rather than the least wrong one.
   const page =
-    answers.page?.choice !== NONE && best && best[1] >= MIN_PAGE_PROBABILITY ? registeredPage(best[0]) : undefined;
+    answers.page?.choice !== NONE && best && best[1] >= minPageProbability ? registeredPage(best[0]) : undefined;
   const mode = chosen(answers.mode, MODES);
   const rankMin = chosen(answers.rank_min, rankNames);
   const rankMax = chosen(answers.rank_max, rankNames);

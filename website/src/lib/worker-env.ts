@@ -7,6 +7,11 @@ export interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
+/** The one method of the Workers AI binding (`ai.binding`) the site uses. */
+export interface AiBinding {
+  run(model: string, input: unknown): Promise<unknown>;
+}
+
 /** The Workers Static Assets binding (`assets.binding`). */
 export interface AssetsBinding {
   fetch(url: string): Promise<Response>;
@@ -35,6 +40,8 @@ export interface R2Bucket {
 
 export interface WorkerEnv {
   ASSETS?: AssetsBinding;
+  /** Workers AI: the AI search's decision model, Clef 2 (src/lib/ai-search/decide.ts). */
+  AI?: AiBinding;
   AI_SEARCH_RATE_LIMITER?: RateLimiter;
   /** Guess the Rank's video catalog and votes (src/lib/guess-the-rank, migrations/guess-the-rank). */
   GUESS_THE_RANK_DB?: D1Database;

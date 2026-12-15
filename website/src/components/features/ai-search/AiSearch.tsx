@@ -107,7 +107,7 @@ interface AiSearchProps {
 }
 
 /**
- * A question in plain words, read by Mercury Decide, which opens the page of the site that answers it, already
+ * A question in plain words, read by a decision model, which opens the page of the site that answers it, already
  * filtered. It never answers itself. The field keeps the question after it opens the page, and a question it cannot
  * place is said in a callout over the page under the field, so nothing around the field ever moves.
  */

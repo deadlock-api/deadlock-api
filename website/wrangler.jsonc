@@ -31,6 +31,8 @@
   ],
   // The AI search's questions per visitor (src/lib/ai-search/rate-limit.ts): each costs a model call. Counted per
   // Cloudflare location, so the limit is approximate. The namespace id is any number unique in the account.
+  // Workers AI, for the AI search's decision model (Clef 2, src/lib/ai-search/decide.ts).
+  "ai": { "binding": "AI" },
   "ratelimits": [
     { "name": "AI_SEARCH_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
   ],

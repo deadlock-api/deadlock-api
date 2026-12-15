@@ -9,7 +9,7 @@ import { wasmModuleImports, wasmModules } from "./plugins/wasm-modules.mjs";
 
 // Server-only secrets from `.env` for the dev server, which renders in this Node process; the Worker gets them as
 // Wrangler secrets. Without the `VITE_` prefix they never enter a bundle.
-const serverEnv = loadEnv("development", process.cwd(), ["INCEPTION_", "OPENROUTER_"]);
+const serverEnv = loadEnv("development", process.cwd(), ["INCEPTION_", "OPENROUTER_", "CLOUDFLARE_AI_"]);
 for (const [name, value] of Object.entries(serverEnv)) process.env[name] ??= value;
 
 const annotation = annotateSource();
