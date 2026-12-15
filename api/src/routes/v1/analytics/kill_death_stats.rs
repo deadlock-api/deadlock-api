@@ -10,7 +10,8 @@ use tracing::debug;
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    MatchScope, PlayerFilters, filter_protected_accounts, range_filters, round_timestamps,
+    MatchScope, PlayerFilters, account_match_prefilter, filter_protected_accounts, range_filters,
+    round_timestamps,
 };
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
@@ -174,14 +175,17 @@ fn build_query(query: &KillDeathStatsQuery) -> String {
             query.match_info(),
         )
     };
-    let mut player_filters = PlayerFilters {
+    let player_filter_inputs = PlayerFilters {
         account_ids: query.account_ids.as_deref(),
         hero_ids: query.hero_ids.as_deref(),
         min_networth: query.min_networth,
         max_networth: query.max_networth,
         ..Default::default()
-    }
-    .build();
+    };
+    let mut player_filters = player_filter_inputs.build();
+    // An account's matches from `player_match_stats` (sorted by account) instead of the
+    // `match_player` account bloom filters, which are checked over every granule of the window.
+    player_filters.extend(account_match_prefilter(player_filter_inputs, &scope));
     // The handler rejects any other team.
     if let Some(team) = query.team.filter(|&team| team <= 1) {
         player_filters.push(format!("team = 'Team{team}'"));

@@ -14,8 +14,9 @@ use tracing::debug;
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    DEFAULT_MIN_MATCHES, MatchScope, PlayerFilters, default_min_matches_u32,
-    filter_protected_accounts, join_filters, round_timestamps, with_legacy_id,
+    DEFAULT_MIN_MATCHES, MatchScope, PlayerFilters, account_match_prefilter,
+    default_min_matches_u32, filter_protected_accounts, join_filters, round_timestamps,
+    with_legacy_id,
 };
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
@@ -182,13 +183,22 @@ fn build_query(query: &HeroCombStatsQuery) -> String {
     let account_filter_values = with_legacy_id(query.account_ids.as_deref(), query.account_id);
     let has_account_filter = !account_filter_values.is_empty();
     let account_list = id_list(&account_filter_values);
-    let account_prefilter = if has_account_filter {
-        format!(
-            " AND match_id IN (SELECT match_id FROM match_player WHERE account_id IN ({account_list}))"
-        )
-    } else {
-        String::new()
-    };
+    let scope = MatchScope::new(
+        query.match_mode.as_deref(),
+        query.game_mode.as_deref(),
+        query.match_info(),
+    );
+    // The account's matches from `player_match_stats` (sorted by account, within the request's
+    // scope) rather than `match_player`'s account bloom filters, which are checked in every part
+    // of the table: ~0.9 GB read for one account's combos before.
+    let account_prefilter = account_match_prefilter(
+        PlayerFilters {
+            account_ids: Some(account_filter_values.as_slice()),
+            ..Default::default()
+        },
+        &scope,
+    )
+    .map_or_default(|prefilter| format!(" AND {prefilter}"));
 
     let mut grouped_filters = vec![];
     if has_account_filter {
@@ -226,12 +236,7 @@ fn build_query(query: &HeroCombStatsQuery) -> String {
         having_filters.push(format!("matches <= {max_matches}"));
     }
     let having_clause = having_clause(&having_filters);
-    let scope_filters = MatchScope::new(
-        query.match_mode.as_deref(),
-        query.game_mode.as_deref(),
-        query.match_info(),
-    )
-    .sql();
+    let scope_filters = scope.sql();
 
     let required_hero_ids = [&query.include_hero_ids, &query.include_enemy_hero_ids]
         .into_iter()
@@ -270,13 +275,15 @@ fn build_query(query: &HeroCombStatsQuery) -> String {
     // probe stay cache-friendly on the base table (sorted by match_id); the hero-sorted
     // projection scatters them. On prod (2026-12-13) that cut CPU 30-54% on the heavy shapes.
     // Exception: a badge filter without a hero prefilter, where the projection's badge key
-    // prunes ~4x the rows (base table +51% CPU there). Badge plus heroes was unchanged.
+    // prunes ~4x the rows (base table +51% CPU there). Badge plus heroes was unchanged. An account
+    // filter's match ids are a primary-key lookup on the base table, which the projection loses.
     let has_badge_filter = query.min_average_badge.is_some() || query.max_average_badge.is_some();
-    let projections_setting = if has_badge_filter && required_hero_ids.is_empty() {
-        ""
-    } else {
-        ", optimize_use_projections = 0"
-    };
+    let projections_setting =
+        if has_badge_filter && required_hero_ids.is_empty() && !has_account_filter {
+            ""
+        } else {
+            ", optimize_use_projections = 0"
+        };
     format!(
         "
 WITH hero_combinations AS (

@@ -11,8 +11,8 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
     CORRUPTED_ITEMS_MIN_MATCH_ID, CORRUPTED_ITEMS_MIN_UNIX_TIMESTAMP, MatchScope, PlayerFilters,
-    default_min_matches_u32, filter_protected_accounts, is_non_empty, join_filters,
-    not_corrupted_sql, round_timestamps, with_legacy_id,
+    account_match_prefilter, default_min_matches_u32, filter_protected_accounts, is_non_empty,
+    join_filters, not_corrupted_sql, round_timestamps, with_legacy_id,
 };
 use super::item_stats::retry_on_base_table;
 use super::rollup_window::{Coverage, DaySplit, EdgeRows, Reach, Rollup, RollupFilters};
@@ -157,25 +157,27 @@ fn build_query(query: &ItemPermutationStatsQuery) -> String {
     #[expect(deprecated, reason = "reads the deprecated legacy query parameters")]
     let hero_ids = with_legacy_id(query.hero_ids.as_deref(), query.hero_id);
     #[expect(deprecated, reason = "reads the deprecated legacy query parameters")]
-    let player_filters = join_filters(
-        &PlayerFilters {
-            hero_ids: Some(&hero_ids),
-            account_id: query.account_id,
-            account_ids: query.account_ids.as_deref(),
-            min_networth: query.min_networth,
-            max_networth: query.max_networth,
-            ability_order_prefix: query.ability_order_prefix.as_deref(),
-            ability_unlock_order_prefix: query.ability_unlock_order_prefix.as_deref(),
-            ..Default::default()
-        }
-        .build(),
-    );
-    let scope_filters = MatchScope::new(
+    let player_filter_inputs = PlayerFilters {
+        hero_ids: Some(&hero_ids),
+        account_id: query.account_id,
+        account_ids: query.account_ids.as_deref(),
+        min_networth: query.min_networth,
+        max_networth: query.max_networth,
+        ability_order_prefix: query.ability_order_prefix.as_deref(),
+        ability_unlock_order_prefix: query.ability_unlock_order_prefix.as_deref(),
+        ..Default::default()
+    };
+    let scope = MatchScope::new(
         query.match_mode.as_deref(),
         query.game_mode.as_deref(),
         query.match_info(),
-    )
-    .sql();
+    );
+    let mut player_filter_vec = player_filter_inputs.build();
+    // An account's matches from `player_match_stats` (sorted by account) instead of the
+    // `match_player` account bloom filters, which are checked over every granule of the window.
+    player_filter_vec.extend(account_match_prefilter(player_filter_inputs, &scope));
+    let player_filters = join_filters(&player_filter_vec);
+    let scope_filters = scope.sql();
     let having_clause = having_clause(query);
     // Corrupted purchases keep the normal item's id; only `items.upgrade_info` tells them
     // apart. The swapped-out normal purchase stays in `items`, so a player who had an item

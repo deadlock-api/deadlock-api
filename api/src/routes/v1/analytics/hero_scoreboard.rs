@@ -10,7 +10,8 @@ use tracing::debug;
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    MatchScope, PREFER_V5_PROJECTION, PlayerFilters, filter_protected_accounts, round_timestamps,
+    MatchScope, PREFER_V5_PROJECTION, PlayerFilters, account_match_prefilter,
+    filter_protected_accounts, round_timestamps,
 };
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
@@ -101,25 +102,24 @@ pub struct HeroEntry {
 }
 
 fn build_query(query: &HeroScoreboardQuery) -> String {
-    let mut player_filters = vec![
-        MatchScope::new(
-            query.match_mode.as_deref(),
-            query.game_mode.as_deref(),
-            query.match_info(),
-        )
-        .sql(),
-    ];
-    #[expect(deprecated, reason = "reads the deprecated legacy query parameters")]
-    player_filters.extend(
-        PlayerFilters {
-            account_id: query.account_id,
-            account_ids: query.account_ids.as_deref(),
-            min_networth: query.min_networth,
-            max_networth: query.max_networth,
-            ..Default::default()
-        }
-        .build(),
+    let scope = MatchScope::new(
+        query.match_mode.as_deref(),
+        query.game_mode.as_deref(),
+        query.match_info(),
     );
+    let mut player_filters = vec![scope.sql()];
+    #[expect(deprecated, reason = "reads the deprecated legacy query parameters")]
+    let player_filter_inputs = PlayerFilters {
+        account_id: query.account_id,
+        account_ids: query.account_ids.as_deref(),
+        min_networth: query.min_networth,
+        max_networth: query.max_networth,
+        ..Default::default()
+    };
+    player_filters.extend(player_filter_inputs.build());
+    // An account's matches from `player_match_stats` (sorted by account) instead of the
+    // `match_player` account bloom filters, which are checked over every granule of the window.
+    player_filters.extend(account_match_prefilter(player_filter_inputs, &scope));
     let player_filters = player_filters.join(" AND ");
     // A hero has one row per pick: `count()` is exact where `uniq(match_id)` is approximate past
     // 65,536 matches (every hero's), and it never reads `match_id` (~6x less CPU all-time). It

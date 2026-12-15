@@ -9,8 +9,8 @@ use tracing::debug;
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    default_min_matches_u64, filter_protected_accounts, is_non_empty, range_filters,
-    round_timestamps, with_legacy_id,
+    MatchScope, PlayerFilters, account_match_prefilter, default_min_matches_u64,
+    filter_protected_accounts, is_non_empty, range_filters, round_timestamps, with_legacy_id,
 };
 use super::hero_pair_agg::{PairRequest, Pairs, pair_source};
 use crate::context::AppState;
@@ -160,6 +160,27 @@ fn build_query(query: &HeroSynergyStatsQuery) -> String {
         GameMode::sql_filter(query.game_mode.as_deref()),
     ];
     prewhere_filters.extend(query.match_info().predicates("", DURATION_COLUMN));
+    // A pair is kept when a filtered account played either of its heroes: `(p.1).1 < (p.2).1`
+    // orders each pair by hero id, so filtering only `p.1` would drop every pair where the
+    // account had the higher hero id.
+    #[expect(deprecated, reason = "reads the deprecated legacy query parameters")]
+    let account_ids = with_legacy_id(query.account_ids.as_deref(), query.account_id);
+    // Only the account's matches can hold such a pair: their ids come from `player_match_stats`
+    // (sorted by account), so the match_id key prunes the window instead of grouping every match
+    // in it (1-2 GB read for one account). Whole matches stay, so every teammate is still paired.
+    if let Some(prefilter) = account_match_prefilter(
+        PlayerFilters {
+            account_ids: Some(account_ids.as_slice()),
+            ..Default::default()
+        },
+        &MatchScope::new(
+            query.match_mode.as_deref(),
+            query.game_mode.as_deref(),
+            query.match_info(),
+        ),
+    ) {
+        prewhere_filters.push(prefilter);
+    }
     let prewhere_clause = prewhere_filters.join(" AND ");
     let mut where_filters = vec!["team IN ('Team0', 'Team1')".to_owned()];
     // net_worth is per-player; pre-filtering before the group has the same effect
@@ -171,11 +192,6 @@ fn build_query(query: &HeroSynergyStatsQuery) -> String {
     ));
     let where_clause = where_filters.join(" AND ");
 
-    // A pair is kept when a filtered account played either of its heroes: `(p.1).1 < (p.2).1`
-    // orders each pair by hero id, so filtering only `p.1` would drop every pair where the
-    // account had the higher hero id.
-    #[expect(deprecated, reason = "reads the deprecated legacy query parameters")]
-    let account_ids = with_legacy_id(query.account_ids.as_deref(), query.account_id);
     let account_col = if account_ids.is_empty() {
         ""
     } else {

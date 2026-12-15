@@ -13,8 +13,8 @@ use tracing::{debug, warn};
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    MatchScope, PlayerFilters, default_min_matches_u32, filter_protected_accounts, is_non_empty,
-    join_filters, not_corrupted_sql, round_timestamps,
+    MatchScope, PlayerFilters, account_match_prefilter, default_min_matches_u32,
+    filter_protected_accounts, is_non_empty, join_filters, not_corrupted_sql, round_timestamps,
 };
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
@@ -413,14 +413,14 @@ struct BrawlParts {
     reason = "one linear query builder reads clearer than split helpers"
 )]
 fn query_parts(query: &ItemFlowStatsQuery) -> QueryParts {
-    let scalar_filter_vec = PlayerFilters {
+    let scalar_filters = PlayerFilters {
         hero_ids: query.hero_ids.as_deref(),
         account_ids: query.account_ids.as_deref(),
         min_networth: query.min_networth,
         max_networth: query.max_networth,
         ..Default::default()
-    }
-    .build();
+    };
+    let mut scalar_filter_vec = scalar_filters.build();
     // In street brawl, stages are rounds (variable per match) rather than fixed time phases.
     let is_brawl = query.game_mode.as_deref() == Some(&[GameMode::StreetBrawl]);
     let base_filter_vec = PlayerFilters {
@@ -529,6 +529,9 @@ fn query_parts(query: &ItemFlowStatsQuery) -> QueryParts {
         query.game_mode.as_deref(),
         query.match_info(),
     );
+    // An account's matches from `player_match_stats` (sorted by account) instead of the
+    // `match_player` account bloom filters, which are checked over every granule of the window.
+    scalar_filter_vec.extend(account_match_prefilter(scalar_filters, &scope));
     let prewhere = format!("{}{}", scope.sql(), join_filters(&scalar_filter_vec));
 
     let column_expr = column_of("e.buy_time");
