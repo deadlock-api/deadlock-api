@@ -72,6 +72,7 @@
   /* Seasonal decoration: snow (flakes, fur, ledges, the title cap), gold (bulbs, stars, stardust), holly (a bulb; the
      light string's wire and the browser's theme color), frost (a bulb) and the idle moon. */
   --snow-50: #f4f8fb;
+  /* Also the patron gold (--patron). */
   --gold-300: #ffd27a;
   --holly-400: #45c486;
   --holly-700: #1d6b47;
@@ -129,6 +130,8 @@
   --info: var(--sky-400);
   --destructive: var(--red-400);
   --destructive-foreground: var(--ink-950);
+  /* What only patrons get, such as the filter by their own accounts: a gold edge, 12:1 on --card. */
+  --patron: var(--gold-300);
 
   /* Categorical series. Assign in this order and never cycle: the order is what passes the colorblind-separation
      check between neighbours (validated against --card with the dataviz palette validator). */
@@ -412,6 +415,7 @@
   --color-info: var(--info);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-patron: var(--patron);
 
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);

@@ -1,3 +1,4 @@
+import { AccountFilter } from "~/components/domain/filters/AccountFilter";
 import { BuildGeneratedFilter } from "~/components/domain/filters/BuildGeneratedFilter";
 import { BuildLanguageFilter } from "~/components/domain/filters/BuildLanguageFilter";
 import { BuildNotesFilter } from "~/components/domain/filters/BuildNotesFilter";
@@ -14,6 +15,7 @@ import { FilterBar } from "~/components/patterns/filter-bar/FilterBar";
 
 export const Filter = {
   Root: FilterBar,
+  Account: AccountFilter,
   Hero: HeroSelector,
   ModeWithRank: ModeWithRankFilter,
   MinMatches: MinMatchesFilter,

@@ -107,6 +107,8 @@ interface FilterCellProps extends Omit<React.ComponentProps<"div">, "children"> 
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** `patron` draws the edge in gold: a filter only patrons get. */
+  tone?: "default" | "patron";
 }
 
 /** What a selector built on `FilterCell` passes through to it: everything but the value wiring it supplies itself. */
@@ -134,6 +136,7 @@ export function FilterCell({
   open,
   defaultOpen = false,
   onOpenChange,
+  tone = "default",
   ...props
 }: FilterCellProps) {
   const inRoot = useContext(FilterRootContext);
@@ -145,10 +148,12 @@ export function FilterCell({
         data-slot="filter-cell"
         data-active={active || undefined}
         data-size={compact ? "sm" : "default"}
+        data-tone={tone}
         className={cn(
           "grid",
           inRoot ? cn(chipInRoot, "static @2xl:relative") : cn(cellStandalone, "relative min-w-0"),
           compact && "h-8 rounded-md",
+          tone === "patron" && "border-patron",
           active && !inRoot && activeUnderline,
           className,
         )}
