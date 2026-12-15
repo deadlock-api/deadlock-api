@@ -87,7 +87,8 @@ fn pool_ips(rng: &mut Rng, nets: &[[u8; 2]], n: usize) -> Vec<IpAddr> {
         .collect()
 }
 
-/// Addresses of real users: IPv4 spread over thousands of /16s, `v6_share` over ISP /32s.
+/// Addresses of real users: IPv4 spread over thousands of /16s, `v6_share` in a few big ISP
+/// /32s (each user its own /48), as real IPv6 users are.
 fn residential_ips(rng: &mut Rng, n: usize, v6_share: f64) -> Vec<IpAddr> {
     (0..n)
         .map(|_| {
@@ -99,7 +100,7 @@ fn residential_ips(rng: &mut Rng, n: usize, v6_share: f64) -> Vec<IpAddr> {
                 let seg = |r: &mut Rng| u16::from_le_bytes([r.byte(), r.byte()]);
                 let s = [
                     isp,
-                    seg(rng),
+                    0x1700,
                     seg(rng),
                     seg(rng),
                     seg(rng),
@@ -733,6 +734,36 @@ pub(crate) fn build(
         "15k real users on deadlock-api.com at ~8x the CH budget",
         Expect::NoBan,
         vec![(viral, constant(8.0))],
+        &mut rng,
+    );
+
+    let tool_calls: Vec<Call> = [
+        call("GET /v1/matches/{match_id}/salts", 0, 49.0),
+        call("GET /v1/sql", 0, 1.0),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let tiny = Actor {
+        ips: residential_ips(&mut rng, 6000, 0.35),
+        uas: vec![
+            "".into(),
+            "ureq/3.5.1".into(),
+            "statlocker-companion/1.2.7".into(),
+        ],
+        ua_per_ip: true,
+        skewed: true,
+        site: None,
+        sites: Vec::new(),
+        headers: vec![star],
+        calls: tool_calls,
+        attacker: false,
+    };
+    add(
+        "tiny_bucket_crowd",
+        "6k real users of tools sharing headers, rare calls to a 2/min quota (the 2026-12-15 false positive)",
+        Expect::NoBan,
+        vec![(tiny, constant(20.0))],
         &mut rng,
     );
 

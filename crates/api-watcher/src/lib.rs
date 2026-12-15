@@ -42,7 +42,7 @@ mod watcher;
 mod window;
 
 pub use keys::{Keys, fnv1a, site_of};
-pub use net::Net;
+pub use net::{Cidr, Net};
 pub use watcher::{
     Ban, BanReason, BanScope, Charge, Config, Event, IpQuota, KeyMode, SwarmKey, SwarmStats,
     Watcher,

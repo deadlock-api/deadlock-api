@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::keys::{Keys, fnv1a};
-use crate::net::Net;
+use crate::net::{Cidr, Net};
 use crate::window::{Decayed, SlidingSum};
 
 /// A per-IP quota of a rate limit bucket: `limit` units within `period_ms`.
@@ -112,8 +112,13 @@ pub struct Config {
     /// addresses are in it. A pool rents addresses in a few provider ranges; real users of one
     /// site rarely share a /16.
     pub min_net_ips: usize,
-    /// The same for an IPv6 /32, which is a whole ISP where many real users meet.
+    /// The same for an IPv6 /48 (see [`Net`]).
     pub min_net_ips_v6: usize,
+    /// Shared egress of many real users (VPN relays): its addresses never make a pool part.
+    pub shared_egress: Vec<Cidr>,
+    /// Least a part's share of the usage must come to before it is banned: a few rare charges
+    /// (salts lookups on a quota of 2 per hour) are no evidence of a pool.
+    pub min_part_units: f64,
     /// Addresses that switch user agent on at least this share of their requests rotate like
     /// a pool's (real users keep their browser). `None` ignores rotation.
     pub min_ua_switch_share: Option<f64>,
@@ -144,7 +149,12 @@ impl Default for Config {
             min_ips: 50,
             max_ip_share: 0.2,
             min_net_ips: 20,
-            min_net_ips_v6: 50,
+            min_net_ips_v6: 20,
+            min_part_units: 20.0,
+            shared_egress: SHARED_EGRESS
+                .iter()
+                .filter_map(|c| c.parse().ok())
+                .collect(),
             min_ua_switch_share: Some(0.5),
             tau_ms: 10 * 60_000,
             max_ban_nets: 64,
@@ -228,6 +238,19 @@ impl Ban {
     }
 }
 
+/// [`Config::shared_egress`] by default:
+/// - Cloudflare WARP and iCloud Private Relay, whose /48s carry many real users each
+///   (2026-12-15: 5.2k addresses of browsers on 24 sites a day);
+/// - AI assistant sandboxes, exempt like the MCP server (user decision, 2026-12-15): Anthropic
+///   (`Claude-User`, curl and scripts run by Claude) and an agent platform's IPv6 egress (curl,
+///   Bun, custom connectors from ~8k addresses a day).
+const SHARED_EGRESS: &[&str] = &[
+    "2a09:bac0::/29",
+    "104.28.0.0/16",
+    "160.79.0.0/16",
+    "2606:54c1::/32",
+];
+
 /// Weight below which an address, network or user agent no longer counts as active.
 const ACTIVE_WEIGHT: f64 = 0.5;
 /// Weight an address needs before its user agent switching counts.
@@ -247,6 +270,8 @@ struct IpState {
     /// Requests with another user agent than the address's previous one.
     switches: Decayed,
     last_ua: u64,
+    /// What the address was charged, per bucket.
+    costs: Vec<(Arc<str>, Decayed)>,
 }
 
 #[derive(Debug, Default)]
@@ -257,6 +282,8 @@ struct Swarm {
     nets: HashMap<Net, Decayed>,
     user_agents: HashMap<u64, (Decayed, Option<Arc<str>>)>,
     usage: HashMap<Arc<str>, Vec<(IpQuota, SlidingSum)>>,
+    /// What the swarm was charged, per bucket, decaying like the address costs.
+    costs: HashMap<Arc<str>, Decayed>,
     last_seen_ms: u64,
     last_classified_ms: Option<u64>,
 }
@@ -322,6 +349,21 @@ impl Swarm {
             for (_, sum) in windows {
                 sum.add(now, charge.cost);
             }
+            #[expect(clippy::cast_precision_loss, reason = "exact below 2^52 units")]
+            let cost = charge.cost as f64;
+            self.costs
+                .entry(Arc::clone(&charge.bucket))
+                .or_default()
+                .add(now, cost, tau_ms);
+            if let Some(state) = self.ips.get_mut(&event.ip) {
+                if let Some((_, d)) = state.costs.iter_mut().find(|(b, _)| *b == charge.bucket) {
+                    d.add(now, cost, tau_ms);
+                } else {
+                    let mut d = Decayed::default();
+                    d.add(now, cost, tau_ms);
+                    state.costs.push((Arc::clone(&charge.bucket), d));
+                }
+            }
         }
         self.last_seen_ms = self.last_seen_ms.max(now);
     }
@@ -359,7 +401,7 @@ impl Swarm {
         let (mut ips, mut max_ip, mut rotating_weight) = (0_usize, 0.0_f64, 0.0);
         for (ip, state) in &self.ips {
             let w = state.weight.get(now, tau);
-            if w < ACTIVE_WEIGHT {
+            if w < ACTIVE_WEIGHT || config.shared_egress.iter().any(|c| c.contains(*ip)) {
                 continue;
             }
             ips = ips.saturating_add(1);
@@ -416,29 +458,66 @@ impl Swarm {
 
     /// The part of the swarm that is one pool over `needed` of a quota the swarm used `used` of:
     /// its dense networks, else its rotating addresses.
+    #[expect(clippy::too_many_lines, reason = "the two kinds of pool, side by side")]
     fn pool(
         &self,
         now: u64,
         config: &Config,
+        bucket: &str,
         used: f64,
         needed: f64,
     ) -> Option<(Pool, SwarmStats)> {
-        let total = self.total.get(now, config.tau_ms).max(f64::MIN_POSITIVE);
+        let tau = config.tau_ms;
+        let total = self.total.get(now, tau).max(f64::MIN_POSITIVE);
         let Analysis {
             stats,
             dense,
             rotating,
         } = self.analyze(now, config);
-        let qualifies = |ips: usize, weight: f64, max_ip: f64| {
-            ips >= config.min_ips
-                && weight > 0.0
-                && max_ip <= config.max_ip_share * weight
-                && used * weight / total > needed
+        // A part's share of what the swarm used of `bucket`: what its own addresses were charged
+        // (a few rare charges must not be spread over every request), else its request share.
+        let bucket_cost = self.costs.get(bucket).map_or(0.0, |d| d.get(now, tau));
+        let cost_of = |state: &IpState| {
+            state
+                .costs
+                .iter()
+                .find(|(b, _)| &**b == bucket)
+                .map_or(0.0, |(_, d)| d.get(now, tau))
         };
+        let share = |part_cost: f64, weight: f64| {
+            if bucket_cost > 0.0 {
+                part_cost / bucket_cost
+            } else {
+                weight / total
+            }
+        };
+        // `max_ip`: the busiest address's requests; `max_ip_cost`: the costliest one's charges.
+        // One heavy client in the part is held by its own per-IP limit, not a pool.
+        let qualifies =
+            |ips: usize, weight: f64, max_ip: f64, (cost, max_ip_cost): (f64, f64), share: f64| {
+                ips >= config.min_ips
+                    && weight > 0.0
+                    && max_ip <= config.max_ip_share * weight
+                    && max_ip_cost <= config.max_ip_share * cost
+                    && used * share > needed
+                    && used * share >= config.min_part_units
+            };
 
         let weight: f64 = dense.iter().map(|(_, p)| p.weight).sum();
         let max_ip = dense.iter().map(|(_, p)| p.max_ip).fold(0.0, f64::max);
-        if qualifies(stats.dense_ips, weight, max_ip) {
+        let dense_nets: std::collections::HashSet<Net> = dense.iter().map(|(n, _)| *n).collect();
+        let dense_costs: Vec<f64> = self
+            .ips
+            .iter()
+            .filter(|(ip, _)| dense_nets.contains(&Net::of(**ip)))
+            .map(|(_, s)| cost_of(s))
+            .collect();
+        let dense_cost = (
+            dense_costs.iter().sum(),
+            dense_costs.iter().copied().fold(0.0, f64::max),
+        );
+        let dense_share = share(dense_cost.0, weight);
+        if qualifies(stats.dense_ips, weight, max_ip, dense_cost, dense_share) {
             let nets: Vec<Net> = dense
                 .iter()
                 .take(config.max_ban_nets)
@@ -456,7 +535,7 @@ impl Swarm {
             return Some((
                 Pool {
                     scope: BanScope::DenseNets,
-                    share: weight / total,
+                    share: dense_share,
                     nets,
                     ips,
                 },
@@ -466,14 +545,30 @@ impl Swarm {
 
         let weight: f64 = rotating.iter().map(|(_, w)| w).sum();
         let max_ip = rotating.iter().map(|(_, w)| *w).fold(0.0, f64::max);
-        if qualifies(rotating.len(), weight, max_ip) {
+        let rotating_costs: Vec<f64> = rotating
+            .iter()
+            .filter_map(|(ip, _)| self.ips.get(ip))
+            .map(cost_of)
+            .collect();
+        let rotating_cost = (
+            rotating_costs.iter().sum(),
+            rotating_costs.iter().copied().fold(0.0, f64::max),
+        );
+        let rotating_share = share(rotating_cost.0, weight);
+        if qualifies(
+            rotating.len(),
+            weight,
+            max_ip,
+            rotating_cost,
+            rotating_share,
+        ) {
             let mut ips: Vec<IpAddr> = rotating.into_iter().map(|(ip, _)| ip).collect();
             ips.sort_unstable();
             ips.truncate(MAX_BAN_IPS);
             return Some((
                 Pool {
                     scope: BanScope::RotatingIps,
-                    share: weight / total,
+                    share: rotating_share,
                     nets: Vec::new(),
                     ips,
                 },
@@ -499,6 +594,12 @@ impl Swarm {
     fn prune(&mut self, now: u64, tau_ms: u64) {
         self.ips
             .retain(|_, s| s.weight.get(now, tau_ms) >= PRUNE_WEIGHT);
+        for state in self.ips.values_mut() {
+            state
+                .costs
+                .retain(|(_, d)| d.get(now, tau_ms) >= PRUNE_WEIGHT);
+        }
+        self.costs.retain(|_, d| d.get(now, tau_ms) >= PRUNE_WEIGHT);
         self.nets.retain(|_, d| d.get(now, tau_ms) >= PRUNE_WEIGHT);
         self.user_agents
             .retain(|_, (d, _)| d.get(now, tau_ms) >= PRUNE_WEIGHT);
@@ -674,7 +775,7 @@ impl Watcher {
         swarm.last_classified_ms = Some(now);
         #[expect(clippy::cast_precision_loss, reason = "exact below 2^52 units")]
         let (used_f, needed) = (used as f64, self.config.over_limit * quota.limit as f64);
-        let Some((pool, stats)) = swarm.pool(now, &self.config, used_f, needed) else {
+        let Some((pool, stats)) = swarm.pool(now, &self.config, &bucket, used_f, needed) else {
             return Vec::new();
         };
 
@@ -943,6 +1044,39 @@ mod tests {
         // Addresses that started rotating after the ban were added to it.
         assert!(watcher.bans()[0].key_ips.len() >= 280);
         assert_eq!(watcher.bans().len(), 1);
+    }
+
+    /// The 2026-12-15 false positive: a crowd of tools' users, IPv6 ones in a few big ISP /32s,
+    /// with rare charges on a quota of 2 per hour.
+    #[test]
+    fn rare_charges_of_a_big_crowd_are_no_pool() {
+        let tiny = IpQuota {
+            limit: 2,
+            period_ms: 60 * 60_000,
+        };
+        let isps = [0x2600_u16, 0x2601, 0x2606, 0x2a01];
+        let mut watcher = Watcher::new(Config::default());
+        for i in 0..60_000u32 {
+            let user = i % 3000;
+            let [_, _, c, d] = user.to_be_bytes();
+            let addr: IpAddr = if user % 3 == 0 {
+                let isp = isps[usize::try_from(user % 4).unwrap()];
+                IpAddr::from([isp, 0x1700, u16::try_from(user).unwrap(), 0, 0, 0, 0, 1])
+            } else {
+                ip(20 + d % 200, c ^ d, d, 9)
+            };
+            let mut e = event(u64::from(i) * 30, addr, None, "tool/1.0", 1);
+            e.charges = if i % 50 == 0 {
+                vec![Charge {
+                    bucket: "salts".into(),
+                    cost: 1,
+                    ip_quotas: Arc::new([tiny]),
+                }]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(watcher.observe(&e), [], "request {i}");
+        }
     }
 
     #[test]

@@ -40,7 +40,7 @@ struct Grid {
     max_ip_share: Vec<f64>,
     #[arg(long, value_delimiter = ',', default_value = "20")]
     min_net_ips: Vec<usize>,
-    #[arg(long, value_delimiter = ',', default_value = "50")]
+    #[arg(long, value_delimiter = ',', default_value = "20")]
     min_net_ips_v6: Vec<usize>,
     /// Least user agent switch share of a rotating address; 0 turns rotation off.
     #[arg(long, value_delimiter = ',', default_value = "0.5")]
@@ -179,6 +179,7 @@ fn load(replay: &Replay) -> Result<Loaded, BoxError> {
     })
 }
 
+#[expect(clippy::too_many_lines, reason = "the report, section by section")]
 fn print_report(
     out: &mut impl std::io::Write,
     loaded: &Loaded,
@@ -281,6 +282,16 @@ fn print_report(
                 .map(|u| u.chars().take(40).collect::<String>())
                 .collect::<Vec<_>>()
                 .join(" / ")
+        )?;
+        writeln!(
+            out,
+            "           nets: {}",
+            ban.nets
+                .iter()
+                .take(12)
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" ")
         )?;
     }
     Ok(())
