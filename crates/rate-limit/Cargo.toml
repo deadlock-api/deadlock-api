@@ -15,7 +15,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-metrics-util = { version = "0.20.4", default-features = false, features = ["debugging"] }
+metrics-util = { version = "0.21.0", default-features = false, features = ["debugging"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
