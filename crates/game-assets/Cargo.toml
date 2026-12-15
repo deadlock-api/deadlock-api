@@ -14,7 +14,7 @@ arc-swap = "1.9.5"
 async-graphql = { version = "7", optional = true }
 bytes = { workspace = true }
 cached = { workspace = true, features = ["async"] }
-chrono = { version = "0.4.45", features = ["serde"] }
+chrono = { version = "0.4.46", features = ["serde"] }
 cssparser = "0.38"
 indexmap = { version = "2", features = ["serde"] }
 keyvalues = { workspace = true }

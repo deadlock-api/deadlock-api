@@ -9,7 +9,7 @@ export const SITE_LABEL = "deadlock-api.com/compare";
  */
 export const CROSSHAIR_CARD_VERSION = "2";
 /** The match card's design version, the same way. */
-export const MATCH_CARD_VERSION = "1";
+export const MATCH_CARD_VERSION = "2";
 
 /**
  * The response headers of a drawn card, kept `maxAge` seconds by browsers and the edge; never cached in dev.

@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import type { AbilityOrderStatsGameModeEnum } from "deadlock_api_client";
 import { motion, MotionConfig, stagger } from "framer-motion";
 import { useCallback, useMemo, useState } from "react";
 
@@ -11,7 +10,7 @@ import type { Dayjs } from "~/dayjs";
 import { useNormalizedTimeRange } from "~/hooks/useNormalizedTimeRange";
 import { buildAbilityTrie, getSortedChildren } from "~/lib/ability-order-utils";
 import { getHeroAbilityMetadata } from "~/lib/build-transform";
-import type { MatchMode } from "~/lib/game-mode";
+import type { GameMode, MatchMode } from "~/lib/game-mode";
 import { abilityOrderTreeQueryOptions } from "~/queries/ability-order-query";
 import { abilitiesQueryOptions, heroesQueryOptions } from "~/queries/asset-queries";
 
@@ -24,7 +23,7 @@ interface AbilityOrderTreeProps {
   minDate?: Dayjs;
   maxDate?: Dayjs;
   minMatches?: number | null;
-  gameMode?: AbilityOrderStatsGameModeEnum;
+  gameMode?: GameMode;
   matchMode?: MatchMode;
   defaultDepth: number;
   includeItemIds?: number[];

@@ -59,6 +59,9 @@ export function CrosshairCard({
           justifyContent: "space-between",
           width: CARD_WIDTH,
           height: CARD_HEIGHT,
+          // Positioned, so it paints above the absolute background image, as in a browser.
+          position: "relative",
+          boxSizing: "border-box",
           padding: PAD,
           // Darkens the edges behind the text; the middle, where the crosshair sits, stays as the game shows it.
           backgroundImage: `linear-gradient(to bottom, ${OG.background}cc 0%, transparent 28%, transparent 72%, ${OG.background}cc 100%)`,

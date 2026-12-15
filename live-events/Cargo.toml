@@ -9,13 +9,13 @@ license = "MIT"
 [dependencies]
 telemetry = { workspace = true }
 reqwest = { version = "0.13.5", features = ["json", "http2", "gzip"] }
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 axum = "0.8.9"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 tower-layer = "0.3.3"
 tower-http = { version = "0.7.1", features = ["cors", "normalize-path", "trace", "limit"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 futures = "0.3.34"
 valveprotos = { workspace = true, features = ["serde", "user-msgs", "game-msgs"] }
 prost = "0.14.6"

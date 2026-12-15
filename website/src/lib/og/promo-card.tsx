@@ -73,6 +73,7 @@ function Frame({ children }: { children: React.ReactNode }) {
         justifyContent: "space-between",
         width: CARD_WIDTH,
         height: CARD_HEIGHT,
+        boxSizing: "border-box",
         padding: PAD,
         fontFamily: "Inter",
         color: OG.foreground,

@@ -10,8 +10,8 @@ license = "MIT"
 reqwest = { version = "0.13.5", features = ["json", "http2", "zstd", "gzip", "form", "stream"] }
 wreq = { version = "6.0.0-rc.31", features = ["cookies"] }
 wreq-util = "3.0.0-rc.14"
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "time"] }
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "signal", "time"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 redis = { workspace = true, features = ["script", "streams"] }
 clickhouse = { workspace = true, features = ["chrono", "uuid", "zstd"] }
 clickhouse-utils = { workspace = true, features = ["admission", "cache"] }
@@ -21,16 +21,16 @@ cached = { workspace = true, features = ["async"] }
 axum = "0.8.9"
 utoipa-axum = "0.3.0"
 utoipa = { version = "6.0.0", features = ["axum_extras", "chrono", "non_strict_integers", "uuid"] }
-serde = { version = "1.0.229", features = ["derive", "rc"] }
-chrono = { version = "0.4.45", features = ["serde"] }
-serde_json = "1.0.154"
-object_store = { version = "0.14.2", features = ["aws", "fs"], default-features = false }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
+chrono = { version = "0.4.46", features = ["serde"] }
+serde_json = "1.0.157"
+object_store = { version = "0.14.3", features = ["aws", "fs"], default-features = false }
 tower = { version = "0.5.3", features = ["limit", "tokio"] }
 tower-http = { version = "0.7.1", features = ["compression-full", "cors", "decompression-full", "normalize-path", "trace", "limit"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 utoipa-scalar = { version = "0.4.0", features = ["axum"] }
-axum-prometheus = "0.10.1"
-itertools = "0.15.0"
+axum-prometheus = "0.11.0"
+itertools = "0.16.0"
 futures = "0.3.34"
 snap = "1.1.2"
 steam-id = { workspace = true, features = ["serde"] }
@@ -53,10 +53,10 @@ strum = { version = "0.28.0", features = ["derive"] }
 axum-extra = { version = "0.12.6", features = ["query"] }
 async-graphql = { version = "7", features = ["chrono", "dataloader", "tracing", "uuid"] }
 async-graphql-axum = "7"
-metrics = "0.24.6"
+metrics = "0.25.1"
 bytes = { version = "1.12.2", features = ["serde"] }
 thiserror = "2.0.21"
-rand = "0.10.4"
+rand = "0.10.5"
 quick-xml = { version = "0.42.0", features = ["serde", "serialize"] }
 serde-env = "0.3.1"
 regex = "1.13.2"
@@ -89,8 +89,8 @@ datafusion = { version = "56", default-features = false, features = [
 ] }
 tokio-util = { version = "0.7.20", features = ["io", "rt"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
-ab_glyph = "0.2.32"
-rmcp = { version = "3.12.1", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
+ab_glyph = "0.2.33"
+rmcp = { version = "3.15.0", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
 schemars = "1.2.3"
 duckdb = { version = "1.20001.0", features = ["bundled", "parquet", "json"] }
 # DuckDB pins arrow 60; enables the JSON writer on that version for MCP result formatting.

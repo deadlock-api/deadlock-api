@@ -16,7 +16,7 @@ ignored = ["prost"]
 [dependencies]
 prost = "0.14.6"
 prost-reflect = { version = "0.16", features = ["derive"], optional = true }
-serde = { version = "1.0.229", optional = true, features = ["derive"] }
+serde = { version = "1.0.230", optional = true, features = ["derive"] }
 ureq = { version = "3.6", features = ["json"], optional = true }
 
 [build-dependencies]
