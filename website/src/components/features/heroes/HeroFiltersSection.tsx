@@ -4,7 +4,7 @@ import { startTransition } from "react";
 import { Filter } from "~/components/domain/filters";
 import { Disclosure } from "~/components/patterns/content/Disclosure";
 import { Inline } from "~/components/ui/stack";
-import { DEFAULT_MIN_MATCHES, STATS_TABS, type useHeroFilters } from "~/hooks/useHeroFilters";
+import { STATS_TABS, type useHeroFilters } from "~/hooks/useHeroFilters";
 import { DEFAULT_MODE } from "~/lib/game-mode";
 import { DEFAULT_RANK_RANGE } from "~/lib/rank-utils";
 
@@ -17,6 +17,7 @@ type HeroFiltersProps = Pick<
   | "setMinHeroMatchesTotal"
   | "minMatches"
   | "setMinMatches"
+  | "defaultMinMatches"
   | "mode"
   | "setMode"
   | "minRankId"
@@ -44,6 +45,7 @@ export function HeroFiltersSection({
   setMinHeroMatchesTotal,
   minMatches,
   setMinMatches,
+  defaultMinMatches,
   mode,
   setMode,
   minRankId,
@@ -108,7 +110,7 @@ export function HeroFiltersSection({
               onValueChange={(next) => startTransition(() => void setMinMatches(next, together))}
               label="Matches"
               step={10}
-              defaultValue={DEFAULT_MIN_MATCHES}
+              defaultValue={defaultMinMatches}
             />
           )}
           {advancedControls}

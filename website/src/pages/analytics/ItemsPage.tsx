@@ -17,6 +17,7 @@ import { useAccountFilter } from "~/hooks/useAccountFilter";
 import { useAnalyticsTab } from "~/hooks/useAnalyticsTab";
 import { useKnownHeroId } from "~/hooks/useAssetById";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
+import { useMinMatchesState } from "~/hooks/useMinMatchesState";
 import { useModeState } from "~/hooks/useModeState";
 import { analyticsTabPath, ANALYTICS_VIEWS } from "~/lib/analytics-tabs";
 import { DEFAULT_MODE, getEffectiveRankRange, MODES } from "~/lib/game-mode";
@@ -53,13 +54,17 @@ export function ItemsPage() {
   const [heroParam, setHero] = useQueryState("hero", parseAsInteger);
   const hero = useKnownHeroId(heroParam);
   const [enemies, setEnemies] = useQueryState("enemy", parseAsArrayOf(parseAsInteger).withDefault([]));
-  const [minMatches, setMinMatches] = useQueryState("min_matches", parseAsInteger.withDefault(DEFAULT_MIN_MATCHES));
   const [minBoughtAtS, setMinBoughtAtS] = useQueryState("min_bought_at", parseAsInteger);
   const [maxBoughtAtS, setMaxBoughtAtS] = useQueryState("max_bought_at", parseAsInteger);
   const { period, startDate, endDate, prevStartDate, prevEndDate, handlePeriodChange, defaultPeriod } =
     useDateRangeState();
   const { effectiveMinRankId, effectiveMaxRankId } = getEffectiveRankRange(mode, minRankId, maxRankId);
   const { accountId, accountIds, setAccountId } = useAccountFilter();
+  const { minMatches, setMinMatches, defaultMinMatches } = useMinMatchesState(
+    "min_matches",
+    DEFAULT_MIN_MATCHES,
+    accountIds,
+  );
 
   const [tab, setTab] = useAnalyticsTab("items");
   // Build Designer and Item Combos do not take a purchase window; a filter there would silently do nothing.
@@ -160,7 +165,7 @@ export function ItemsPage() {
               <Filter.MinMatches
                 value={minMatches}
                 onValueChange={(next) => startTransition(() => void setMinMatches(next, together))}
-                defaultValue={DEFAULT_MIN_MATCHES}
+                defaultValue={defaultMinMatches}
               />
             </Inline>
           </Disclosure>

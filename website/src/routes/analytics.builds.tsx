@@ -14,6 +14,7 @@ import { day } from "~/dayjs";
 import { useAccountFilter } from "~/hooks/useAccountFilter";
 import { useKnownHeroId } from "~/hooks/useAssetById";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
+import { useMinMatchesState } from "~/hooks/useMinMatchesState";
 import { useModeState } from "~/hooks/useModeState";
 import { designerBuildFromGame, designerHref, stageNames } from "~/lib/build-designer-code";
 import { GENERATED_BUILDS_FILTERS } from "~/lib/build-stats";
@@ -152,8 +153,6 @@ function BuildsPage() {
   const [buildId, setBuildId] = useQueryState("build", parseAsInteger);
   const [minRankId, setMinRankId] = useQueryState("min_rank", parseAsInteger.withDefault(DEFAULT_RANK_RANGE.min));
   const [maxRankId, setMaxRankId] = useQueryState("max_rank", parseAsInteger.withDefault(DEFAULT_RANK_RANGE.max));
-  // Builds with fewer matches are left out: their win rates are noise. An advanced filter, as is the match duration.
-  const [minMatches, setMinMatches] = useQueryState("min_matches", parseAsInteger.withDefault(DEFAULT_MIN_MATCHES));
   const [duration, setDuration] = useQueryStates({ min_duration_s: parseAsInteger, max_duration_s: parseAsInteger });
   const minDurationS = duration.min_duration_s ?? undefined;
   const maxDurationS = duration.max_duration_s ?? undefined;
@@ -164,6 +163,12 @@ function BuildsPage() {
   const { period, startDate, endDate, handlePeriodChange, defaultPeriod } = useDateRangeState();
   const { effectiveMinRankId, effectiveMaxRankId } = getEffectiveRankRange(mode, minRankId, maxRankId);
   const { accountId, accountIds, setAccountId } = useAccountFilter();
+  // Builds with fewer matches are left out: their win rates are noise. A patron's own builds show from one match.
+  const { minMatches, setMinMatches, defaultMinMatches } = useMinMatchesState(
+    "min_matches",
+    DEFAULT_MIN_MATCHES,
+    accountIds,
+  );
   // What a build is rather than how its matches went: one update sets both tag lists.
   const [tagParams, setTagParams] = useQueryStates({
     with_tags: parseAsArrayOf(parseAsInteger).withDefault([]),
@@ -285,7 +290,7 @@ function BuildsPage() {
           <Filter.MinMatches
             value={minMatches}
             onValueChange={(next) => startTransition(() => void setMinMatches(next, together))}
-            defaultValue={DEFAULT_MIN_MATCHES}
+            defaultValue={defaultMinMatches}
           />
           <Filter.MatchDuration
             value={[minDurationS, maxDurationS]}

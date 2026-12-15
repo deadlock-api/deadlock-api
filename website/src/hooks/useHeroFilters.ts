@@ -3,6 +3,7 @@ import { parseAsBoolean, parseAsInteger, parseAsStringLiteral, useQueryState } f
 import { useAccountFilter } from "~/hooks/useAccountFilter";
 import { useAnalyticsTab } from "~/hooks/useAnalyticsTab";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
+import { useMinMatchesState } from "~/hooks/useMinMatchesState";
 import { useModeState } from "~/hooks/useModeState";
 import type { AnalyticsTab } from "~/lib/analytics-tabs";
 import { getEffectiveRankRange } from "~/lib/game-mode";
@@ -25,10 +26,16 @@ export const DEFAULT_MIN_MATCHES = 10;
 
 export function useHeroFilters() {
   const { mode, setMode, gameMode, matchMode } = useModeState();
+  // A patron's own matches only; every tab passes `accountIds` on to its queries.
+  const { accountId, accountIds, setAccountId } = useAccountFilter();
   // Advanced filters. The defaults are the minimums the page's server prefetches ask for, so an untouched page reads
   // the prefetched queries: pairs with fewer shared matches are left out of the matchup and combo tabs, the stats tabs
-  // count every hero.
-  const [minMatches, setMinMatches] = useQueryState("min_matches", parseAsInteger.withDefault(DEFAULT_MIN_MATCHES));
+  // count every hero. A patron's own pairs show from one shared match.
+  const { minMatches, setMinMatches, defaultMinMatches } = useMinMatchesState(
+    "min_matches",
+    DEFAULT_MIN_MATCHES,
+    accountIds,
+  );
   const [minHeroMatches, setMinHeroMatches] = useQueryState("min_hero_matches", parseAsInteger.withDefault(0));
   const [minHeroMatchesTotal, setMinHeroMatchesTotal] = useQueryState(
     "min_hero_matches_total",
@@ -40,8 +47,6 @@ export function useHeroFilters() {
   const { period, startDate, endDate, prevStartDate, prevEndDate, handlePeriodChange, defaultPeriod } =
     useDateRangeState();
   const [tab, setTab] = useAnalyticsTab("heroes");
-  // A patron's own matches only; every tab passes `accountIds` on to its queries.
-  const { accountId, accountIds, setAccountId } = useAccountFilter();
   const [heroId, setHeroId] = useQueryState("hero_id", parseAsInteger.withDefault(2));
   const [chosenHeroStat, setHeroStat] = useQueryState(
     "hero_stat",
@@ -74,6 +79,7 @@ export function useHeroFilters() {
     matchMode,
     minMatches,
     setMinMatches,
+    defaultMinMatches,
     minHeroMatches,
     setMinHeroMatches,
     minHeroMatchesTotal,

@@ -12,6 +12,7 @@ import { LoadingState } from "~/components/patterns/states/LoadingState";
 import { useAccountFilter } from "~/hooks/useAccountFilter";
 import { useKnownHeroId } from "~/hooks/useAssetById";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
+import { useMinMatchesState } from "~/hooks/useMinMatchesState";
 import { useModeState } from "~/hooks/useModeState";
 import { ALL_RANKS_BADGES, DEFAULT_MATCH_MODE, getEffectiveRankRange } from "~/lib/game-mode";
 import { defaultUnixRange } from "~/lib/period";
@@ -24,8 +25,6 @@ import { loadPeriodLists } from "~/queries/asset-queries";
 const DEFAULT_HERO_ID = 2;
 /** Per node of the tree: a branch with fewer matches is noise, and a season's tree for a popular hero stays near 8k nodes. */
 const DEFAULT_MIN_MATCHES = 100;
-/** One player's own matches rarely reach the global floor on any path: their tree shows every path they took. */
-const ACCOUNT_MIN_MATCHES = 1;
 
 export const Route = createFileRoute("/analytics/abilities")({
   component: AbilitiesPage,
@@ -66,10 +65,11 @@ function AbilitiesPage() {
   const { period, startDate, endDate, handlePeriodChange, defaultPeriod } = useDateRangeState();
   const { accountId, accountIds, setAccountId } = useAccountFilter();
   // An advanced filter; its default is the minimum the loader warms, or every path of a patron's own matches.
-  const defaultMinMatches = accountIds ? ACCOUNT_MIN_MATCHES : DEFAULT_MIN_MATCHES;
-  const [minMatchesParam, setMinMatchesParam] = useQueryState("min_matches", parseAsInteger);
-  const minMatches = minMatchesParam ?? defaultMinMatches;
-  const setMinMatches = (next: number) => void setMinMatchesParam(next === defaultMinMatches ? null : next);
+  const { minMatches, setMinMatches, defaultMinMatches } = useMinMatchesState(
+    "min_matches",
+    DEFAULT_MIN_MATCHES,
+    accountIds,
+  );
   // In the URL like every other filter, so a shared or reloaded link and Back keep them. One update sets both lists.
   const [items, setItems] = useQueryStates({
     include_items: parseAsArrayOf(parseAsInteger).withDefault([]),
@@ -132,7 +132,7 @@ function AbilitiesPage() {
         <>
           <Filter.MinMatches
             value={minMatches}
-            onValueChange={setMinMatches}
+            onValueChange={(next) => void setMinMatches(next)}
             min={0}
             defaultValue={defaultMinMatches}
           />
