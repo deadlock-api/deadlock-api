@@ -1,12 +1,3 @@
-onlyBuiltDependencies:
-  - "@tailwindcss/oxide"
-  - core-js
-  - esbuild
-  - protobufjs
-  - sharp
-  - unrs-resolver
-  - workerd
-
 allowBuilds:
   core-js: false
   esbuild: true
@@ -22,3 +13,7 @@ overrides:
 
 # Skip releases younger than a day (pnpm 12 reads this here, not from .npmrc).
 minimumReleaseAge: 1440
+# Reviewed and rendered before their day was up (2026-12-16); no-ops once a day old, drop at the next update.
+minimumReleaseAgeExclude:
+  - "@cf-wasm/og@0.8.1"
+  - "@cf-wasm/satori@0.6.0"

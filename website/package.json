@@ -25,7 +25,7 @@
     "check:startup": "wrangler check startup"
   },
   "dependencies": {
-    "@cf-wasm/og": "^0.7.1",
+    "@cf-wasm/og": "^0.8.1",
     "@codemirror/lang-sql": "^6.10.0",
     "@codemirror/language": "6.13.1",
     "@duckdb/duckdb-wasm": "1.33.1-dev57.0",

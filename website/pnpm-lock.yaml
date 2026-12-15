@@ -192,8 +192,8 @@ importers:
   .:
     dependencies:
       '@cf-wasm/og':
-        specifier: ^0.7.1
-        version: 0.7.1(react@19.3.1)
+        specifier: ^0.8.1
+        version: 0.8.1(react@19.3.1)
       '@codemirror/lang-sql':
         specifier: ^6.10.0
         version: 6.10.0
@@ -608,22 +608,16 @@ packages:
   '@cacheable/utils@2.5.0':
     resolution: {integrity: sha512-buipgOVDkkPXNR5+xBpDw7Zk2n1EvU7qBJCNUcL7rhQ//kfpOXPAvQ511Os0vpLYJ1pZnvudNytkQt2hst3wqA==}
 
-  '@cf-wasm/internals@0.2.1':
-    resolution: {integrity: sha512-7B/kSUSuL5P4gC0cGrgJFeIvk67BSZdsDliq7SiSOeKRdp24QpFa0KbOYtyzQp5Wk5wlcN8jGrovFimR/a4lNw==}
-
-  '@cf-wasm/og@0.7.1':
-    resolution: {integrity: sha512-KPkhJJJaQ72jG7vohZN4eLMMPaDg/msoIBhbqfgmvzPqEtp+qm4+HLGIwSm+MzhlwacowJyA52EtxEi17i24kw==}
+  '@cf-wasm/og@0.8.1':
+    resolution: {integrity: sha512-/gT3o19cwFk8lH946/kCdGfo04kwGkcFxJQ38c64cuurNRHE3OwgwW4x4Uk36MGE18KTa/XRNSGLvC/xeQmkzA==}
     peerDependencies:
       react: '>=16.0'
     peerDependenciesMeta:
       react:
         optional: true
 
-  '@cf-wasm/resvg@0.5.1':
-    resolution: {integrity: sha512-fF/WSJn0qvM4UpGZ348RmUsSN/VgjipvUIjj6rQ3Ldqauq6PuKS06AFT48fJTmJd2PkTq20aIjdd/A6X97pLfQ==}
-
-  '@cf-wasm/satori@0.5.1':
-    resolution: {integrity: sha512-zzy32LbemfGBivPollqV2fdSMeJQPcStgjhul902I7cHSDhdhjDiYeUM2a0kl/TIlLPFLEULiBOBz6E6B14icg==}
+  '@cf-wasm/satori@0.6.0':
+    resolution: {integrity: sha512-6lW9qq5mxgZ2XNc6CqZob9jFD9fC7QVucq0F6hdx+rG3szWGZyl70gd3p++lbafSI+6ztHGf/2BUKtGf11WJlQ==}
     peerDependencies:
       react: '>=16.0'
     peerDependenciesMeta:
@@ -2360,10 +2354,6 @@ packages:
       react-redux:
         optional: true
 
-  '@resvg/resvg-wasm@2.6.2':
-    resolution: {integrity: sha512-FqALmHI8D4o6lk/LRWDnhw95z5eO+eAa6ORjVg09YRR7BkcM6oPHU9uyC0gtQG5vpFLvgpeU4+zEAz2H8APHNw==}
-    engines: {node: '>= 10'}
-
   '@rolldown/binding-android-arm-eabi@1.4.0':
     resolution: {integrity: sha512-XvouOmCwiV6erLhn4u3gtzT3RE/tXmtG+0HS4r7t1sbUmSLzK4ZUsi8/dexfb/jGEgmjdh+9vWjsOz6pjpHw0Q==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -3674,9 +3664,6 @@ packages:
   gsap@3.15.1:
     resolution: {integrity: sha512-63yjWRFWj3QRP1UOuD8kcidCcy3nxb1mMRpwHr/xJRvPfm9GtWOXFAYUiL0ro1fgPq2nY53LR+98pAgy9BumBg==}
 
-  harfbuzzjs@0.10.0:
-    resolution: {integrity: sha512-SN8LVwCOzvTq3OPNd0+EAghgXugItz56wst567D1vs7LnnKGWprhi3EG58aVOBwhN8HEbQxL4I9NDWkcXUutRw==}
-
   has-flag@4.0.0:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
     engines: {node: '>=8'}
@@ -4483,8 +4470,8 @@ packages:
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
 
-  satori@0.64.3:
-    resolution: {integrity: sha512-OLllvoVcDUU2YGZHS9aiwxaj2o6Ebu/ndDNeZ7JenjtybGfqx/WdpyA87YteID7Jh23DIosdvwwCdRq7PDGjww==}
+  satori@0.65.0:
+    resolution: {integrity: sha512-4rq0Pz8SioO1S1fuKIWhuwTbG0R9l1ea6/H9w5JhzojXaoZRwIgp6U24edPr9J6fGMB96mvjZvt3l91VYD2gig==}
     engines: {node: '>=16'}
 
   scheduler@0.28.0:
@@ -5287,33 +5274,16 @@ snapshots:
       hashery: 1.5.1
       keyv: 5.6.0
 
-  '@cf-wasm/internals@0.2.1': {}
-
-  '@cf-wasm/og@0.7.1(react@19.3.1)':
+  '@cf-wasm/og@0.8.1(react@19.3.1)':
     dependencies:
-      '@cf-wasm/resvg': 0.5.1
-      '@cf-wasm/satori': 0.5.1(react@19.3.1)
+      '@cf-wasm/satori': 0.6.0(react@19.3.1)
       '@hedgedoc/html-to-react': 2.1.1(react@19.3.1)
     optionalDependencies:
       react: 19.3.1
 
-  '@cf-wasm/resvg@0.5.1':
+  '@cf-wasm/satori@0.6.0(react@19.3.1)':
     dependencies:
-      '@resvg/resvg-wasm': 2.6.2
-
-  '@cf-wasm/satori@0.5.1(react@19.3.1)':
-    dependencies:
-      '@cf-wasm/internals': 0.2.1
-      '@shuding/opentype.js': 1.4.0-beta.0
-      css-background-parser: 0.1.0
-      css-gradient-parser: 0.0.17
-      css-to-react-native: 3.2.0
-      escape-html: 1.0.3
-      fflate: 0.7.5
-      linebreak: 1.1.0
-      parse-css-color: 0.2.1
-      postcss-value-parser: 4.2.0
-      satori: 0.64.3
+      satori: 0.65.0
     optionalDependencies:
       react: 19.3.1
 
@@ -6802,8 +6772,6 @@ snapshots:
       react: 19.3.1
       react-redux: 9.3.1(@types/react@19.3.4)(react@19.3.1)(redux@5.0.1)
 
-  '@resvg/resvg-wasm@2.6.2': {}
-
   '@rolldown/binding-android-arm-eabi@1.4.0':
     optional: true
 
@@ -8046,8 +8014,6 @@ snapshots:
 
   gsap@3.15.1: {}
 
-  harfbuzzjs@0.10.0: {}
-
   has-flag@4.0.0: {}
 
   has-symbols@1.1.0: {}
@@ -9078,7 +9044,7 @@ snapshots:
       '@rolldown/binding-win32-arm64-msvc': 1.4.0
       '@rolldown/binding-win32-x64-msvc': 1.4.0
 
-  satori@0.64.3:
+  satori@0.65.0:
     dependencies:
       '@shuding/opentype.js': 1.4.0-beta.0
       css-background-parser: 0.1.0
@@ -9087,7 +9053,6 @@ snapshots:
       emoji-regex-xs: 2.0.1
       escape-html: 1.0.3
       fflate: 0.7.5
-      harfbuzzjs: 0.10.0
       linebreak: 1.1.0
       parse-css-color: 0.2.1
       postcss-value-parser: 4.2.0
