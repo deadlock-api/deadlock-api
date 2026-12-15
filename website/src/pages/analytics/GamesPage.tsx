@@ -12,6 +12,7 @@ import { Section } from "~/components/patterns/page/Section";
 import { ChunkErrorBoundary } from "~/components/patterns/states/ChunkErrorBoundary";
 import { LoadingState } from "~/components/patterns/states/LoadingState";
 import { Tabs, TabsContent } from "~/components/ui/tabs";
+import { useAccountFilter } from "~/hooks/useAccountFilter";
 import { useAnalyticsTab } from "~/hooks/useAnalyticsTab";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
 import { useModeState } from "~/hooks/useModeState";
@@ -44,6 +45,7 @@ export function Games() {
   const [maxRankId, setMaxRankId] = useQueryState("max_rank", parseAsInteger.withDefault(MAX_BADGE));
   const { period, startDate, endDate, prevStartDate, prevEndDate, handlePeriodChange, defaultPeriod } =
     useDateRangeState();
+  const { accountId, accountIds, setAccountId } = useAccountFilter();
   const [minDurationS, setMinDurationS] = useQueryState("min_duration_s", parseAsInteger);
   const [maxDurationS, setMaxDurationS] = useQueryState("max_duration_s", parseAsInteger);
   const [chosenStat, setStat] = useQueryState("stat", parseAsStringLiteral(ALL_STAT_KEYS).withDefault("avg_kills"));
@@ -78,6 +80,7 @@ export function Games() {
     maxDurationS: maxDurationS ?? undefined,
     minAverageBadge: effectiveMinRankId,
     maxAverageBadge: effectiveMaxRankId,
+    accountIds,
   };
 
   const prevParams: AnalyticsApiGameStatsRequest | null =
@@ -125,6 +128,7 @@ export function Games() {
         </ResponsiveTabsList>
 
         <Filter.Root>
+          <Filter.Account value={accountId} onValueChange={setAccountId} />
           <Filter.ModeWithRank
             // Street Brawl has no soul economy (fixed soul grants per round), so the Economy tab cannot select it.
             disabledModes={tab === "economy" ? STREET_BRAWL_ONLY : undefined}

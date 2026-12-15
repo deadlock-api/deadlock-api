@@ -15,6 +15,7 @@ export function matchFilters({
   maxDurationS,
   minAverageBadge,
   maxAverageBadge,
+  accountIds,
 }: AnalyticsApiGameStatsRequest) {
   return {
     gameMode,
@@ -25,5 +26,6 @@ export function matchFilters({
     maxDurationS,
     minAverageBadge,
     maxAverageBadge,
+    accountIds,
   };
 }
