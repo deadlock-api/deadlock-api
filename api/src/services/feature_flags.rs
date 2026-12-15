@@ -70,6 +70,10 @@ flags! {
          endpoints behave as if every request set `disable_steam=true`.";
     REQUEST_LOGGING: Feature "request_logging" = true,
         "Logs every request to the `ClickHouse` `request_logs` table.";
+    API_WATCHER_BANS: Feature "api_watcher_bans" = false,
+        "Turns away requests that fall under an API watcher ban. Off (the default while its bans \
+         are reviewed): the watcher still finds swarms, logs and stores its bans, but lets their \
+         requests through.";
     COHORT_AGG_REFRESH: Job "cohort_agg_refresh" = true,
         "Refreshes all day-partitioned analytics rollups (item stats, cohort, enemy, perf-curve, \
          item-flow, game-stats and hero-pair) every 30 minutes.";

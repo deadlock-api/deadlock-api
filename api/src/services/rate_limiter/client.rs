@@ -73,6 +73,9 @@ impl RateLimitClient {
         cost: NonZeroU64,
     ) -> APIResult<Option<Status>> {
         let (client, quotas) = self.applicable(client, limit).await?;
+        if client.api_key.is_none() {
+            crate::services::api_watcher::record_charge(limit.bucket, cost.get(), &quotas);
+        }
         let limit = RateLimit::new(limit.bucket, &quotas);
         Ok(self.limiter.charge(&*client, limit, cost).await?)
     }
@@ -89,6 +92,9 @@ impl RateLimitClient {
     ) {
         // The request was admitted, so this only fails if a flag or key changed since.
         if let Ok((client, quotas)) = self.applicable(client, limit).await {
+            if client.api_key.is_none() {
+                crate::services::api_watcher::record_charge(limit.bucket, cost.get(), &quotas);
+            }
             let limit = RateLimit::new(limit.bucket, &quotas);
             self.limiter.record(&*client, limit, cost).await;
         }

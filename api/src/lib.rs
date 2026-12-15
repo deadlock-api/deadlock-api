@@ -60,6 +60,7 @@ use utoipa_scalar::{Scalar, Servable as _};
 use crate::api_doc::ApiDoc;
 use crate::context::AppState;
 use crate::middleware::api_key::write_api_key_to_header;
+use crate::middleware::api_watch::api_watch;
 use crate::middleware::banned_sites::reject_banned_sites;
 use crate::middleware::cache::CacheControlLayer;
 use crate::middleware::cache_bust::reject_cache_busts;
@@ -204,6 +205,9 @@ pub async fn router(port: u16) -> Result<NormalizePath<Router>, StartupError> {
         // Inside request tracking, so request logs record its 403s; outside everything that
         // queries ClickHouse.
         .layer(from_fn(reject_banned_sites))
+        // Inside request tracking, so request logs record its 403s; outside every rate limit, so
+        // it sees what they charge.
+        .layer(from_fn_with_state(state.clone(), api_watch))
         .layer(from_fn_with_state(state.clone(), track_requests))
         .layer(from_fn_with_state(state.clone(), live_requests))
         // Level 1: Cloudflare always asks for brotli, and tower-http's default brotli quality 4

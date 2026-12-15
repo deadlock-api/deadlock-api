@@ -14,6 +14,7 @@ use tracing::{debug, error, warn};
 
 use crate::context::batchers::{Batchers, insert_batcher};
 use crate::context::config::Config;
+use crate::services::api_watcher::ApiWatcher;
 use crate::services::ch_admission;
 use crate::services::ch_cache;
 use crate::services::data_dump::DataDump;
@@ -82,6 +83,8 @@ pub(crate) struct AppStateInner {
     pub(crate) assets_client: AssetsClient,
     pub(crate) rate_limit_client: RateLimitClient,
     pub(crate) retry_after_blocks: RetryAfterBlocks,
+    /// Finds and bans swarms of addresses without an API key (`services::api_watcher`).
+    pub(crate) api_watcher: ApiWatcher,
     pub(crate) request_logger: Arc<RequestLogger>,
     /// Sampled feed of served requests for the website's live map.
     pub(crate) live_requests: Arc<LiveRequests>,
@@ -246,6 +249,7 @@ impl AppState {
         debug!("Loading Retry-After blocks");
         let retry_after_blocks =
             RetryAfterBlocks::load(pg_client.clone(), redis_client.clone()).await;
+        let api_watcher = ApiWatcher::start(redis_client.clone());
 
         // Create a Request Logger
         debug!("Creating Request Logger");
@@ -353,6 +357,7 @@ impl AppState {
             assets_client,
             rate_limit_client,
             retry_after_blocks,
+            api_watcher,
             request_logger,
             live_requests,
             batchers,

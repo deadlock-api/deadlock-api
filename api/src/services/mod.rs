@@ -1,3 +1,4 @@
+pub(crate) mod api_watcher;
 pub(crate) mod bot_friends;
 pub(crate) mod build_misses;
 pub(crate) mod build_probe_bans;
