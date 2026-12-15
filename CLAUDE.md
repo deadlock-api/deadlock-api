@@ -17,6 +17,7 @@ crates/ # libraries shared by the services:
   db-clients/ # clickhouse/postgres/redis/s3/file-cache connections from env, shared postgres queries, redis single-replica lease
   clickhouse-utils/ # inserts, retrying batch inserter, batched key lookups (BatchQuery), match id bounds, error classification; feature `admission` for the pressure-adaptive query limiter, `cache` for the memory + shared disk query result caches (both used by the api)
   assets-client/ # heroes and ranked seasons from the public asset endpoints
+  api-watcher/ # finds swarms (many IPs without an API key acting as one caller beyond 2x a per-IP limit) and bans them by site/header fingerprint + dense networks or rotating IPs; run by the api's api_watch middleware. Feature `sim`: `watcher-sim`, which replays exported request logs plus attack/crowd scenarios and sweeps its thresholds
   rate-limit/ # generic sliding-window rate limiter (caller-defined scopes, per-request costs, Redis or in-memory store), used by the api
   game-assets/ # the versioned game files on R2 (.vdata, css, localization) to the api's /v1/assets JSON; features `utoipa`/`graphql`/`schemars` add the api's derives
   demofusion/ # sql (datafusion) over demo files and live broadcasts, parsed with haste; used by the api's /matches/demo routes

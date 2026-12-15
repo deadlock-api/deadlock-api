@@ -29,6 +29,7 @@ edition = "2024"
 [workspace.dependencies]
 # Shared in-repo crates
 assets-client = { path = "crates/assets-client" }
+api-watcher = { path = "crates/api-watcher" }
 clickhouse-utils = { path = "crates/clickhouse-utils" }
 crosshair = { path = "crates/crosshair" }
 db-clients = { path = "crates/db-clients" }

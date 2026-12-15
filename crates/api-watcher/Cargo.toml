@@ -1,0 +1,22 @@
+[package]
+name = "api-watcher"
+version = "0.1.0"
+edition = "2024"
+description = "Finds swarms of IPs without an API key that act as one caller beyond the per-IP limits, and bans them as precisely as possible"
+
+[features]
+# The `watcher-sim` binary: replays exported request logs plus synthetic scenarios through the
+# watcher and scores its bans.
+sim = ["dep:clap", "dep:zstd"]
+
+[dependencies]
+clap = { workspace = true, optional = true }
+zstd = { workspace = true, optional = true }
+
+[[bin]]
+name = "watcher-sim"
+path = "src/bin/watcher_sim/main.rs"
+required-features = ["sim"]
+
+[lints]
+workspace = true
