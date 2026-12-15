@@ -298,7 +298,7 @@ WITH hero_combinations AS (
     HAVING bitCount(team0_mask) = {team_size} AND bitCount(team1_mask) = {team_size}
 )
 SELECT
-    arrayMap(i -> toUInt32(i), arrayFilter(i -> bitAnd(hero_mask, bitShiftLeft(toUInt128(1), i)) != 0, range(0, 128))) AS hero_ids,
+    arrayMap(i -> toUInt32(i), bitPositionsToArray(hero_mask)) AS hero_ids,
     countIf(won) AS wins,
     countIf(not won) AS losses,
     wins + losses AS matches
