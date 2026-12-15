@@ -30,6 +30,7 @@ import { StaleOverlay } from "~/components/patterns/states/StaleOverlay";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { SegmentedItem } from "~/components/ui/segmented";
+import { useAccountFilter } from "~/hooks/useAccountFilter";
 import { useHeroById } from "~/hooks/useAssetById";
 import { useDateFilterPreference } from "~/hooks/useDateFilterPreference";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
@@ -84,6 +85,7 @@ function HeatmapPage() {
   const [is3D, setIs3D] = useQueryState("3d", parseAsBoolean.withDefault(false));
   const [heroId, setHeroId] = useQueryState("hero_id", parseAsInteger);
   const { mode, setMode, gameMode, matchMode } = useModeState();
+  const { accountId, accountIds, setAccountId } = useAccountFilter();
   const [minRankId, setMinRankId] = useQueryState("min_rank", parseAsInteger.withDefault(0));
   const [maxRankId, setMaxRankId] = useQueryState("max_rank", parseAsInteger.withDefault(MAX_BADGE));
   const [minGameTime, setMinGameTime] = useQueryState("min_game_time", parseAsInteger.withDefault(0));
@@ -126,6 +128,7 @@ function HeatmapPage() {
     maxUnixTimestamp,
     minGameTimeS: minGameTime || undefined,
     maxGameTimeS: maxGameTime < MAX_GAME_TIME_S ? maxGameTime : undefined,
+    accountIds,
   };
 
   const { hero } = useHeroById(heroId ?? -1);
@@ -185,6 +188,7 @@ function HeatmapPage() {
       />
 
       <Filter.Root>
+        <Filter.Account value={accountId} onValueChange={setAccountId} />
         <StringSelector
           label="Team"
           value={String(team)}

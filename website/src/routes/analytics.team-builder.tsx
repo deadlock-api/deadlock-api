@@ -23,6 +23,7 @@ import { EmptyState } from "~/components/patterns/states/EmptyState";
 import { ErrorState } from "~/components/patterns/states/ErrorState";
 import { combineQueryStates } from "~/components/patterns/states/QueryRenderer";
 import { Button } from "~/components/ui/button";
+import { useAccountFilter } from "~/hooks/useAccountFilter";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
 import { useDraft, DRAFT_URL_UPDATES } from "~/hooks/useDraft";
 import { useModeState } from "~/hooks/useModeState";
@@ -105,6 +106,7 @@ function TeamBuilderPage() {
   const [maxRankId, setMaxRankId] = useQueryState("max_rank", parseAsInteger.withDefault(DEFAULT_MAX_RANK));
   const { period, range, startDate, endDate, handlePeriodChange, defaultPeriod } = useDateRangeState();
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(startDate, endDate);
+  const { accountId, accountIds, setAccountId } = useAccountFilter();
 
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
   const [pairDetail, setPairDetail] = useState<PairRow | null>(null);
@@ -119,6 +121,7 @@ function TeamBuilderPage() {
     maxUnixTimestamp,
     minAverageBadge: !supportsRank || minRankId === 0 ? undefined : minRankId,
     maxAverageBadge: !supportsRank || maxRankId >= DEFAULT_MAX_RANK ? undefined : maxRankId,
+    accountIds,
   };
 
   // Synergy and counters are read lane-agnostically; the lane endpoint is what supplies the
@@ -239,7 +242,8 @@ function TeamBuilderPage() {
     MODE_CONFIG[mode].matchMode === "ranked,unranked" ? "games" : `${MODE_CONFIG[mode].matchMode} games`;
   const rankLabel =
     sharedFilters.minAverageBadge !== undefined || sharedFilters.maxAverageBadge !== undefined ? " at these ranks" : "";
-  const emptyCurveLabel = `No ${gamesLabel}${rankLabel} with this pairing in this lane${dateSummary ? ` ${dateSummary}` : ""}`;
+  const ownLabel = accountIds ? " of yours" : "";
+  const emptyCurveLabel = `No ${gamesLabel}${ownLabel}${rankLabel} with this pairing in this lane${dateSummary ? ` ${dateSummary}` : ""}`;
 
   const draftFromMatch = useCallback(
     (match: ImportedMatch, options?: Options) => {
@@ -374,6 +378,7 @@ function TeamBuilderPage() {
       />
 
       <Filter.Root>
+        <Filter.Account value={accountId} onValueChange={setAccountId} />
         <Filter.ModeWithRank
           value={{ mode, rank: [minRankId, maxRankId] }}
           onValueChange={(next) => {

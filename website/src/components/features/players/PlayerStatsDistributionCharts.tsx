@@ -48,6 +48,7 @@ export function PlayerStatsDistributionCharts({
   maxRankId,
   minDate,
   maxDate,
+  accountIds,
 }: {
   heroId?: number | null;
   gameMode?: GameMode;
@@ -56,6 +57,8 @@ export function PlayerStatsDistributionCharts({
   maxRankId?: number;
   minDate?: Dayjs;
   maxDate?: Dayjs;
+  /** The patron's own account, from `useAccountFilter`; everyone's matches when unset. */
+  accountIds?: number[];
 }) {
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(minDate, maxDate);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -76,6 +79,7 @@ export function PlayerStatsDistributionCharts({
     maxAverageBadge: maxRankId,
     minUnixTimestamp: minUnixTimestamp ?? 0,
     maxUnixTimestamp,
+    accountIds,
   };
   // A filter change keeps the charts on screen, washed out, until the new answer is in: the page never collapses.
   const { data, isLoading, isError, isPlaceholderData, refetch } = useQuery({

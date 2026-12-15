@@ -16,6 +16,7 @@ import { ErrorState } from "~/components/patterns/states/ErrorState";
 import { LoadingState } from "~/components/patterns/states/LoadingState";
 import { QueryRenderer } from "~/components/patterns/states/QueryRenderer";
 import { Tabs, TabsContent } from "~/components/ui/tabs";
+import { useAccountFilter } from "~/hooks/useAccountFilter";
 import { useAnalyticsTab } from "~/hooks/useAnalyticsTab";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
 import { useModeState } from "~/hooks/useModeState";
@@ -73,6 +74,9 @@ export function PlayersPage({
     parseAsStringLiteral(["desc", "asc"] as const).withDefault("desc"),
   );
   const { mode, setMode, gameMode, matchMode } = useModeState();
+  // Only the stats metrics tab filters by the patron's own account: the scoreboard ranks players against each other,
+  // and the comparison is per player already.
+  const { accountId, accountIds, setAccountId } = useAccountFilter();
   // Street Brawl has no soul economy: a net worth sort chosen in another mode falls back, the URL keeps it.
   const sortBy = sortByIn(chosenSortBy, gameMode, "kills");
   const [heroId, setHeroId] = useQueryState("hero", parseAsInteger);
@@ -125,6 +129,7 @@ export function PlayersPage({
         </ResponsiveTabsList>
 
         <Filter.Root>
+          {tab === "stats-metrics" && <Filter.Account value={accountId} onValueChange={setAccountId} />}
           <Filter.ModeWithRank
             // A comparison is of the players' own matches, whatever lobby they were in: no rank filter there.
             hideRankRange={tab === "compare"}
@@ -229,6 +234,7 @@ export function PlayersPage({
                   maxRankId={effectiveMaxRankId}
                   minDate={startDate}
                   maxDate={endDate}
+                  accountIds={accountIds}
                 />
               </Suspense>
             </ChunkErrorBoundary>
