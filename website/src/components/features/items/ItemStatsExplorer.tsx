@@ -49,6 +49,7 @@ export function ItemStatsExplorer({
   maxBoughtAtS,
   gameMode,
   matchMode,
+  accountIds,
 }: {
   minRankId?: number;
   maxRankId?: number;
@@ -65,6 +66,8 @@ export function ItemStatsExplorer({
   maxBoughtAtS?: number;
   gameMode?: GameMode;
   matchMode?: MatchMode;
+  /** Only these players' matches (the patron's own account filter). */
+  accountIds?: number[];
 }) {
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(minDate, maxDate);
   const { minUnixTimestamp: prevMinTimestamp, maxUnixTimestamp: prevMaxTimestamp } = useNormalizedTimeRange(
@@ -87,6 +90,7 @@ export function ItemStatsExplorer({
       maxBoughtAtS,
       gameMode,
       matchMode,
+      accountIds,
     }),
     [
       minMatches,
@@ -99,6 +103,7 @@ export function ItemStatsExplorer({
       maxBoughtAtS,
       gameMode,
       matchMode,
+      accountIds,
     ],
   );
 

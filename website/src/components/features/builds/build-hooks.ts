@@ -100,6 +100,7 @@ export function performanceCurveParams(heroId: number, filters: BuildPurchaseFil
     maxUnixTimestamp: filters.maxUnixTimestamp,
     minDurationS: filters.minDurationS,
     maxDurationS: filters.maxDurationS,
+    accountIds: filters.accountIds,
     resolution,
   };
 }

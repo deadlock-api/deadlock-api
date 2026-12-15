@@ -11,6 +11,7 @@ import { PageShell } from "~/components/patterns/page/PageShell";
 import { ChunkErrorBoundary } from "~/components/patterns/states/ChunkErrorBoundary";
 import { LoadingState } from "~/components/patterns/states/LoadingState";
 import { day } from "~/dayjs";
+import { useAccountFilter } from "~/hooks/useAccountFilter";
 import { useKnownHeroId } from "~/hooks/useAssetById";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
 import { useModeState } from "~/hooks/useModeState";
@@ -162,6 +163,7 @@ function BuildsPage() {
   const mode = urlMode === "street_brawl" ? DEFAULT_MODE : urlMode;
   const { period, startDate, endDate, handlePeriodChange, defaultPeriod } = useDateRangeState();
   const { effectiveMinRankId, effectiveMaxRankId } = getEffectiveRankRange(mode, minRankId, maxRankId);
+  const { accountId, accountIds, setAccountId } = useAccountFilter();
   // What a build is rather than how its matches went: one update sets both tag lists.
   const [tagParams, setTagParams] = useQueryStates({
     with_tags: parseAsArrayOf(parseAsInteger).withDefault([]),
@@ -195,6 +197,7 @@ function BuildsPage() {
     minMatches,
     minPlayers,
     matchMode: MODE_CONFIG[mode].matchMode,
+    accountIds,
   });
 
   return (
@@ -212,6 +215,7 @@ function BuildsPage() {
       </PageHeader>
 
       <Filter.Root>
+        <Filter.Account value={accountId} onValueChange={(next) => startTransition(() => setAccountId(next))} />
         <Filter.Hero
           value={heroId}
           defaultValue={DEFAULT_HERO_ID}
@@ -309,6 +313,7 @@ function BuildsPage() {
             minPlayers={minPlayers}
             metaFilters={metaFilters}
             matchMode={MODE_CONFIG[mode].matchMode}
+            accountIds={accountIds}
             buildId={buildId}
             onBuildIdChange={(id) => void setBuildId(id)}
             onMinMatchesChange={(next) => startTransition(() => void setMinMatches(next, together))}

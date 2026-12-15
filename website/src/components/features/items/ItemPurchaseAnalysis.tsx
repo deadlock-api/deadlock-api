@@ -26,6 +26,7 @@ export function ItemPurchaseAnalysis({
   gameMode,
   matchMode,
   metric,
+  accountIds,
 }: {
   minRankId?: number;
   maxRankId?: number;
@@ -41,6 +42,8 @@ export function ItemPurchaseAnalysis({
   matchMode?: MatchMode;
   /** What the chart plots against purchase time. */
   metric?: PurchaseMetric;
+  /** Only these players' matches (the patron's own account filter). */
+  accountIds?: number[];
 }) {
   const [itemIds, setItemIds] = useQueryState("item_ids", parseAsSetOf(parseAsInteger).withDefault(new Set()));
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(minDate, maxDate);
@@ -58,6 +61,7 @@ export function ItemPurchaseAnalysis({
       maxBoughtAtS,
       gameMode,
       matchMode,
+      accountIds,
     }),
     [
       minMatches,
@@ -71,6 +75,7 @@ export function ItemPurchaseAnalysis({
       maxBoughtAtS,
       gameMode,
       matchMode,
+      accountIds,
     ],
   );
 

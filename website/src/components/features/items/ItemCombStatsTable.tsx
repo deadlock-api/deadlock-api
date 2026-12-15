@@ -70,6 +70,7 @@ export function ItemCombStatsTable({
   gameMode,
   matchMode,
   hero,
+  accountIds,
 }: {
   columns: string[];
   limit?: number;
@@ -85,6 +86,8 @@ export function ItemCombStatsTable({
   gameMode?: GameMode;
   matchMode?: MatchMode;
   hero?: number | null;
+  /** Only these players' matches (the patron's own account filter). */
+  accountIds?: number[];
 }) {
   const { combSize: combSizeFilter, combsToShow } = useItemCombFilters(limit);
 
@@ -106,6 +109,7 @@ export function ItemCombStatsTable({
     maxAverageBadge: maxRankId,
     gameMode,
     matchMode,
+    accountIds,
   };
   // A new combo size or filter keeps the last table on screen, washed out, until its answer lands: swapping it for a
   // spinner collapsed the page.

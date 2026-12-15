@@ -77,6 +77,7 @@ export function BuildSkillAdherence({
     maxUnixTimestamp: filters.maxUnixTimestamp,
     minDurationS: filters.minDurationS,
     maxDurationS: filters.maxDurationS,
+    accountIds: filters.accountIds,
     minMatches: 1,
   };
   const unlockQuery = useQuery({

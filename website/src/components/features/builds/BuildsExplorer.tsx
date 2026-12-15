@@ -66,6 +66,8 @@ export interface BuildsExplorerProps {
   /** Tags, language and last update: builds that miss them are left out, like those under the minimum players. */
   metaFilters?: BuildMetaFilters;
   matchMode: MatchMode;
+  /** Only these players' matches (the patron's own account filter). */
+  accountIds?: number[];
   /** The build the detail panel shows; the most played one when null or not in the results. */
   buildId: number | null;
   onBuildIdChange: (buildId: number) => void;
@@ -88,9 +90,10 @@ export function heroBuildStatsRequest({
   maxDurationS,
   minMatches,
   matchMode,
+  accountIds,
 }: Pick<
   BuildsExplorerProps,
-  "heroId" | "minRankId" | "maxRankId" | "minDurationS" | "maxDurationS" | "minMatches" | "matchMode"
+  "heroId" | "minRankId" | "maxRankId" | "minDurationS" | "maxDurationS" | "minMatches" | "matchMode" | "accountIds"
 > & {
   minUnixTimestamp?: number;
   maxUnixTimestamp?: number;
@@ -105,6 +108,7 @@ export function heroBuildStatsRequest({
     minDurationS,
     maxDurationS,
     minMatches,
+    accountIds,
   };
 }
 
@@ -147,6 +151,7 @@ export function useBuildFacets(
     | "minMatches"
     | "minPlayers"
     | "matchMode"
+    | "accountIds"
   >,
 ): { tagIds: number[]; languages: number[] } {
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(props.minDate, props.maxDate);
@@ -181,6 +186,7 @@ type ExplorerFilters = Pick<
   | "maxDurationS"
   | "minMatches"
   | "matchMode"
+  | "accountIds"
 >;
 
 /**
@@ -201,10 +207,32 @@ export function BuildsExplorer(props: BuildsExplorerProps) {
   const answered = (statsQuery.data !== undefined && !metaPending) || statsQuery.isError;
   const [settled, setSettled] = useState<{ key: string; filters: ExplorerFilters } | null>(null);
   if (answered && settled?.key !== key) {
-    const { heroId, minRankId, maxRankId, minDate, maxDate, minDurationS, maxDurationS, minMatches, matchMode } = props;
+    const {
+      heroId,
+      minRankId,
+      maxRankId,
+      minDate,
+      maxDate,
+      minDurationS,
+      maxDurationS,
+      minMatches,
+      matchMode,
+      accountIds,
+    } = props;
     setSettled({
       key,
-      filters: { heroId, minRankId, maxRankId, minDate, maxDate, minDurationS, maxDurationS, minMatches, matchMode },
+      filters: {
+        heroId,
+        minRankId,
+        maxRankId,
+        minDate,
+        maxDate,
+        minDurationS,
+        maxDurationS,
+        minMatches,
+        matchMode,
+        accountIds,
+      },
     });
   }
   const stale = !answered && settled !== null;
@@ -223,6 +251,7 @@ function BuildsExplorerView({
   minPlayers,
   metaFilters = NO_BUILD_META_FILTERS,
   matchMode,
+  accountIds,
   buildId,
   onBuildIdChange,
   onBuildFound,
@@ -246,6 +275,7 @@ function BuildsExplorerView({
         matchMode,
         minDurationS,
         maxDurationS,
+        accountIds,
       }),
     ),
   );
@@ -280,6 +310,7 @@ function BuildsExplorerView({
         matchMode,
         minDurationS,
         maxDurationS,
+        accountIds,
       }),
     ),
     enabled: stats !== undefined,
@@ -299,6 +330,7 @@ function BuildsExplorerView({
         matchMode,
         minDurationS,
         maxDurationS,
+        accountIds,
       }),
     ),
     enabled: stats !== undefined,
@@ -325,6 +357,7 @@ function BuildsExplorerView({
       maxUnixTimestamp,
       minDurationS,
       maxDurationS,
+      accountIds,
     }),
     select: (rows) => rows.find((row) => row.hero_id === heroId),
   });
@@ -363,6 +396,7 @@ function BuildsExplorerView({
     minPlayers,
     metaFilters,
     matchMode,
+    accountIds,
   ]);
   const rowRef = useRef<HTMLDivElement>(null);
   const [heldRow, setHeldRow] = useState<{ key: string; height: number } | null>(null);
@@ -420,6 +454,7 @@ function BuildsExplorerView({
     maxUnixTimestamp,
     minDurationS,
     maxDurationS,
+    accountIds,
   };
   const performancePending = performanceQuery.isPending && performanceQuery.fetchStatus !== "idle";
 

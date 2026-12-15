@@ -141,6 +141,8 @@ interface BuildFlowExplorerProps {
   minMatches?: number | null;
   gameMode?: GameMode;
   matchMode?: MatchMode;
+  /** Only these players' matches (the patron's own account filter). */
+  accountIds?: number[];
 }
 
 interface Choice {
@@ -550,6 +552,7 @@ function BuildDesigner({
   minMatches,
   gameMode,
   matchMode,
+  accountIds,
 }: BuildFlowExplorerProps & { heroId: number; focusTitle: boolean }) {
   // View controls persisted in the URL (shareable), prefixed `flow_` to avoid clashing with the page's other filters.
   // Items each stage lists; the rest are a search away in its picker.
@@ -675,6 +678,7 @@ function BuildDesigner({
   };
 
   const { minUnixTimestamp, maxUnixTimestamp } = useNormalizedTimeRange(minDate, maxDate);
+  const accountKey = accountIds?.join(",");
   // A completion reads the answers of the hero, filters and mode it started with: it stops when they change or the
   // designer goes.
   useEffect(
@@ -683,7 +687,7 @@ function BuildDesigner({
       setCompleting(null);
     },
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- what the completion read: a change stops it
-    [heroId, gameMode, matchMode, minRankId, maxRankId, minUnixTimestamp, maxUnixTimestamp, minMatches],
+    [heroId, gameMode, matchMode, minRankId, maxRankId, minUnixTimestamp, maxUnixTimestamp, minMatches, accountKey],
   );
   // The build flow answer for a build path, with the page's filters.
   const flowQuery = (keys: string[]) =>
@@ -696,6 +700,7 @@ function BuildDesigner({
       minUnixTimestamp: minUnixTimestamp ?? 0,
       maxUnixTimestamp,
       minMatches: minMatches ?? undefined,
+      accountIds,
       phaseIntervalS: PHASE_INTERVAL_S,
       phaseCount: columnCount,
       lockedItemIds: keys.map((key) => parseKey(key).itemId),
@@ -788,6 +793,7 @@ function BuildDesigner({
     maxRankId,
     minUnixTimestamp: minUnixTimestamp ?? 0,
     maxUnixTimestamp,
+    accountIds,
   };
   const { data: itemStats } = useQuery(
     itemStatsQueryOptions({
@@ -798,6 +804,7 @@ function BuildDesigner({
       maxAverageBadge: maxRankId,
       minUnixTimestamp: minUnixTimestamp ?? 0,
       maxUnixTimestamp,
+      accountIds,
     }),
   );
   const salesOf = useMemo(
@@ -883,7 +890,9 @@ function BuildDesigner({
     maxAverageBadge: maxRankId,
     minUnixTimestamp: minUnixTimestamp ?? 0,
     maxUnixTimestamp,
-    minMatches: 10,
+    // One player's matches seldom put 10 on a skill path.
+    minMatches: accountIds ? 1 : 10,
+    accountIds,
     includeItemIds: path.length > 0 ? [...new Set(path.map((key) => parseKey(key).itemId))] : undefined,
   };
   const {

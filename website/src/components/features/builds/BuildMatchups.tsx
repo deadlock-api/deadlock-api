@@ -97,6 +97,7 @@ export function BuildMatchups({
     maxUnixTimestamp: filters.maxUnixTimestamp,
     minDurationS: filters.minDurationS,
     maxDurationS: filters.maxDurationS,
+    accountIds: filters.accountIds,
     sameLaneFilter: false,
     minMatches: FEW_MATCHUP_MATCHES,
     heroBuildId: build.hero_build_id,

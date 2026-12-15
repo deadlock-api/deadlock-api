@@ -85,6 +85,8 @@ export interface SoulCurveFilters {
   maxRankId?: number;
   minUnixTimestamp?: number;
   maxUnixTimestamp?: number;
+  /** Only these players' matches (the patron's own account filter). */
+  accountIds?: number[];
 }
 
 type CurvePoint = { t: number; souls: number };
@@ -100,6 +102,7 @@ export function useSoulCurve(filters: SoulCurveFilters) {
       maxAverageBadge: filters.maxRankId,
       minUnixTimestamp: filters.minUnixTimestamp,
       maxUnixTimestamp: filters.maxUnixTimestamp,
+      accountIds: filters.accountIds,
       resolution: 0,
     }),
   );
@@ -149,6 +152,7 @@ export function useBuildEconomy({ items, ...filters }: BuildEconomyOptions) {
       maxAverageBadge: filters.maxRankId,
       minUnixTimestamp: filters.minUnixTimestamp,
       maxUnixTimestamp: filters.maxUnixTimestamp,
+      accountIds: filters.accountIds,
     }),
   );
   const { data: upgrades } = useQuery(itemUpgradesQueryOptions);

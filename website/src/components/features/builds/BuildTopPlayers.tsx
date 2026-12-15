@@ -32,6 +32,7 @@ export function BuildTopPlayers({
   /** False while the selection is still moving: nothing is asked for yet. */
   active?: boolean;
 }) {
+  // Everyone's players even under the page's account filter: a leaderboard of one player says nothing.
   const request = {
     sortBy: "matches" as const,
     heroId,

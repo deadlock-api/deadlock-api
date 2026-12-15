@@ -87,7 +87,7 @@ export function buildBucketsQueryOptions(
 export function buildHistoryQueryOptions({
   heroId,
   heroBuildId,
-  filters: { matchMode, minAverageBadge, maxAverageBadge, minDurationS, maxDurationS },
+  filters: { matchMode, minAverageBadge, maxAverageBadge, minDurationS, maxDurationS, accountIds },
   minUnixTimestamp,
   interval,
 }: {
@@ -105,6 +105,7 @@ export function buildHistoryQueryOptions({
     maxAverageBadge,
     minDurationS,
     maxDurationS,
+    accountIds,
     minUnixTimestamp,
     bucket: interval === "weekly" ? "start_time_week" : "start_time_day",
     minMatches: heroBuildId === undefined ? BUILD_HISTORY_MIN_MATCHES : 1,
@@ -325,6 +326,7 @@ export type BuildPurchaseFilters = Pick<
   | "maxUnixTimestamp"
   | "minDurationS"
   | "maxDurationS"
+  | "accountIds"
 >;
 
 export function buildItemPurchasesQueryOptions(buildId: number, params: BuildPurchaseFilters, heroId: number) {

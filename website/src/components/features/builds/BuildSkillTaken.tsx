@@ -44,6 +44,7 @@ export function BuildSkillTaken({
       maxUnixTimestamp: filters.maxUnixTimestamp,
       minDurationS: filters.minDurationS,
       maxDurationS: filters.maxDurationS,
+      accountIds: filters.accountIds,
       minMatches: Math.max(MIN_ORDER_MATCHES, skillPathMinMatches(build.matches)),
     },
     active,

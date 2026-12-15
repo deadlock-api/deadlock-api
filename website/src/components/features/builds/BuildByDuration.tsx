@@ -62,6 +62,7 @@ export function BuildByDuration({
         maxUnixTimestamp: filters.maxUnixTimestamp,
         minDurationS: filters.minDurationS,
         maxDurationS: filters.maxDurationS,
+        accountIds: filters.accountIds,
         minMatches: 1,
       },
       "duration",
@@ -80,6 +81,7 @@ export function BuildByDuration({
         maxAverageBadge: filters.maxAverageBadge,
         minUnixTimestamp: filters.minUnixTimestamp,
         maxUnixTimestamp: filters.maxUnixTimestamp,
+        accountIds: filters.accountIds,
         ...lengthWithin(length, filters),
       }),
       select: (rows: { hero_id: number; wins: number; matches: number }[]) =>

@@ -13,6 +13,7 @@ import { ChunkErrorBoundary } from "~/components/patterns/states/ChunkErrorBound
 import { LoadingState } from "~/components/patterns/states/LoadingState";
 import { Inline } from "~/components/ui/stack";
 import { Tabs, TabsContent } from "~/components/ui/tabs";
+import { useAccountFilter } from "~/hooks/useAccountFilter";
 import { useAnalyticsTab } from "~/hooks/useAnalyticsTab";
 import { useKnownHeroId } from "~/hooks/useAssetById";
 import { useDateRangeState } from "~/hooks/useDateRangeState";
@@ -58,6 +59,7 @@ export function ItemsPage() {
   const { period, startDate, endDate, prevStartDate, prevEndDate, handlePeriodChange, defaultPeriod } =
     useDateRangeState();
   const { effectiveMinRankId, effectiveMaxRankId } = getEffectiveRankRange(mode, minRankId, maxRankId);
+  const { accountId, accountIds, setAccountId } = useAccountFilter();
 
   const [tab, setTab] = useAnalyticsTab("items");
   // Build Designer and Item Combos do not take a purchase window; a filter there would silently do nothing.
@@ -95,6 +97,7 @@ export function ItemsPage() {
         </ResponsiveTabsList>
 
         <Filter.Root>
+          <Filter.Account value={accountId} onValueChange={(next) => startTransition(() => setAccountId(next))} />
           <Filter.Hero
             value={hero}
             onValueChange={(next) => startTransition(() => void setHero(next, together))}
@@ -180,6 +183,7 @@ export function ItemsPage() {
                   maxBoughtAtS={maxBoughtAtS ?? undefined}
                   gameMode={gameMode}
                   matchMode={matchMode}
+                  accountIds={accountIds}
                 />
               </Suspense>
             </ChunkErrorBoundary>
@@ -201,6 +205,7 @@ export function ItemsPage() {
                   maxBoughtAtS={maxBoughtAtS ?? undefined}
                   gameMode={gameMode}
                   matchMode={matchMode}
+                  accountIds={accountIds}
                   metric={metric}
                 />
               </Suspense>
@@ -220,6 +225,7 @@ export function ItemsPage() {
                   minMatches={minMatches}
                   gameMode={gameMode}
                   matchMode={matchMode}
+                  accountIds={accountIds}
                 />
               </Suspense>
             </ChunkErrorBoundary>
@@ -241,6 +247,7 @@ export function ItemsPage() {
                   prevMaxDate={prevEndDate}
                   gameMode={gameMode}
                   matchMode={matchMode}
+                  accountIds={accountIds}
                 />
               </Suspense>
             </ChunkErrorBoundary>
