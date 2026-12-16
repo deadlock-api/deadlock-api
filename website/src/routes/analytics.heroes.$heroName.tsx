@@ -82,6 +82,10 @@ import { itemStatsQueryOptions } from "~/queries/item-stats-query";
 import { itemWpaStatsQueryOptions } from "~/queries/item-wpa-query";
 import { ranksQueryOptions } from "~/queries/ranks-query";
 
+const HeroSoulsByTime = lazy(() =>
+  import("~/components/features/heroes/HeroSoulsByTime").then((m) => ({ default: m.HeroSoulsByTime })),
+);
+
 const HeroWinRateByDuration = lazy(() =>
   import("~/components/features/heroes/HeroWinRateByDuration").then((m) => ({ default: m.HeroWinRateByDuration })),
 );
@@ -563,6 +567,21 @@ function HeroDetailPage() {
               request={currentItemStatsParams(lists, preferences.dateFilter)}
             />
           </div>
+        </Section>
+      )}
+
+      {summary && (
+        <Section title={`${heroName} Farm Pace`} data-find={findKey.stat("souls_by_time")}>
+          <ChunkErrorBoundary>
+            <Suspense fallback={<ChartLoading label={`${heroName} average souls by match time`} size="lg" />}>
+              <HeroSoulsByTime
+                heroId={heroId}
+                heroName={heroName}
+                request={currentStatsParams(lists, preferences.dateFilter)}
+                rankRange={rankRange}
+              />
+            </Suspense>
+          </ChunkErrorBoundary>
         </Section>
       )}
 

@@ -4,12 +4,13 @@ import type { RegisteredPage } from "../types";
 
 const ALL = ["mode", "rank", "time"] as const;
 
-/** The headline tiles of a hero's page, by the shared sort keys. */
+/** The headline tiles and sections of a hero's page, by the shared sort keys. */
 const HERO_PAGE_STATS = {
   winrate: "win_rate",
   pickrate: "pick_rate",
   banrate: "ban_rate",
   matches: "matches",
+  souls: "souls_by_time",
 } as const;
 
 export const HERO_PAGES: RegisteredPage[] = [
@@ -46,8 +47,10 @@ export const HERO_PAGES: RegisteredPage[] = [
   {
     id: "hero_page",
     title: "Hero Page",
-    description: "one hero's own page: how good it is, its win rate, best items, matchups and abilities at a glance",
-    context: 'Pick it for a question about one hero that names no specific stat, such as "is haze good".',
+    description:
+      "one hero's own page: how good it is, its win rate, best items, average souls by match time (farm pace), matchups and abilities at a glance",
+    context:
+      'Pick it for a question about one hero that names no specific stat, such as "is haze good", or for one hero\'s souls or farm at a point in the match.',
     path: "/analytics/heroes/$heroName",
     pathParams: { heroName: heroSlugParam() },
     fallbackPath: "/analytics/heroes",
