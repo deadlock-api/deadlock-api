@@ -178,12 +178,12 @@ export function DomainAssets() {
       >
         <Variants>
           <OptimizedImage
-            src="/logo/deadchaps.png"
-            alt="Deadchaps logo"
+            src="/logo/statlocker.png"
+            alt="Statlocker logo"
             widths={[192, 384]}
             sizes="192px"
-            width={600}
-            height={127}
+            width={840}
+            height={210}
             loading="lazy"
             className="h-auto w-48 object-contain"
           />

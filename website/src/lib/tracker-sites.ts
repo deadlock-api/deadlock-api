@@ -12,11 +12,6 @@ export interface TrackerSite {
  */
 export const TRACKER_SITES: readonly TrackerSite[] = [
   {
-    name: "DeadChaps",
-    icon: "/tracker-sites/deadchaps.webp",
-    href: "https://www.deadchaps.gg/?ref=deadlock-api.com",
-  },
-  {
     name: "Statlocker",
     icon: "/tracker-sites/statlocker.webp",
     href: "https://statlocker.gg/?ref=deadlock-api.com",
@@ -24,6 +19,7 @@ export const TRACKER_SITES: readonly TrackerSite[] = [
   { name: "Buildlock", icon: "/tracker-sites/buildlock.svg", href: "https://buildlock.net/?ref=deadlock-api.com" },
   { name: "DLTV", icon: "/tracker-sites/dltv.webp", href: "https://dltv.gg/?ref=deadlock-api.com" },
   { name: "EDL", icon: "/tracker-sites/edl.webp", href: "https://edl.gg" },
+  { name: "DeadChaps", icon: "/tracker-sites/deadchaps.webp" },
   { name: "Tracklock", icon: "/tracker-sites/tracklock.webp" },
   { name: "LockBlaze", icon: "/tracker-sites/lockblaze.webp" },
   { name: "Tracker.gg", icon: "/tracker-sites/tracker-gg.webp" },

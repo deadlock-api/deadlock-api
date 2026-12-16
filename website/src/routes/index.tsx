@@ -120,14 +120,6 @@ const services = [
   { title: "Data Lake", href: "/data-dumps", icon: HardDrive, external: false },
 ];
 
-const mainSponsor = {
-  href: "https://www.deadchaps.gg/?ref=deadlock-api.com",
-  title: "DeadChaps",
-  logo: "/logo/deadchaps@2x.png" as const,
-  width: 600,
-  height: 127,
-};
-
 const sponsors = [
   {
     href: "https://statlocker.gg/?ref=deadlock-api.com",
@@ -259,25 +251,8 @@ function IndexRoute() {
                   Become a sponsor
                 </TextLink>
               </PanelHeader>
-              <PanelBody className="flex flex-col items-center gap-4">
-                <LogoWallItem
-                  emphasis="full"
-                  href={mainSponsor.href}
-                  title={mainSponsor.title}
-                  target="_blank"
-                  rel="sponsored noreferrer"
-                >
-                  <OptimizedImage
-                    src={mainSponsor.logo}
-                    widths={[288, 384, 576]}
-                    sizes="288px"
-                    alt={mainSponsor.title}
-                    width={mainSponsor.width}
-                    height={mainSponsor.height}
-                    className="h-auto w-72 object-contain"
-                  />
-                </LogoWallItem>
-                <LogoWall layout="row" aria-label="Other sponsors" className="w-full">
+              <PanelBody>
+                <LogoWall layout="row" aria-label="Sponsors" className="w-full">
                   {sponsors.map((sponsor) => (
                     <li key={sponsor.href}>
                       <LogoWallItem
