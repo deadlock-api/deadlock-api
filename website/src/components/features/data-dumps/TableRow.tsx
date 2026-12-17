@@ -50,7 +50,7 @@ export function LakeTableRow({ table, matchedColumns }: { table: LakeTable; matc
               Union all files. A row can appear in a base file and again in a delta with a newer{" "}
               <Code size="sm">{table.watermark ?? "created_at"}</Code>; keep the newest per{" "}
               <Code size="sm">(match_id, account_id)</Code> when it matters, or query{" "}
-              <Code size="sm">{table.name}_latest</Code> through the DuckLake catalog.
+              <Code size="sm">{table.name}_latest</Code> through the catalog.
             </Text>
           )}
           <div className="grid gap-3 lg:grid-cols-2">
@@ -65,7 +65,7 @@ export function LakeTableRow({ table, matchedColumns }: { table: LakeTable; matc
                 <Heading as={headingLevel} size="sm">
                   Files ({table.files.length})
                 </Heading>
-                {table.files.length > 0 && (
+                {table.previewUrls.length > 0 && (
                   <Button
                     type="button"
                     variant="ghost"
@@ -130,9 +130,9 @@ export function LakeTableRow({ table, matchedColumns }: { table: LakeTable; matc
               </Card>
             </Stack>
           </div>
-          {preview && table.files.length > 0 && (
+          {preview && table.previewUrls.length > 0 && (
             <div id={previewId}>
-              <ParquetPreview urls={table.files.map((f) => f.url)} />
+              <ParquetPreview urls={table.previewUrls} />
             </div>
           )}
         </Stack>

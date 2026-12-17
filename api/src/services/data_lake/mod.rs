@@ -1,5 +1,5 @@
-//! The public data lake (the parquet dumps on R2) as a read-only `DuckDB` catalog, refreshed
-//! from the dump manifest, for `/v1/sql` and the MCP server.
+//! The public data lake (the Parquet or Vortex dumps on R2) as a read-only `DuckDB` catalog,
+//! refreshed from the dump manifest, for `/v1/sql` and the MCP server.
 
 pub(crate) mod json;
 
@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use crate::context::McpSnapshotConfig;
-use crate::services::data_dump::manifest::{Manifest, PolicyKind, TableStatus};
+use crate::services::data_dump::manifest::{LakeFormat, Manifest, PolicyKind, TableStatus};
 
 pub(crate) const DATABASE: &str = "deadlock";
 pub(crate) const SCHEMA: &str = "main";
@@ -150,10 +150,12 @@ pub(crate) struct QueryOutput {
 
 /// `DuckDB` views over the public data lake, rebuilt whenever its manifest changes.
 ///
-/// Each rebuild downloads the lake's `DuckLake` catalog, attaches it as `lake` and writes a
-/// fresh database file of annotated views over its tables, then reopens that read-only, so
-/// user queries cannot create or modify anything. The catalog's per-file column statistics
-/// let `DuckDB` skip every parquet file a `match_id` or `start_time` filter excludes.
+/// Each rebuild downloads the lake's catalog (`DuckLake` for the Parquet lake, a plain
+/// `DuckDB` file of `read_vortex` views for the Vortex lake), attaches it as `lake` and writes
+/// a fresh database file of annotated views over its tables, then reopens that read-only, so
+/// user queries cannot create or modify anything. `DuckLake`'s per-file column statistics let
+/// `DuckDB` skip every parquet file a `match_id` or `start_time` filter excludes; the Vortex
+/// reader skips data inside each file by its zone maps instead.
 pub(crate) struct SnapshotCatalog {
     http: reqwest::Client,
     manifest_url: String,
@@ -320,21 +322,22 @@ impl SnapshotCatalog {
             .tables
             .iter()
             .filter(|(name, t)| {
-                t.status == TableStatus::Ready
-                    && is_ident(name)
-                    && !t.published_files().is_empty()
+                t.status == TableStatus::Ready && is_ident(name) && !t.published_files().is_empty()
             })
             .map(|(name, t)| {
                 let files = t.published_files();
                 let export = match t.policy {
-                    PolicyKind::Incremental => "incremental export (hourly deltas plus per-partition base files; \
-                        a row can appear twice with different `created_at`, the newest wins)",
+                    PolicyKind::Incremental => {
+                        "incremental export (hourly deltas plus per-partition base files; \
+                        a row can appear twice with different `created_at`, the newest wins)"
+                    }
                     PolicyKind::Snapshot => "full snapshot, refreshed every 1 to 6 hours",
                 };
                 let table = TableMeta {
                     comment: format!(
-                        "ClickHouse table default.{name}, {export}; {} parquet file(s), manifest v{}",
+                        "ClickHouse table default.{name}, {export}; {} {} file(s), manifest v{}",
                         files.len(),
+                        manifest.format.extension(),
                         manifest.version
                     ),
                     column_types: t
@@ -365,7 +368,10 @@ impl SnapshotCatalog {
         let dir = self.work_dir.join(uuid::Uuid::new_v4().to_string());
         let db = Database {
             path: dir.join(format!("{DATABASE}.duckdb")),
-            lake_path: dir.join("lake").join("catalog.ducklake"),
+            lake_path: dir
+                .join("lake")
+                .join(format!("catalog.{}", manifest.format.catalog_extension())),
+            format: manifest.format,
             work_dir: self.work_dir.clone(),
             data_url: format!("{}/", manifest.public_url.trim_end_matches('/')),
         };
@@ -398,8 +404,10 @@ struct TableMeta {
 
 struct Database {
     path: PathBuf,
-    /// The downloaded `DuckLake` catalog, attached as `lake` on every open.
+    /// The downloaded catalog, attached as `lake` on every open.
     lake_path: PathBuf,
+    /// Format of the lake: which extension reads it and how its catalog is attached.
+    format: LakeFormat,
     work_dir: PathBuf,
     data_url: String,
 }
@@ -409,7 +417,7 @@ impl Database {
         self.work_dir.join(name).to_string_lossy().into_owned()
     }
 
-    /// Opens the database with the resource limits and the `DuckLake` catalog attached as
+    /// Opens the database with the resource limits and the lake's catalog attached as
     /// `lake`. Read-only opens are additionally locked down: the only file system access
     /// left is the lake's URL prefix, the catalog plus `DuckDB`'s own temp and secret
     /// directories, and no setting can be changed afterwards.
@@ -424,26 +432,31 @@ impl Database {
             .with("secret_directory", self.dir("secrets"))?
             .with("max_temp_directory_size", MAX_TEMP_DIRECTORY_SIZE)?;
         let conn = Connection::open_with_flags(&self.path, config)?;
+        // `read_vortex` comes from the vortex extension; a Vortex catalog is a plain database.
+        let (reader, attach) = match self.format {
+            LakeFormat::Parquet => (
+                "ducklake",
+                format!("ducklake:{}", self.lake_path.to_string_lossy()),
+            ),
+            LakeFormat::Vortex => ("vortex", self.lake_path.to_string_lossy().into_owned()),
+        };
         if !read_only {
-            conn.execute_batch("INSTALL httpfs; INSTALL icu; INSTALL ducklake;")?;
+            conn.execute_batch(&format!("INSTALL httpfs; INSTALL icu; INSTALL {reader};"))?;
         }
         // Unlike the extension settings, the HTTP and parquet ones are per connection: without
         // GLOBAL they would miss the `try_clone()`d connections that queries run on.
-        conn.execute_batch(
+        conn.execute_batch(&format!(
             "LOAD httpfs;
              LOAD icu;
-             LOAD ducklake;
+             LOAD {reader};
              SET autoinstall_known_extensions = false;
              SET autoload_known_extensions = false;
              SET GLOBAL http_retries = 5;
              SET GLOBAL http_retry_wait_ms = 500;
              SET GLOBAL http_retry_backoff = 2;
-             SET GLOBAL parquet_metadata_cache = true;",
-        )?;
-        conn.execute_batch(&format!(
-            "ATTACH {} AS lake (READ_ONLY);",
-            sql_str(&format!("ducklake:{}", self.lake_path.to_string_lossy()))
+             SET GLOBAL parquet_metadata_cache = true;"
         ))?;
+        conn.execute_batch(&format!("ATTACH {} AS lake (READ_ONLY);", sql_str(&attach)))?;
         if read_only {
             let lake_dir = self
                 .lake_path
@@ -727,6 +740,7 @@ mod tests {
         let db = Database {
             path: work_dir.join("deadlock.duckdb"),
             lake_path: work_dir.join("lake").join("catalog.ducklake"),
+            format: LakeFormat::Parquet,
             work_dir: work_dir.clone(),
             data_url: format!("{}/", data_dir.to_string_lossy()),
         };
@@ -836,6 +850,51 @@ mod tests {
         let ro = db.open(AccessMode::ReadOnly).unwrap();
         let out = run_query(&ro, "SELECT * FROM t_latest").unwrap();
         assert_eq!(out.batches[0].num_rows(), 1);
+        drop(ro);
+        std::fs::remove_dir_all(&work_dir).unwrap();
+    }
+
+    /// Installs the vortex extension: `cargo test -p deadlock-api vortex_catalog -- --ignored`.
+    #[test]
+    #[ignore = "downloads the vortex extension"]
+    fn vortex_catalog_serves_views_under_the_lockdown() {
+        let work_dir =
+            std::env::temp_dir().join(format!("deadlock-mcp-test-{}", uuid::Uuid::new_v4()));
+        let data_dir = work_dir.join("data");
+        std::fs::create_dir_all(work_dir.join("lake")).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let db = Database {
+            path: work_dir.join("deadlock.duckdb"),
+            lake_path: work_dir.join("lake").join("catalog.duckdb"),
+            format: LakeFormat::Vortex,
+            work_dir: work_dir.clone(),
+            data_url: format!("{}/", data_dir.to_string_lossy()),
+        };
+        let file = sql_str(&format!("{}a.vortex", db.data_url));
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&format!(
+            "INSTALL vortex; LOAD vortex;
+             COPY (SELECT 1::UBIGINT AS match_id, 2::UINTEGER AS account_id) TO {file} (FORMAT vortex);
+             ATTACH {} AS l;
+             CREATE VIEW l.t AS SELECT * FROM read_vortex([{file}]);
+             CREATE VIEW l.t_latest AS SELECT * FROM l.t;
+             CREATE TABLE l.files AS SELECT {file} AS url;
+             DETACH l;",
+            sql_str(&db.lake_path.to_string_lossy()),
+        ))
+        .unwrap();
+        drop(conn);
+        let meta = TableMeta {
+            comment: "table t".to_owned(),
+            column_types: HashMap::new(),
+        };
+        let tables = build_database(&db, &BTreeMap::from([("t".to_owned(), meta)])).unwrap();
+        assert_eq!(tables.keys().collect::<Vec<_>>(), ["t", "t_latest"]);
+
+        let ro = db.open(AccessMode::ReadOnly).unwrap();
+        let out = run_query(&ro, "SELECT * FROM t_latest").unwrap();
+        assert_eq!(out.batches[0].num_rows(), 1);
+        run_query(&ro, "SELECT * FROM read_vortex('/etc/passwd')").unwrap_err();
         drop(ro);
         std::fs::remove_dir_all(&work_dir).unwrap();
     }

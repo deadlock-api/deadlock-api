@@ -8,11 +8,19 @@ import {
   type ColumnInfo,
   type LakeTable,
   type LakeView,
+  lakeFormat,
   lakeTables,
   lakeViews,
 } from "~/components/features/data-dumps/types";
 import { UsageInstructions } from "~/components/features/data-dumps/UsageInstructions";
-import { CATALOG_URL, MANIFEST_URL, formatBytes, formatTimestamp } from "~/components/features/data-dumps/utils";
+import {
+  CATALOG_URL,
+  DEFAULT_LAKE_FORMAT,
+  LAKES,
+  MANIFEST_URL,
+  formatBytes,
+  formatTimestamp,
+} from "~/components/features/data-dumps/utils";
 import { LakeViewRow } from "~/components/features/data-dumps/ViewRow";
 import { DataExplorer } from "~/components/features/data-explorer/DataExplorer";
 import { CopyableUrl } from "~/components/patterns/code/CopyableCode";
@@ -82,6 +90,7 @@ function DataDumps() {
   );
   const totalBytes = useMemo(() => visibleTables.reduce((sum, t) => sum + t.totalBytes, 0), [visibleTables]);
   const totalFiles = useMemo(() => visibleTables.reduce((sum, t) => sum + t.files.length, 0), [visibleTables]);
+  const format = manifest.data ? lakeFormat(manifest.data) : DEFAULT_LAKE_FORMAT;
 
   return (
     <PageShell density="content" width="wide">
@@ -96,8 +105,8 @@ function DataDumps() {
       />
 
       <Stack gap={3}>
-        <CopyableUrl label="Manifest" value={MANIFEST_URL} copyLabel="Copy manifest URL" />
-        <UsageInstructions />
+        <CopyableUrl label="Manifest" value={LAKES[format].manifestUrl} copyLabel="Copy manifest URL" />
+        <UsageInstructions format={format} />
       </Stack>
 
       <Stack gap={3}>
