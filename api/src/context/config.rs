@@ -163,8 +163,7 @@ pub(super) struct PostgresConfig {
 }
 
 /// Public data lake the MCP server queries: the `manifest.json` written by
-/// `services::data_dump` lists every data file per table (`MCP_SNAPSHOT_MANIFEST_URL`; the
-/// Vortex lake's is `https://data.deadlock-api.com/v2/manifest.json`).
+/// `services::data_dump` lists every data file per table (`MCP_SNAPSHOT_MANIFEST_URL`).
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub(crate) struct McpSnapshotConfig {
@@ -174,7 +173,7 @@ pub(crate) struct McpSnapshotConfig {
 impl Default for McpSnapshotConfig {
     fn default() -> Self {
         Self {
-            manifest_url: "https://data.deadlock-api.com/v1/manifest.json".to_owned(),
+            manifest_url: "https://data.deadlock-api.com/v2/manifest.json".to_owned(),
         }
     }
 }
@@ -221,17 +220,10 @@ pub(crate) struct DataDumpConfig {
     pub(crate) secret_access_key: String,
     /// Public base URL of the bucket (custom domain), no trailing slash.
     pub(crate) public_url: String,
-    /// Key prefix of the Parquet lake inside the bucket; bump it for an incompatible layout
-    /// change.
+    /// Key prefix of the lake (Vortex files with a plain `DuckDB` catalog) inside the bucket;
+    /// bump it for an incompatible layout change. Writing it needs `ClickHouse` 26.12+ (its
+    /// Vortex compression and parallel encoding settings); ticks are skipped until then.
     pub(crate) prefix: String,
-    /// Export the Parquet lake under `prefix` (`DATA_DUMP_PARQUET_ENABLED`). Turned off once the
-    /// Vortex lake has replaced it.
-    pub(crate) parquet_enabled: bool,
-    /// Also export the lake as Vortex files with a plain `DuckDB` catalog under `vortex_prefix`
-    /// (`DATA_DUMP_VORTEX_ENABLED`). Needs `ClickHouse` 26.12+ (its Vortex compression and
-    /// parallel encoding settings); ticks are skipped until then.
-    pub(crate) vortex_enabled: bool,
-    pub(crate) vortex_prefix: String,
     /// `ClickHouse` named collection holding the same R2 credentials for `INSERT INTO FUNCTION s3`.
     pub(crate) named_collection: String,
     /// `ClickHouse` user that reads the `dump.*` views.
@@ -259,10 +251,7 @@ impl Default for DataDumpConfig {
             access_key_id: String::new(),
             secret_access_key: String::new(),
             public_url: "https://data.deadlock-api.com".to_owned(),
-            prefix: "v1".to_owned(),
-            parquet_enabled: true,
-            vortex_enabled: false,
-            vortex_prefix: "v2".to_owned(),
+            prefix: "v2".to_owned(),
             named_collection: "r2_dump".to_owned(),
             username: "dump_user".to_owned(),
             password: String::new(),

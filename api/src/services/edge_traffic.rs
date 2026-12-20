@@ -20,7 +20,7 @@ const DELAY: Duration = Duration::from_mins(3);
 const API_HOST: &str = "api.deadlock-api.com";
 const WEBSITE_HOSTS: &[&str] = &["deadlock-api.com", "www.deadlock-api.com"];
 const ASSETS_PREFIX: &str = "assets";
-/// The public data lake: Parquet files and the `DuckDB` catalog.
+/// The public data lake: Vortex files and the `DuckDB` catalog.
 const DATA_LAKE_HOST: &str = "data.deadlock-api.com";
 /// Cache statuses Cloudflare answers from its cache without asking the origin.
 const CACHED: &[&str] = &["hit", "stale", "updating", "revalidated"];

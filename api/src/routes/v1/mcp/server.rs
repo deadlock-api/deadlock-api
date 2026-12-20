@@ -28,16 +28,16 @@ use crate::services::steam::client::SteamClient;
 use crate::services::steam::types::FeedItem;
 
 const INSTRUCTIONS: &str = "\
-Read-only SQL access to hourly parquet snapshots of the Deadlock API database (https://deadlock-api.com).
+Read-only SQL access to hourly Vortex snapshots of the Deadlock API database (https://deadlock-api.com).
 
 - Database `deadlock`, schema `main`; unqualified table names resolve there.
 - Engine: DuckDB (DuckDB SQL dialect). The database is attached read-only: CREATE, INSERT, UPDATE, DELETE, DROP, SET and extension loading fail.
 - Results are capped at 1,024 rows and 50 KB per query; queries time out after 45 seconds.
-- Meant for coding agents and short scripts, not for polling or bulk export: `execute_query` is limited to 30 calls per minute, 300 per hour and 400 per day per client. For recurring or bulk access download the parquet dumps directly (https://deadlock-api.com/data-dumps) or use the REST API (https://api.deadlock-api.com/docs).
+- Meant for coding agents and short scripts, not for polling or bulk export: `execute_query` is limited to 30 calls per minute, 300 per hour and 400 per day per client. For recurring or bulk access download the Vortex dumps directly (https://deadlock-api.com/data-dumps) or use the REST API (https://api.deadlock-api.com/docs).
 - Column comments carry the original ClickHouse type and, for many columns, what the values mean and their pitfalls; check them with `list_columns` before relying on a column. Table comments say how the table is exported.
 - Only read queries run: SELECT, WITH, FROM, DESCRIBE, SHOW, SUMMARIZE.
-- `match_player` holds hundreds of gigabytes in parquet files split by `match_id` range. Filters on `match_id` or `start_time` skip whole files and are fast; a filter on `account_id` alone has to scan everything and is slow, so combine it with a `start_time` range. Select only needed columns and use LIMIT.
-- Only `match_id` and `start_time` skip files. Filters on other columns (`match_mode`, `game_mode`, `hero_id`, ...) still read every file, so always add a `start_time` range (e.g. the last 7 days) to queries over `match_player` or `match_player_latest`, even for a plain `min`/`max`.
+- `match_player` holds hundreds of gigabytes in Vortex files. Filters on `match_id` or `start_time` are fast because the Vortex reader skips data by its zone maps; a filter on `account_id` alone has to scan everything and is slow, so combine it with a `start_time` range. Select only needed columns and use LIMIT.
+- Always add a `start_time` range (e.g. the last 7 days) to queries over `match_player` or `match_player_latest`, also when they filter on other columns (`match_mode`, `game_mode`, `hero_id`, ...) and even for a plain `min`/`max`.
 - `match_player` is exported incrementally, so up to ~2% of rows can appear twice with different `created_at`. `match_player_latest` keeps only the newest row per (`match_id`, `account_id`), which costs extra work; prefer it when counts matter, and `match_player` for ranges and rough aggregates.
 - Nested ClickHouse columns are flattened into parallel arrays with a dot in their name (`items.item_id`, `items.game_time_s`, `stats.*`, ...). Quote the name, as in `\"items.item_id\"`, or DuckDB reads `items` as a table. Arrays of one group unnested in the same SELECT stay aligned: `SELECT unnest(\"items.item_id\"), unnest(\"items.game_time_s\") FROM match_player ...`.
 - Schema exploration: `SHOW TABLES`, `DESCRIBE match_player`, `SUMMARIZE match_salts`, `duckdb_columns()`.
@@ -229,7 +229,7 @@ impl McpServer {
                 format!(
                     "Rate limit exceeded: {} queries per {} seconds. Next query allowed in {} \
                      seconds. This server is meant for coding agents running a few queries, not \
-                     for polling or bulk export; for that, download the parquet dumps \
+                     for polling or bulk export; for that, download the Vortex dumps \
                      (https://deadlock-api.com/data-dumps) or use the REST API \
                      (https://api.deadlock-api.com/docs).",
                     status.quota.limit,
@@ -244,7 +244,7 @@ impl McpServer {
 
     #[tool(
         title = "Execute Query",
-        description = "Execute a read-only SQL query on the Deadlock database (hourly parquet snapshots of the ClickHouse tables). Unqualified table names resolve to the `deadlock` database and `main` schema automatically. Results are limited to 1,024 rows and 50 KB."
+        description = "Execute a read-only SQL query on the Deadlock database (hourly Vortex snapshots of the ClickHouse tables). Unqualified table names resolve to the `deadlock` database and `main` schema automatically. Results are limited to 1,024 rows and 50 KB."
     )]
     async fn execute_query(
         &self,

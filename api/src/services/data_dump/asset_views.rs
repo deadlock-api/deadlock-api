@@ -288,20 +288,18 @@ mod tests {
     fn every_view_reads_its_endpoint() {
         let dir = std::env::temp_dir().join(format!("asset-views-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let catalog = dir.join("c.ducklake");
+        let catalog = dir.join("c.duckdb");
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(&format!(
-            "INSTALL ducklake; INSTALL httpfs; LOAD ducklake; LOAD httpfs;
-             ATTACH 'ducklake:{}' AS lake (DATA_PATH '{}/data/');",
-            catalog.display(),
-            dir.display()
+            "INSTALL httpfs; LOAD httpfs; ATTACH '{}' AS lake;",
+            catalog.display()
         ))
         .unwrap();
         register(&conn).unwrap();
         conn.execute_batch("DETACH lake;").unwrap();
         // A reader's view of the catalog: attached read-only, the views resolved from it.
         conn.execute_batch(&format!(
-            "ATTACH 'ducklake:{}' AS lake (READ_ONLY);",
+            "ATTACH '{}' AS lake (READ_ONLY);",
             catalog.display()
         ))
         .unwrap();

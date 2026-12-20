@@ -9,7 +9,7 @@ use crate::context::AppState;
 #[derive(OpenApi)]
 #[openapi(tags((name = "SQL", description = "
 **Deprecated.** Direct SQL access will be removed. Query the public data lake instead:
-https://data.deadlock-api.com (DuckDB / DuckLake) or the MCP server at `/v1/mcp`, see https://deadlock-api.com/data-dumps.
+https://data.deadlock-api.com (DuckDB (Vortex)) or the MCP server at `/v1/mcp`, see https://deadlock-api.com/data-dumps.
 ")))]
 struct ApiDoc;
 

@@ -19,32 +19,18 @@ use super::DumpError;
 
 pub(crate) const FORMAT_VERSION: u32 = 1;
 
-/// File format of a lake's data files. One lake (key prefix, manifest) holds one format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// Extension of the data files.
+pub(crate) const DATA_EXTENSION: &str = "vortex";
+/// Extension of the catalog file readers attach.
+pub(crate) const CATALOG_EXTENSION: &str = "duckdb";
+
+/// File format of the lake's data files, written to the manifest as `format`. Manifests of the
+/// retired Parquet lake (`parquet`, or no `format` at all) fail to parse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum LakeFormat {
-    /// Parquet files with a `DuckLake` catalog.
-    #[default]
-    Parquet,
     /// Vortex files with a plain read-only `DuckDB` catalog of views over `read_vortex`.
     Vortex,
-}
-
-impl LakeFormat {
-    pub(crate) const fn extension(self) -> &'static str {
-        match self {
-            Self::Parquet => "parquet",
-            Self::Vortex => "vortex",
-        }
-    }
-
-    /// Extension of the catalog file readers attach.
-    pub(crate) const fn catalog_extension(self) -> &'static str {
-        match self {
-            Self::Parquet => "ducklake",
-            Self::Vortex => "duckdb",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,11 +41,9 @@ pub(crate) struct Manifest {
     pub(crate) generated_at: Option<DateTime<Utc>>,
     /// Base URL every `key` is served under (no trailing slash).
     pub(crate) public_url: String,
-    /// Format of every data file; manifests from before Vortex have none (Parquet).
-    #[serde(default)]
+    /// Format of every data file.
     pub(crate) format: LakeFormat,
-    /// Key of the current catalog (`DuckLake` for Parquet, `DuckDB` for Vortex), if one has been
-    /// built.
+    /// Key of the current `DuckDB` catalog, if one has been built.
     pub(crate) catalog: Option<String>,
     /// `DuckDB` version the catalog was written with; readers need at least this version.
     pub(crate) duckdb_version: Option<String>,
@@ -72,13 +56,13 @@ pub(crate) struct Manifest {
 }
 
 impl Manifest {
-    pub(crate) fn empty(public_url: &str, format: LakeFormat) -> Self {
+    pub(crate) fn empty(public_url: &str) -> Self {
         Self {
             format_version: FORMAT_VERSION,
             version: 0,
             generated_at: None,
             public_url: public_url.trim_end_matches('/').to_owned(),
-            format,
+            format: LakeFormat::Vortex,
             catalog: None,
             duckdb_version: None,
             last_fold_at: None,
@@ -170,7 +154,7 @@ pub(crate) struct TableState {
     pub(crate) watermark_hi: Option<i64>,
     #[serde(default)]
     pub(crate) files: Vec<FileEntry>,
-    /// A small Parquet file of the table's first rows (Vortex lakes only), for readers without
+    /// A small Parquet file of the table's first rows, for readers without
     /// a Vortex reader such as the website's `DuckDB`-Wasm preview.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sample: Option<Sample>,
@@ -371,7 +355,6 @@ pub(crate) async fn load(
     store: &Arc<dyn ObjectStore>,
     key: &str,
     public_url: &str,
-    format: LakeFormat,
 ) -> Result<LoadedManifest, DumpError> {
     match store.get(&Path::from(key)).await {
         Ok(result) => {
@@ -381,16 +364,10 @@ pub(crate) async fn load(
             if manifest.format_version != FORMAT_VERSION {
                 return Err(DumpError::ManifestFormat(manifest.format_version));
             }
-            if manifest.format != format {
-                return Err(DumpError::LakeFormat {
-                    key: key.to_owned(),
-                    found: manifest.format,
-                });
-            }
             Ok(LoadedManifest { manifest, e_tag })
         }
         Err(object_store::Error::NotFound { .. }) => Ok(LoadedManifest {
-            manifest: Manifest::empty(public_url, format),
+            manifest: Manifest::empty(public_url),
             e_tag: None,
         }),
         Err(e) => Err(e.into()),
@@ -441,7 +418,7 @@ mod tests {
 
     #[test]
     fn manifest_round_trips_through_json() {
-        let mut manifest = Manifest::empty("https://data.example.com/", LakeFormat::Vortex);
+        let mut manifest = Manifest::empty("https://data.example.com/");
         let mut table = TableState::new(
             PolicyKind::Incremental,
             vec![Column {
@@ -451,7 +428,7 @@ mod tests {
             }],
         );
         table.files.push(FileEntry {
-            key: "v1/tables/match_player/g1/delta/a.parquet".to_owned(),
+            key: "v2/tables/match_player/g1/delta/a.vortex".to_owned(),
             kind: FileKind::Delta,
             generation: 1,
             partition: None,
@@ -468,7 +445,7 @@ mod tests {
             columns: Some(1),
         });
         table.files.push(FileEntry {
-            key: "v1/tables/match_player/g1/base/part-5/b.parquet".to_owned(),
+            key: "v2/tables/match_player/g1/base/part-5/b.vortex".to_owned(),
             kind: FileKind::Base,
             generation: 1,
             partition: Some(5),
@@ -505,12 +482,13 @@ mod tests {
         let back: Manifest = serde_json::from_str(&json).unwrap();
         assert_eq!(back.public_url, "https://data.example.com");
         assert_eq!(back.format, LakeFormat::Vortex);
+        assert!(json.contains(r#""format":"vortex""#), "{json}");
         assert_eq!(back.tables["match_player"].files[0].columns, Some(1));
         assert_eq!(
             manifest.referenced_keys().collect::<Vec<_>>(),
             [
-                "v1/tables/match_player/g1/delta/a.parquet",
-                "v1/tables/match_player/g1/base/part-5/b.parquet",
+                "v2/tables/match_player/g1/delta/a.vortex",
+                "v2/tables/match_player/g1/base/part-5/b.vortex",
                 "v2/tables/match_player/sample/c.parquet",
             ]
         );
@@ -526,18 +504,22 @@ mod tests {
         assert_eq!(base.min_match_id, Some(5_000_001));
         assert_eq!(base.max_start_time, Some(200));
         assert_eq!(
-            manifest.url("v1/x.parquet"),
-            "https://data.example.com/v1/x.parquet"
+            manifest.url("v2/x.vortex"),
+            "https://data.example.com/v2/x.vortex"
         );
     }
 
     #[test]
-    fn manifests_without_a_format_are_parquet() {
-        let json = r#"{"format_version":1,"version":3,"generated_at":null,"public_url":"https://x",
-            "catalog":null,"duckdb_version":null,"last_fold_at":null,"tables":{}}"#;
-        let manifest: Manifest = serde_json::from_str(json).unwrap();
-        assert_eq!(manifest.format, LakeFormat::Parquet);
-        assert_eq!(LakeFormat::Vortex.extension(), "vortex");
-        assert_eq!(LakeFormat::Vortex.catalog_extension(), "duckdb");
+    fn parquet_manifests_are_rejected() {
+        let manifest = |format: &str| {
+            format!(
+                r#"{{"format_version":1,"version":3,"generated_at":null,"public_url":"https://x",
+                {format}"catalog":null,"duckdb_version":null,"last_fold_at":null,"tables":{{}}}}"#
+            )
+        };
+        serde_json::from_str::<Manifest>(&manifest("")).unwrap_err();
+        serde_json::from_str::<Manifest>(&manifest(r#""format":"parquet","#)).unwrap_err();
+        let vortex: Manifest = serde_json::from_str(&manifest(r#""format":"vortex","#)).unwrap();
+        assert_eq!(vortex.format, LakeFormat::Vortex);
     }
 }

@@ -1,4 +1,4 @@
-//! The public data lake (the Parquet or Vortex dumps on R2) as a read-only `DuckDB` catalog,
+//! The public data lake (the Vortex dumps on R2) as a read-only `DuckDB` catalog,
 //! refreshed from the dump manifest, for `/v1/sql` and the MCP server.
 
 pub(crate) mod json;
@@ -20,7 +20,9 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use crate::context::McpSnapshotConfig;
-use crate::services::data_dump::manifest::{LakeFormat, Manifest, PolicyKind, TableStatus};
+use crate::services::data_dump::manifest::{
+    CATALOG_EXTENSION, DATA_EXTENSION, Manifest, PolicyKind, TableStatus,
+};
 
 pub(crate) const DATABASE: &str = "deadlock";
 pub(crate) const SCHEMA: &str = "main";
@@ -36,7 +38,7 @@ const QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
 const REFRESH_INTERVAL: Duration = Duration::from_secs(300);
 const MAX_CONCURRENT_QUERIES: usize = 16;
 const MEMORY_LIMIT: &str = "6GB";
-/// Remote parquet scans wait on R2, not the CPU: more threads mean more requests in flight.
+/// Remote Vortex scans wait on R2, not the CPU: more threads mean more requests in flight.
 const THREADS: i64 = 16;
 const MAX_TEMP_DIRECTORY_SIZE: &str = "8GB";
 const PROBE_SQL: &str =
@@ -73,7 +75,7 @@ pub enum CatalogError {
     Join(#[from] tokio::task::JoinError),
     #[error("The data lake manifest lists no ready table")]
     Empty,
-    #[error("The data lake manifest has no DuckLake catalog")]
+    #[error("The data lake manifest has no catalog")]
     NoCatalog,
     #[error("Catalog mismatch: built {built:?}, expected {expected:?}")]
     Mismatch {
@@ -118,8 +120,7 @@ pub(crate) struct TableInfo {
     pub(crate) columns: Vec<ColumnInfo>,
 }
 
-/// A read-only `DuckDB` database of views over one version of the data lake's `DuckLake`
-/// catalog.
+/// A read-only `DuckDB` database of views over one version of the data lake's catalog.
 pub(crate) struct Snapshot {
     /// `Connection` is `!Sync`; queries clone their own connection under the lock.
     conn: Mutex<Connection>,
@@ -150,12 +151,10 @@ pub(crate) struct QueryOutput {
 
 /// `DuckDB` views over the public data lake, rebuilt whenever its manifest changes.
 ///
-/// Each rebuild downloads the lake's catalog (`DuckLake` for the Parquet lake, a plain
-/// `DuckDB` file of `read_vortex` views for the Vortex lake), attaches it as `lake` and writes
-/// a fresh database file of annotated views over its tables, then reopens that read-only, so
-/// user queries cannot create or modify anything. `DuckLake`'s per-file column statistics let
-/// `DuckDB` skip every parquet file a `match_id` or `start_time` filter excludes; the Vortex
-/// reader skips data inside each file by its zone maps instead.
+/// Each rebuild downloads the lake's catalog (a plain `DuckDB` file of `read_vortex` views),
+/// attaches it as `lake` and writes a fresh database file of annotated views over its tables,
+/// then reopens that read-only, so user queries cannot create or modify anything. The Vortex
+/// reader skips data inside each file by its zone maps.
 pub(crate) struct SnapshotCatalog {
     http: reqwest::Client,
     manifest_url: String,
@@ -257,7 +256,7 @@ impl SnapshotCatalog {
         Err(error)
     }
 
-    /// Runs a query that reads a remote `match_player` parquet file, as most user queries do.
+    /// Runs a query that reads a remote `match_player` Vortex file, as most user queries do.
     async fn probe(&self) -> Result<(), QueryError> {
         let output = self
             .query(PROBE_SQL.to_owned(), 1, CancellationToken::new())
@@ -335,9 +334,8 @@ impl SnapshotCatalog {
                 };
                 let table = TableMeta {
                     comment: format!(
-                        "ClickHouse table default.{name}, {export}; {} {} file(s), manifest v{}",
+                        "ClickHouse table default.{name}, {export}; {} {DATA_EXTENSION} file(s), manifest v{}",
                         files.len(),
-                        manifest.format.extension(),
                         manifest.version
                     ),
                     column_types: t
@@ -370,8 +368,7 @@ impl SnapshotCatalog {
             path: dir.join(format!("{DATABASE}.duckdb")),
             lake_path: dir
                 .join("lake")
-                .join(format!("catalog.{}", manifest.format.catalog_extension())),
-            format: manifest.format,
+                .join(format!("catalog.{CATALOG_EXTENSION}")),
             work_dir: self.work_dir.clone(),
             data_url: format!("{}/", manifest.public_url.trim_end_matches('/')),
         };
@@ -406,8 +403,6 @@ struct Database {
     path: PathBuf,
     /// The downloaded catalog, attached as `lake` on every open.
     lake_path: PathBuf,
-    /// Format of the lake: which extension reads it and how its catalog is attached.
-    format: LakeFormat,
     work_dir: PathBuf,
     data_url: String,
 }
@@ -432,31 +427,26 @@ impl Database {
             .with("secret_directory", self.dir("secrets"))?
             .with("max_temp_directory_size", MAX_TEMP_DIRECTORY_SIZE)?;
         let conn = Connection::open_with_flags(&self.path, config)?;
-        // `read_vortex` comes from the vortex extension; a Vortex catalog is a plain database.
-        let (reader, attach) = match self.format {
-            LakeFormat::Parquet => (
-                "ducklake",
-                format!("ducklake:{}", self.lake_path.to_string_lossy()),
-            ),
-            LakeFormat::Vortex => ("vortex", self.lake_path.to_string_lossy().into_owned()),
-        };
+        // `read_vortex` comes from the vortex extension; the catalog is a plain database.
         if !read_only {
-            conn.execute_batch(&format!("INSTALL httpfs; INSTALL icu; INSTALL {reader};"))?;
+            conn.execute_batch("INSTALL httpfs; INSTALL icu; INSTALL vortex;")?;
         }
-        // Unlike the extension settings, the HTTP and parquet ones are per connection: without
-        // GLOBAL they would miss the `try_clone()`d connections that queries run on.
-        conn.execute_batch(&format!(
+        // Unlike the extension settings, the HTTP ones are per connection: without GLOBAL they
+        // would miss the `try_clone()`d connections that queries run on.
+        conn.execute_batch(
             "LOAD httpfs;
              LOAD icu;
-             LOAD {reader};
+             LOAD vortex;
              SET autoinstall_known_extensions = false;
              SET autoload_known_extensions = false;
              SET GLOBAL http_retries = 5;
              SET GLOBAL http_retry_wait_ms = 500;
-             SET GLOBAL http_retry_backoff = 2;
-             SET GLOBAL parquet_metadata_cache = true;"
+             SET GLOBAL http_retry_backoff = 2;",
+        )?;
+        conn.execute_batch(&format!(
+            "ATTACH {} AS lake (READ_ONLY);",
+            sql_str(&self.lake_path.to_string_lossy())
         ))?;
-        conn.execute_batch(&format!("ATTACH {} AS lake (READ_ONLY);", sql_str(&attach)))?;
         if read_only {
             let lake_dir = self
                 .lake_path
@@ -493,7 +483,7 @@ fn sql_ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
-/// Writes a database of views over the tables and views of the attached `DuckLake` catalog,
+/// Writes a database of views over the tables and views of the attached catalog,
 /// annotated with the manifest's table and column comments, and returns the catalog metadata
 /// `list_tables`/`list_columns` serve.
 fn build_database(
@@ -730,8 +720,9 @@ mod tests {
 
     use super::*;
 
-    /// A database whose `DuckLake` catalog holds table `t` (data under `data/`) and view
-    /// `t_latest`, the way the data dump publishes them.
+    /// A database whose plain `DuckDB` catalog holds table `t` and view `t_latest`, the way the
+    /// data dump publishes them (with a table in place of the `read_vortex` view, so building it
+    /// needs no Vortex file).
     fn test_database() -> (Database, PathBuf) {
         let work_dir =
             std::env::temp_dir().join(format!("deadlock-mcp-test-{}", uuid::Uuid::new_v4()));
@@ -739,20 +730,17 @@ mod tests {
         std::fs::create_dir_all(work_dir.join("lake")).unwrap();
         let db = Database {
             path: work_dir.join("deadlock.duckdb"),
-            lake_path: work_dir.join("lake").join("catalog.ducklake"),
-            format: LakeFormat::Parquet,
+            lake_path: work_dir.join("lake").join("catalog.duckdb"),
             work_dir: work_dir.clone(),
             data_url: format!("{}/", data_dir.to_string_lossy()),
         };
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(&format!(
-            "INSTALL ducklake; LOAD ducklake;
-             ATTACH {} AS l (DATA_PATH {});
-             CREATE TABLE l.t AS SELECT 1 AS match_id, 2 AS account_id;
-             CREATE VIEW l.t_latest AS SELECT * FROM l.t;
-             DETACH l;",
-            sql_str(&format!("ducklake:{}", db.lake_path.to_string_lossy())),
-            sql_str(&db.data_url),
+            "ATTACH {} AS lake;
+             CREATE TABLE lake.t AS SELECT 1 AS match_id, 2 AS account_id;
+             CREATE VIEW lake.t_latest AS SELECT * FROM lake.t;
+             DETACH lake;",
+            sql_str(&db.lake_path.to_string_lossy()),
         ))
         .unwrap();
         (db, work_dir)
@@ -866,7 +854,6 @@ mod tests {
         let db = Database {
             path: work_dir.join("deadlock.duckdb"),
             lake_path: work_dir.join("lake").join("catalog.duckdb"),
-            format: LakeFormat::Vortex,
             work_dir: work_dir.clone(),
             data_url: format!("{}/", data_dir.to_string_lossy()),
         };
@@ -875,11 +862,11 @@ mod tests {
         conn.execute_batch(&format!(
             "INSTALL vortex; LOAD vortex;
              COPY (SELECT 1::UBIGINT AS match_id, 2::UINTEGER AS account_id) TO {file} (FORMAT vortex);
-             ATTACH {} AS l;
-             CREATE VIEW l.t AS SELECT * FROM read_vortex([{file}]);
-             CREATE VIEW l.t_latest AS SELECT * FROM l.t;
-             CREATE TABLE l.files AS SELECT {file} AS url;
-             DETACH l;",
+             ATTACH {} AS lake;
+             CREATE VIEW lake.t AS SELECT * FROM read_vortex([{file}]);
+             CREATE VIEW lake.t_latest AS SELECT * FROM lake.t;
+             CREATE TABLE lake.files AS SELECT {file} AS url;
+             DETACH lake;",
             sql_str(&db.lake_path.to_string_lossy()),
         ))
         .unwrap();
@@ -910,7 +897,6 @@ mod tests {
             ("http_retries", "5"),
             ("http_retry_wait_ms", "500"),
             ("http_retry_backoff", "2.0"),
-            ("parquet_metadata_cache", "true"),
         ] {
             let actual: String = conn
                 .query_row(

@@ -96,11 +96,10 @@ mod tests {
     use chrono::Utc;
 
     use super::*;
-    use crate::services::data_dump::manifest::LakeFormat;
 
     #[test]
     fn only_a_checkpoint_of_the_published_manifest_continues() {
-        let mut published = Manifest::empty("https://data.example.com", LakeFormat::Parquet);
+        let mut published = Manifest::empty("https://data.example.com");
         published.version = 7;
         published.generated_at = Some(Utc::now());
 

@@ -92,7 +92,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "web
 ab_glyph = "0.2.33"
 rmcp = { version = "3.15.0", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
 schemars = "1.2.3"
-duckdb = { version = "1.20001.0", features = ["bundled", "parquet", "json"] }
+duckdb = { version = "1.20001.0", features = ["bundled", "json"] }
 # DuckDB pins arrow 60; enables the JSON writer on that version for MCP result formatting.
 arrow_duckdb = { package = "arrow", version = "60", default-features = false, features = ["chrono-tz", "json"] }
 toon-format = { version = "0.7", default-features = false }

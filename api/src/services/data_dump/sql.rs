@@ -1,11 +1,11 @@
 //! `ClickHouse` statements the dump runs. Every export is an `INSERT INTO FUNCTION s3(...)`, so
-//! `ClickHouse` encodes the Parquet or Vortex file and uploads it itself; nothing streams
-//! through the API.
+//! `ClickHouse` encodes the Vortex (or sample Parquet) file and uploads it itself; nothing
+//! streams through the API.
 
 use std::collections::BTreeMap;
 
 use super::compaction::Chunk;
-use super::manifest::{Column, LakeFormat};
+use super::manifest::Column;
 
 pub(crate) const LOG_COMMENT: &str = "data_dump";
 
@@ -15,24 +15,10 @@ const S3_SETTINGS: &str = "s3_truncate_on_insert = 1, \
     s3_min_upload_part_size = 67108864, \
     s3_upload_part_size_multiply_parts_count_threshold = 100000";
 
-/// Readers fetch every column chunk of every row group with its own ranged GET, each one an R2
-/// Class B operation. `match_player` rows are wide, so the default 512 MiB (uncompressed) row
-/// group held only ~66k rows; 2 GiB cuts those GETs ~4x. Writer memory grows with the row group
-/// (~8 GB per export at 4 threads, ~11 GB at 12), so 4 GiB would not fit `dump_user`'s 16 GiB.
-///
-/// 8 MiB pages give zstd more context (−1.2%), and 5 bits per bloom filter value (~10% false
-/// positives instead of ~1%) still prunes `account_id` lookups (−1.9%); writer memory +2%.
-/// zstd 3 instead of 9: files +3.3%, export CPU −32% (370 MB base file, `clickhouse local`
-/// 26.11 at 4 threads, 2026-11-25: 14.5 → 9.8 CPU-s; level 5 was 11.4 at +1.6%). Higher
-/// levels shrink files only 1–3% more at 4–7x the writer CPU.
-const PARQUET_SETTINGS: &str = "output_format_parquet_compression_method = 'zstd', \
-    output_format_compression_level = 3, \
-    output_format_parquet_data_page_size = 8388608, \
-    output_format_parquet_write_page_index = 1, \
-    output_format_parquet_write_bloom_filter = 1, \
-    output_format_parquet_bloom_filter_bits_per_value = 5, \
-    output_format_parquet_string_as_string = 1, \
-    output_format_parquet_row_group_size_bytes = 2147483648";
+/// The sample files are 100 rows for the website's `DuckDB`-Wasm preview: strings as strings,
+/// not binary.
+const SAMPLE_SETTINGS: &str = "output_format_parquet_compression_method = 'zstd', \
+    output_format_parquet_string_as_string = 1";
 
 /// The compact preset adds Zstd for strings and Pco for numbers to Vortex's default encodings.
 /// On a 262k-row `match_player` base file (2026-12-06, vortex 0.95): 369 MB instead of 779 MB
@@ -63,10 +49,16 @@ const VORTEX_DEFAULT_PRESET_COLUMNS: &[(&str, &[&str])] = &[(
     ],
 )];
 
+/// Format of an uploaded file: the lake's data files are Vortex, its sample files Parquet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileFormat {
+    Vortex,
+    Parquet,
+}
+
 /// Where and how a table's files are written.
 pub(crate) struct Sink<'a> {
     pub(crate) named_collection: &'a str,
-    pub(crate) format: LakeFormat,
     /// The `SELECT` list of the export (see [`projection`]).
     pub(crate) projection: String,
     /// The writer settings of the export (see [`writer_settings`]).
@@ -74,22 +66,16 @@ pub(crate) struct Sink<'a> {
 }
 
 impl<'a> Sink<'a> {
-    pub(crate) fn new(
-        named_collection: &'a str,
-        format: LakeFormat,
-        table: &str,
-        columns: &[Column],
-    ) -> Self {
+    pub(crate) fn new(named_collection: &'a str, table: &str, columns: &[Column]) -> Self {
         Self {
             named_collection,
-            format,
-            projection: projection(format, columns),
-            settings: writer_settings(format, table, columns),
+            projection: projection(columns),
+            settings: writer_settings(table, columns),
         }
     }
 
     fn target(&self, key: &str) -> String {
-        target(self.named_collection, self.format, key)
+        target(self.named_collection, FileFormat::Vortex, key)
     }
 
     fn settings(&self) -> String {
@@ -97,11 +83,8 @@ impl<'a> Sink<'a> {
     }
 }
 
-/// The format settings that export `table` (with `columns`) in `format`.
-fn writer_settings(format: LakeFormat, table: &str, columns: &[Column]) -> String {
-    if format == LakeFormat::Parquet {
-        return PARQUET_SETTINGS.to_owned();
-    }
+/// The Vortex writer settings that export `table` (with `columns`).
+fn writer_settings(table: &str, columns: &[Column]) -> String {
     let overrides: Vec<String> = VORTEX_DEFAULT_PRESET_COLUMNS
         .iter()
         .filter(|(t, _)| *t == table)
@@ -119,7 +102,7 @@ fn writer_settings(format: LakeFormat, table: &str, columns: &[Column]) -> Strin
     }
 }
 
-/// Whether the server has the Vortex writer settings the Vortex lake is written with
+/// Whether the server has the Vortex writer settings the lake is written with
 /// (`ClickHouse` 26.12+).
 pub(crate) const fn supports_vortex_writer() -> &'static str {
     "SELECT toInt64(count() = 3) FROM system.settings WHERE name IN \
@@ -127,13 +110,9 @@ pub(crate) const fn supports_vortex_writer() -> &'static str {
      'output_format_vortex_parallel_encoding')"
 }
 
-/// The `SELECT` list that exports a table with `columns`: `*`, and for Vortex every column
-/// whose type the Vortex readers cannot take as it is cast to one they can (see
-/// [`vortex_type`]).
-pub(crate) fn projection(format: LakeFormat, columns: &[Column]) -> String {
-    if format == LakeFormat::Parquet {
-        return "*".to_owned();
-    }
+/// The `SELECT` list that exports a table with `columns`: `*`, with every column whose type
+/// the Vortex readers cannot take cast to one they can (see [`vortex_type`]).
+pub(crate) fn projection(columns: &[Column]) -> String {
     let casts: Vec<String> = columns
         .iter()
         .filter_map(|c| {
@@ -253,10 +232,10 @@ fn view(table: &str) -> String {
     format!("dump.`{table}`")
 }
 
-fn target(named_collection: &str, format: LakeFormat, key: &str) -> String {
+fn target(named_collection: &str, format: FileFormat, key: &str) -> String {
     match format {
-        LakeFormat::Parquet => format!("s3({named_collection}, filename = {})", quote(key)),
-        LakeFormat::Vortex => format!(
+        FileFormat::Parquet => format!("s3({named_collection}, filename = {})", quote(key)),
+        FileFormat::Vortex => format!(
             "s3({named_collection}, filename = {}, format = 'Vortex')",
             quote(key)
         ),
@@ -322,8 +301,8 @@ pub(crate) fn snapshot_export(
 /// The first `rows` rows of a table as a small Parquet file (see `TableState::sample`).
 pub(crate) fn sample_export(named_collection: &str, table: &str, key: &str, rows: u64) -> String {
     format!(
-        "INSERT INTO FUNCTION {} SELECT * FROM {} LIMIT {rows} SETTINGS {S3_SETTINGS}, {PARQUET_SETTINGS}",
-        target(named_collection, LakeFormat::Parquet, key),
+        "INSERT INTO FUNCTION {} SELECT * FROM {} LIMIT {rows} SETTINGS {S3_SETTINGS}, {SAMPLE_SETTINGS}",
+        target(named_collection, FileFormat::Parquet, key),
         view(table)
     )
 }
@@ -500,7 +479,7 @@ pub(crate) fn residual_bounds(table: &str, r: &Residual<'_>, parts: usize) -> St
 }
 
 /// Row count of an uploaded file, served from the file's metadata.
-pub(crate) fn file_rows(named_collection: &str, format: LakeFormat, key: &str) -> String {
+pub(crate) fn file_rows(named_collection: &str, format: FileFormat, key: &str) -> String {
     format!(
         "SELECT toInt64(count()) FROM {}",
         target(named_collection, format, key)
@@ -509,25 +488,24 @@ pub(crate) fn file_rows(named_collection: &str, format: LakeFormat, key: &str) -
 
 /// `match_id` / `start_time` (unix seconds) bounds of an uploaded file; reads only those
 /// two columns.
-pub(crate) fn file_bounds(named_collection: &str, format: LakeFormat, key: &str) -> String {
+pub(crate) fn file_bounds(named_collection: &str, key: &str) -> String {
     format!(
         "SELECT toUInt64(min(match_id)) AS min_match_id, toUInt64(max(match_id)) AS max_match_id, \
          toInt64(toUnixTimestamp(min(start_time))) AS min_start_time, \
          toInt64(toUnixTimestamp(max(start_time))) AS max_start_time FROM {}",
-        target(named_collection, format, key)
+        target(named_collection, FileFormat::Vortex, key)
     )
 }
 
 /// Rows per partition inside an uploaded file (only the partition column is read).
 pub(crate) fn file_partition_counts(
     named_collection: &str,
-    format: LakeFormat,
     key: &str,
     partition_expr: &str,
 ) -> String {
     format!(
         "SELECT toUInt64({partition_expr}) AS p, count() AS rows FROM {} GROUP BY p ORDER BY p",
-        target(named_collection, format, key)
+        target(named_collection, FileFormat::Vortex, key)
     )
 }
 
@@ -543,8 +521,8 @@ pub(crate) fn table_partition_counts(table: &str, partition_expr: &str) -> Strin
 mod tests {
     use super::*;
 
-    fn parquet() -> Sink<'static> {
-        Sink::new("r2_dump", LakeFormat::Parquet, "t", &[])
+    fn sink() -> Sink<'static> {
+        Sink::new("r2_dump", "t", &[])
     }
 
     fn column(name: &str, ch_type: &str) -> Column {
@@ -558,9 +536,9 @@ mod tests {
     #[test]
     fn residual_uses_per_partition_cutoffs() {
         let sql = residual_export(
-            &parquet(),
+            &sink(),
             "match_player",
-            "v1/x.parquet",
+            "v2/x.vortex",
             &Residual {
                 partition_expr: "intDiv(match_id, 1000000)",
                 watermark: "created_at",
@@ -573,7 +551,9 @@ mod tests {
             "transform(toUInt64(intDiv(match_id, 1000000)), [5, 7], [150, 120], toInt64(100))"
         ));
         assert!(sql.contains("created_at > toDateTime(100) AND created_at <= toDateTime(200)"));
-        assert!(sql.starts_with("INSERT INTO FUNCTION s3(r2_dump, filename = 'v1/x.parquet')"));
+        assert!(sql.starts_with(
+            "INSERT INTO FUNCTION s3(r2_dump, filename = 'v2/x.vortex', format = 'Vortex')"
+        ));
         let bounds = residual_bounds(
             "match_player",
             &Residual {
@@ -599,7 +579,7 @@ mod tests {
             chunk_column: "match_id",
             chunk: Chunk::default(),
         };
-        let sql = base_export(&parquet(), "match_player", "k", &range, "created_at", 9);
+        let sql = base_export(&sink(), "match_player", "k", &range, "created_at", 9);
         assert!(sql.contains(
             "WHERE intDiv(match_id, 1000000) = 7 AND created_at <= toDateTime(9) SETTINGS final = 1"
         ));
@@ -610,7 +590,7 @@ mod tests {
             },
             ..range
         };
-        let sql = base_export(&parquet(), "match_player", "k", &range, "created_at", 9);
+        let sql = base_export(&sink(), "match_player", "k", &range, "created_at", 9);
         assert!(sql.contains(
             "WHERE intDiv(match_id, 1000000) = 7 AND match_id >= 7250000 AND match_id < 7500000 AND"
         ));
@@ -624,12 +604,12 @@ mod tests {
 
     #[test]
     fn snapshots_split_on_their_chunk_column() {
-        let whole = snapshot_export(&parquet(), "steam_profiles", "k", None);
+        let whole = snapshot_export(&sink(), "steam_profiles", "k", None);
         assert!(whole.contains("SELECT * FROM dump.`steam_profiles` SETTINGS final = 1,"));
         assert_eq!(
             whole,
             snapshot_export(
-                &parquet(),
+                &sink(),
                 "steam_profiles",
                 "k",
                 Some(("account_id", Chunk::default()))
@@ -639,12 +619,7 @@ mod tests {
             from: Some(10),
             to: Some(20),
         };
-        let part = snapshot_export(
-            &parquet(),
-            "steam_profiles",
-            "k",
-            Some(("account_id", chunk)),
-        );
+        let part = snapshot_export(&sink(), "steam_profiles", "k", Some(("account_id", chunk)));
         assert!(part.contains(
             "FROM dump.`steam_profiles` WHERE account_id >= 10 AND account_id < 20 SETTINGS final = 1,"
         ));
@@ -699,14 +674,13 @@ mod tests {
             column("team", "Enum8('Team0' = 0, 'Team1' = 1)"),
             column("account_id", "UInt32"),
         ];
-        assert_eq!(projection(LakeFormat::Parquet, &columns), "*");
         assert_eq!(
-            projection(LakeFormat::Vortex, &columns),
+            projection(&columns),
             "* REPLACE (CAST(`start_time` AS DateTime64(6, 'UTC')) AS `start_time`, \
              CAST(`team` AS String) AS `team`)"
         );
-        assert_eq!(projection(LakeFormat::Vortex, &columns[..1]), "*");
-        let sink = Sink::new("r2_dump", LakeFormat::Vortex, "match_player", &columns);
+        assert_eq!(projection(&columns[..1]), "*");
+        let sink = Sink::new("r2_dump", "match_player", &columns);
         let sql = delta_export(&sink, "match_player", "v2/x.vortex", "created_at", 1, 2);
         assert!(
             sql.starts_with(
@@ -725,7 +699,7 @@ mod tests {
             sql.contains("output_format_vortex_compression_by_column = {'account_id': 'default'}"),
             "{sql}"
         );
-        let other = Sink::new("r2_dump", LakeFormat::Vortex, "steam_profiles", &columns);
+        let other = Sink::new("r2_dump", "steam_profiles", &columns);
         assert!(
             !other.settings().contains("by_column"),
             "{}",
@@ -733,7 +707,7 @@ mod tests {
         );
         assert!(!sql.contains("parquet"), "{sql}");
         assert!(
-            file_rows("r2_dump", LakeFormat::Vortex, "v2/x.vortex")
+            file_rows("r2_dump", FileFormat::Vortex, "v2/x.vortex")
                 .ends_with("FROM s3(r2_dump, filename = 'v2/x.vortex', format = 'Vortex')")
         );
         let sample = sample_export("r2_dump", "match_player", "v2/s.parquet", 100);
@@ -742,7 +716,11 @@ mod tests {
             "{sample}"
         );
         assert!(
-            sample.contains("output_format_parquet_compression_method"),
+            sample.starts_with("INSERT INTO FUNCTION s3(r2_dump, filename = 'v2/s.parquet')"),
+            "{sample}"
+        );
+        assert!(
+            sample.contains("output_format_parquet_string_as_string = 1"),
             "{sample}"
         );
     }
