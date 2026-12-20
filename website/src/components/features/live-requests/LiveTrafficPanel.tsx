@@ -21,7 +21,7 @@ const EDGE_SLICE: Record<EdgeKind, { label: string; color: string }> = {
   website: { label: "Website", color: LIVE_MAP_COLOR.website },
   assets: { label: "Assets (images, sounds)", color: LIVE_MAP_COLOR.assets },
   other: { label: "Other subdomains", color: LIVE_MAP_COLOR.other },
-  lake: { label: "Data lake (Parquet)", color: LIVE_MAP_COLOR.lake },
+  lake: { label: "Data lake (Vortex)", color: LIVE_MAP_COLOR.lake },
 };
 
 function answeredBy(serverPerSecond: number, edge: EdgeMinute): LiveRingSlice[] {

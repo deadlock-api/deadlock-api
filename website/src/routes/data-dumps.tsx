@@ -8,19 +8,11 @@ import {
   type ColumnInfo,
   type LakeTable,
   type LakeView,
-  lakeFormat,
   lakeTables,
   lakeViews,
 } from "~/components/features/data-dumps/types";
 import { UsageInstructions } from "~/components/features/data-dumps/UsageInstructions";
-import {
-  CATALOG_URL,
-  DEFAULT_LAKE_FORMAT,
-  LAKES,
-  MANIFEST_URL,
-  formatBytes,
-  formatTimestamp,
-} from "~/components/features/data-dumps/utils";
+import { CATALOG_URL, MANIFEST_URL, formatBytes, formatTimestamp } from "~/components/features/data-dumps/utils";
 import { LakeViewRow } from "~/components/features/data-dumps/ViewRow";
 import { DataExplorer } from "~/components/features/data-explorer/DataExplorer";
 import { CopyableUrl } from "~/components/patterns/code/CopyableCode";
@@ -46,14 +38,14 @@ export const Route = createFileRoute("/data-dumps")({
     seo({
       title: pageTitle("MCP & Data Lake"),
       description:
-        "Query the hourly-updated public data lake through a read-only MCP server, DuckDB, or download the Parquet files for offline analysis and research.",
+        "Query the hourly-updated public data lake through a read-only MCP server, DuckDB, or download the Vortex files for offline analysis and research.",
       path: "/data-dumps",
       jsonLd: datasetJsonLd({
         name: "Deadlock Match Data Lake",
         description:
-          "Hourly-updated public Parquet tables of Deadlock matches, match players, leaderboards and Steam profiles, queryable with DuckDB or a read-only MCP server.",
+          "Hourly-updated public Vortex tables of Deadlock matches, match players, leaderboards and Steam profiles, queryable with DuckDB or a read-only MCP server.",
         path: "/data-dumps",
-        keywords: ["Deadlock", "match data", "Parquet", "DuckDB", "data lake", "leaderboard"],
+        keywords: ["Deadlock", "match data", "Vortex", "DuckDB", "data lake", "leaderboard"],
         variableMeasured: ["match player stats", "leaderboard rank", "hero leaderboard rank", "Steam profile"],
         downloads: [
           { contentUrl: MANIFEST_URL, encodingFormat: "application/json" },
@@ -90,7 +82,6 @@ function DataDumps() {
   );
   const totalBytes = useMemo(() => visibleTables.reduce((sum, t) => sum + t.totalBytes, 0), [visibleTables]);
   const totalFiles = useMemo(() => visibleTables.reduce((sum, t) => sum + t.files.length, 0), [visibleTables]);
-  const format = manifest.data ? lakeFormat(manifest.data) : DEFAULT_LAKE_FORMAT;
 
   return (
     <PageShell density="content" width="wide">
@@ -105,8 +96,8 @@ function DataDumps() {
       />
 
       <Stack gap={3}>
-        <CopyableUrl label="Manifest" value={LAKES[format].manifestUrl} copyLabel="Copy manifest URL" />
-        <UsageInstructions format={format} />
+        <CopyableUrl label="Manifest" value={MANIFEST_URL} copyLabel="Copy manifest URL" />
+        <UsageInstructions />
       </Stack>
 
       <Stack gap={3}>

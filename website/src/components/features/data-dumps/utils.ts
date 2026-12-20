@@ -4,19 +4,10 @@ import { formatUtcDateTime } from "~/lib/format";
 
 export const LAKE_URL = "https://data.deadlock-api.com";
 
-/** The file format of a lake: Parquet with a DuckLake catalog (v1), or Vortex with a plain DuckDB catalog (v2). */
-export type LakeFormat = "parquet" | "vortex";
-
-export const LAKES: Record<LakeFormat, { manifestUrl: string; catalogUrl: string }> = {
-  parquet: { manifestUrl: `${LAKE_URL}/v1/manifest.json`, catalogUrl: `${LAKE_URL}/v1/catalog.ducklake` },
-  vortex: { manifestUrl: `${LAKE_URL}/v2/manifest.json`, catalogUrl: `${LAKE_URL}/v2/catalog.duckdb` },
-};
-
-/** The lake the page describes before its manifest has loaded. Switch to "vortex" once v2 has replaced v1. */
-export const DEFAULT_LAKE_FORMAT: LakeFormat = "parquet";
-
-export const MANIFEST_URL = LAKES[DEFAULT_LAKE_FORMAT].manifestUrl;
-export const CATALOG_URL = LAKES[DEFAULT_LAKE_FORMAT].catalogUrl;
+/** The lake's manifest: every table with its Vortex files, written by the API's data_dump service. */
+export const MANIFEST_URL = `${LAKE_URL}/v2/manifest.json`;
+/** The lake's catalog: a plain read-only DuckDB file of views over the Vortex files. */
+export const CATALOG_URL = `${LAKE_URL}/v2/catalog.duckdb`;
 
 /** A manifest timestamp (UTC, with or without its zone) in UTC: the same text on the server and in the browser. */
 export function formatTimestamp(s: string | null | undefined): string {

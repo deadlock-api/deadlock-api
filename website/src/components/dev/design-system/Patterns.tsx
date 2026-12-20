@@ -266,7 +266,7 @@ export function Patterns() {
             as="div"
             size="lg"
             title="Data Dumps"
-            description="Every match we have ever ingested, as Parquet files you can query in place."
+            description="Every match we have ever ingested, as Vortex files you can query in place."
           />
         </Variants>
       </Specimen>
