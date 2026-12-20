@@ -192,28 +192,84 @@ pub(crate) fn build_vortex(dir: &Path, manifest: &Manifest) -> Result<BuiltCatal
     })
 }
 
+/// The `match_id` and `start_time` range of base files, from the manifest's bounds.
+#[derive(Debug, Clone, Copy)]
+struct Bounds {
+    min_match_id: u64,
+    max_match_id: u64,
+    min_start_time: i64,
+    max_start_time: i64,
+}
+
+impl Bounds {
+    /// The bounds of a base file that has all four; `None` for any other file.
+    fn of(file: &FileEntry) -> Option<Self> {
+        if file.kind != FileKind::Base {
+            return None;
+        }
+        Some(Self {
+            min_match_id: file.min_match_id?,
+            max_match_id: file.max_match_id?,
+            min_start_time: file.min_start_time?,
+            max_start_time: file.max_start_time?,
+        })
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self {
+            min_match_id: self.min_match_id.min(other.min_match_id),
+            max_match_id: self.max_match_id.max(other.max_match_id),
+            min_start_time: self.min_start_time.min(other.min_start_time),
+            max_start_time: self.max_start_time.max(other.max_start_time),
+        }
+    }
+}
+
 /// The `SELECT` of a Vortex table's view over `files` (served under `public_url`):
 /// `read_vortex` needs every file of a list to have the first one's columns, so files are
 /// grouped by their column count, the widest group first (its column order wins), joined
 /// `UNION ALL BY NAME` (older files get `NULL` for columns added after them). Newest file
 /// first in each group. `None` without files.
+///
+/// Base files with bounds are grouped per partition too, behind a `WHERE` on the partition's
+/// `match_id` and `start_time` range. Every row of the group passes it, and when a query's
+/// filter on either column contradicts it, `DuckDB` drops the group without opening its files:
+/// a plain list makes a filtered query open every file of the table.
 fn vortex_select(files: &[&FileEntry], public_url: &str) -> Option<String> {
-    let mut groups: BTreeMap<core::cmp::Reverse<Option<u32>>, Vec<&FileEntry>> = BTreeMap::new();
+    // Unbounded files (`None`) come before the partitions of the same column count.
+    let mut groups: BTreeMap<(core::cmp::Reverse<Option<u32>>, Option<u64>), Vec<&FileEntry>> =
+        BTreeMap::new();
     for file in files {
+        let partition = Bounds::of(file).and(file.partition);
         groups
-            .entry(core::cmp::Reverse(file.columns))
+            .entry((core::cmp::Reverse(file.columns), partition))
             .or_default()
             .push(file);
     }
     let selects: Vec<String> = groups
-        .into_values()
-        .map(|mut group| {
+        .into_iter()
+        .map(|((_, partition), mut group)| {
             group.sort_by(|a, b| b.built_at.cmp(&a.built_at).then_with(|| a.key.cmp(&b.key)));
             let urls: Vec<String> = group
                 .iter()
                 .map(|f| sql_str(&format!("{public_url}/{}", f.key)))
                 .collect();
-            format!("SELECT * FROM read_vortex([{}])", urls.join(", "))
+            let select = format!("SELECT * FROM read_vortex([{}])", urls.join(", "));
+            let bounds = partition.and_then(|_| {
+                group
+                    .iter()
+                    .copied()
+                    .filter_map(Bounds::of)
+                    .reduce(Bounds::union)
+            });
+            match bounds {
+                Some(b) => format!(
+                    "{select} WHERE match_id BETWEEN {} AND {} \
+                     AND start_time BETWEEN to_timestamp({}) AND to_timestamp({})",
+                    b.min_match_id, b.max_match_id, b.min_start_time, b.max_start_time
+                ),
+                None => select,
+            }
         })
         .collect();
     (!selects.is_empty()).then(|| selects.join(" UNION ALL BY NAME "))
@@ -626,6 +682,31 @@ mod tests {
             )
         );
         assert_eq!(vortex_select(&[], "https://x"), None);
+    }
+
+    #[test]
+    fn vortex_views_guard_each_partition_by_its_bounds() {
+        let bounded = |key: &str, age_secs, match_ids: (u64, u64), start_times: (i64, i64)| {
+            let mut file = vortex_file(key, FileKind::Base, Some(2), age_secs);
+            file.partition = Some(7);
+            file.min_match_id = Some(match_ids.0);
+            file.max_match_id = Some(match_ids.1);
+            file.min_start_time = Some(start_times.0);
+            file.max_start_time = Some(start_times.1);
+            file
+        };
+        let a = bounded("t/a.vortex", 0, (7_000_010, 7_500_000), (100, 200));
+        let b = bounded("t/b.vortex", 10, (7_400_000, 7_999_999), (150, 300));
+        let delta = vortex_file("t/d.vortex", FileKind::Delta, Some(2), 0);
+        assert_eq!(
+            vortex_select(&[&a, &b, &delta], "https://x").as_deref(),
+            Some(
+                "SELECT * FROM read_vortex(['https://x/t/d.vortex']) UNION ALL BY NAME \
+                 SELECT * FROM read_vortex(['https://x/t/a.vortex', 'https://x/t/b.vortex']) \
+                 WHERE match_id BETWEEN 7000010 AND 7999999 \
+                 AND start_time BETWEEN to_timestamp(100) AND to_timestamp(300)"
+            )
+        );
     }
 
     /// Installs the vortex extension and reads the asset JSON:
