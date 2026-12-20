@@ -401,7 +401,6 @@ impl ClickhouseClients {
             .with_compression(clickhouse::Compression::None)
             .with_setting("output_format_json_quote_64bit_integers", "0")
             .with_setting("output_format_json_named_tuples_as_objects", "1")
-            .with_setting("enable_json_type", "1")
             .with_setting("allow_experimental_statistics", "1")
             .with_setting("max_threads", "16")
             .with_setting("max_execution_time", "20")
