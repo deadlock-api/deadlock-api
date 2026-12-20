@@ -236,9 +236,10 @@ impl Bounds {
 /// filter on either column contradicts it, `DuckDB` drops the group without opening its files:
 /// a plain list makes a filtered query open every file of the table.
 fn vortex_select(files: &[&FileEntry], public_url: &str) -> Option<String> {
-    // Unbounded files (`None`) come before the partitions of the same column count.
-    let mut groups: BTreeMap<(core::cmp::Reverse<Option<u32>>, Option<u64>), Vec<&FileEntry>> =
-        BTreeMap::new();
+    /// A group of files: the widest column count first, then the unbounded files (`None`),
+    /// then each bounded partition.
+    type GroupKey = (core::cmp::Reverse<Option<u32>>, Option<u64>);
+    let mut groups: BTreeMap<GroupKey, Vec<&FileEntry>> = BTreeMap::new();
     for file in files {
         let partition = Bounds::of(file).and(file.partition);
         groups
