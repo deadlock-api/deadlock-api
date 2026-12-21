@@ -7,4 +7,4 @@ CREATE TABLE default.accounts_to_update
 )
 ENGINE = AggregatingMergeTree
 ORDER BY account_id
-SETTINGS index_granularity = 8192, min_age_to_force_merge_seconds = 3600;
+SETTINGS index_granularity = 8192, min_age_to_force_merge_seconds = 3600, default_compression_codec = 'LZ4';

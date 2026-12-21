@@ -9,5 +9,5 @@ CREATE TABLE default.server_clusters
 )
 ENGINE = AggregatingMergeTree
 ORDER BY (cluster_id, region, datacenter)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, default_compression_codec = 'LZ4'
 COMMENT 'Where each cluster''s game servers are, from the server name in demo headers (demo-analyzer). Join on match_salts.cluster_id for a match''s server region.';

@@ -12,4 +12,4 @@ CREATE TABLE default.player_match_roster
 ENGINE = ReplacingMergeTree
 PARTITION BY tuple()
 ORDER BY (account_id, match_id)
-SETTINGS index_granularity = 8192, min_age_to_force_merge_seconds = 86400;
+SETTINGS index_granularity = 8192, min_age_to_force_merge_seconds = 86400, default_compression_codec = 'LZ4';

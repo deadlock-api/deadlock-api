@@ -14,4 +14,4 @@ CREATE TABLE default.item_permutation_pairs_agg_staging
 ENGINE = AggregatingMergeTree
 PARTITION BY day
 ORDER BY (game_mode, day, match_mode, least_badge, greatest_badge, item_a, item_b)
-SETTINGS index_granularity = 8192;
+SETTINGS index_granularity = 8192, default_compression_codec = 'LZ4';

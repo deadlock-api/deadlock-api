@@ -21,4 +21,4 @@ ENGINE = AggregatingMergeTree
 PARTITION BY day
 PRIMARY KEY (game_mode, enemy_hero_id, day, item_id)
 ORDER BY (game_mode, enemy_hero_id, day, item_id, least_badge, greatest_badge, match_mode)
-SETTINGS index_granularity = 8192;
+SETTINGS index_granularity = 8192, default_compression_codec = 'LZ4';

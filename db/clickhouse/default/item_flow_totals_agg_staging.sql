@@ -26,4 +26,4 @@ CREATE TABLE default.item_flow_totals_agg_staging
 ENGINE = AggregatingMergeTree
 PARTITION BY day
 ORDER BY (game_mode, match_mode, day, least_badge, greatest_badge)
-SETTINGS index_granularity = 8192;
+SETTINGS index_granularity = 8192, default_compression_codec = 'LZ4';

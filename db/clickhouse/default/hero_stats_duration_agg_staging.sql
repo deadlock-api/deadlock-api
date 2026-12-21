@@ -31,4 +31,4 @@ CREATE TABLE default.hero_stats_duration_agg_staging
 ENGINE = AggregatingMergeTree
 PARTITION BY day
 ORDER BY (game_mode, match_mode, day, least_badge, greatest_badge, duration_key, hero_id)
-SETTINGS index_granularity = 8192;
+SETTINGS index_granularity = 8192, default_compression_codec = 'LZ4';

@@ -19,4 +19,4 @@ ENGINE = AggregatingMergeTree
 PARTITION BY day
 PRIMARY KEY (game_mode, day, item_id, bucket_net_worth)
 ORDER BY (game_mode, day, item_id, bucket_net_worth, match_mode)
-SETTINGS index_granularity = 8192;
+SETTINGS index_granularity = 8192, default_compression_codec = 'LZ4';

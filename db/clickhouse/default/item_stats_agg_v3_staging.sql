@@ -21,4 +21,4 @@ CREATE TABLE default.item_stats_agg_v3_staging
 ENGINE = AggregatingMergeTree
 PARTITION BY day
 ORDER BY (game_mode, match_mode, day, hero_id, least_badge, greatest_badge, item_id, team)
-SETTINGS index_granularity = 8192;
+SETTINGS index_granularity = 8192, default_compression_codec = 'LZ4';

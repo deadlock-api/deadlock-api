@@ -84,4 +84,4 @@ CREATE TABLE default.player_performance_curve_agg_v2
 ENGINE = AggregatingMergeTree
 PARTITION BY day
 ORDER BY (relative, game_mode, match_mode, day, least_badge, greatest_badge, duration_bucket, duration_on_edge, game_time)
-SETTINGS index_granularity = 8192;
+SETTINGS index_granularity = 8192, default_compression_codec = 'LZ4';
