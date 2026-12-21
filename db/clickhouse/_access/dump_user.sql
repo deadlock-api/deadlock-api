@@ -10,5 +10,5 @@ GRANT SELECT ON default.server_clusters TO dump_user;
 GRANT SELECT ON default.steam_profile_observed_names TO dump_user;
 GRANT SELECT ON default.steam_profiles TO dump_user;
 GRANT SELECT ON dump.* TO dump_user;
-GRANT NAMED COLLECTION ON r2_dump TO dump_user;
+GRANT SHOW NAMED COLLECTIONS SECRETS, NAMED COLLECTION ON r2_dump TO dump_user;
 GRANT SELECT ON system.processes TO dump_user;
