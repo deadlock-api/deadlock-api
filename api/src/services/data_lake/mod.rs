@@ -192,7 +192,10 @@ impl SnapshotCatalog {
         tokio::spawn(async move {
             loop {
                 match self.refresh().await {
-                    Ok(true) => info!("MCP snapshot catalog rebuilt"),
+                    Ok(true) => {
+                        info!("MCP snapshot catalog rebuilt");
+                        self.spawn_warm_up();
+                    }
                     Ok(false) => debug!("MCP snapshot catalog unchanged"),
                     Err(e) => warn!("MCP snapshot catalog refresh failed: {e}"),
                 }
@@ -254,6 +257,28 @@ impl SnapshotCatalog {
         cancelled.store(true, Ordering::Relaxed);
         interrupt.interrupt();
         Err(error)
+    }
+
+    /// Fills the process-wide Vortex file cache from the current snapshot in the background
+    /// (see [`warm_up`]). Without it the first filtered `match_player` query after a start
+    /// reads every file's footer and zone maps itself: about 43 s against 2 s warm
+    /// (2026-12-22), next to the 45 s query timeout. After an hourly rebuild only the new
+    /// files are cold.
+    fn spawn_warm_up(&self) {
+        let Some(snapshot) = self.snapshot() else {
+            return;
+        };
+        tokio::spawn(async move {
+            let started = tokio::time::Instant::now();
+            match tokio::task::spawn_blocking(move || warm_up(&snapshot)).await {
+                Ok(Ok(())) => info!(
+                    secs = started.elapsed().as_secs(),
+                    "MCP snapshot cache warmed"
+                ),
+                Ok(Err(e)) => warn!("MCP snapshot warm-up failed: {e}"),
+                Err(e) => warn!("MCP snapshot warm-up failed: {e}"),
+            }
+        });
     }
 
     /// Runs a query that reads a remote `match_player` Vortex file, as most user queries do.
@@ -389,6 +414,32 @@ impl SnapshotCatalog {
             tables,
             version: manifest.version,
         })
+    }
+}
+
+/// Reads what queries over `snapshot`'s tables need from every file into the cache shared
+/// by all of the process's databases (see [`warm_up_sql`]).
+fn warm_up(snapshot: &Snapshot) -> Result<(), QueryError> {
+    let conn = snapshot
+        .conn
+        .lock()
+        .map_err(|e| QueryError::Internal(e.to_string()))?
+        .try_clone()?;
+    for (name, table) in &snapshot.tables {
+        conn.execute_batch(&warm_up_sql(name, table))?;
+    }
+    Ok(())
+}
+
+/// Binding a table's view (`EXPLAIN`) reads the footer of every file; a filter no base
+/// partition passes (`match_id < 1`) then reads the zone maps of the delta and residual files,
+/// which every filtered query scans.
+fn warm_up_sql(name: &str, table: &TableInfo) -> String {
+    let explain = format!("EXPLAIN SELECT count(*) FROM {name};");
+    if table.columns.iter().any(|c| c.name == "match_id") {
+        format!("{explain} SELECT count(*) FROM {name} WHERE match_id < 1;")
+    } else {
+        explain
     }
 }
 
@@ -719,6 +770,32 @@ mod tests {
     use duckdb::arrow::datatypes::Int64Type;
 
     use super::*;
+
+    #[test]
+    fn warm_up_scans_the_increments_only_of_tables_with_match_id() {
+        let column = |name: &str| ColumnInfo {
+            name: name.to_owned(),
+            data_type: "BIGINT".to_owned(),
+            nullable: false,
+            comment: None,
+        };
+        let table = |columns: Vec<ColumnInfo>| TableInfo {
+            comment: String::new(),
+            columns,
+        };
+        assert_eq!(
+            warm_up_sql(
+                "match_player",
+                &table(vec![column("match_id"), column("start_time")])
+            ),
+            "EXPLAIN SELECT count(*) FROM match_player; \
+             SELECT count(*) FROM match_player WHERE match_id < 1;"
+        );
+        assert_eq!(
+            warm_up_sql("steam_profiles", &table(vec![column("account_id")])),
+            "EXPLAIN SELECT count(*) FROM steam_profiles;"
+        );
+    }
 
     /// A database whose plain `DuckDB` catalog holds table `t` and view `t_latest`, the way the
     /// data dump publishes them (with a table in place of the `read_vortex` view, so building it
