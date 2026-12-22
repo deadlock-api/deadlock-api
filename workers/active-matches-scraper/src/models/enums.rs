@@ -12,6 +12,7 @@ pub(crate) enum MatchMode {
     Tutorial = 6,
     HeroLabs = 7,
     NewPlayerPlacement = 8,
+    DevMM1 = 9,
 }
 
 #[derive(Serialize_repr, Deserialize_repr, PartialEq, Debug)]

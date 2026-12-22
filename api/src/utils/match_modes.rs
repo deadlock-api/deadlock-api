@@ -71,6 +71,9 @@ pub(crate) enum MatchMode {
         to_string = "NewPlayerPlacement"
     )]
     NewPlayerPlacement = 8,
+    #[serde(rename = "dev_mm1")]
+    #[strum(serialize = "dev_mm1", to_string = "DevMM1")]
+    DevMM1 = 9,
 }
 
 impl MatchMode {

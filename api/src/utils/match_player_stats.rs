@@ -107,6 +107,22 @@ pub(crate) const STAT_SUBFIELDS: &[&str] = &[
     "gold_source_item_goose_egg_damage",
     "gold_source_item_goose_egg_gold",
     "gold_source_item_goose_egg_gold_orbs",
+    "gold_source_item_scrooges_ledger_kills",
+    "gold_source_item_scrooges_ledger_damage",
+    "gold_source_item_scrooges_ledger_gold",
+    "gold_source_item_scrooges_ledger_gold_orbs",
+    "gold_source_item_charity_kettle_kills",
+    "gold_source_item_charity_kettle_damage",
+    "gold_source_item_charity_kettle_gold",
+    "gold_source_item_charity_kettle_gold_orbs",
+    "gold_source_item_six_geese_a_laying_kills",
+    "gold_source_item_six_geese_a_laying_damage",
+    "gold_source_item_six_geese_a_laying_gold",
+    "gold_source_item_six_geese_a_laying_gold_orbs",
+    "gold_source_item_naughty_list_kills",
+    "gold_source_item_naughty_list_damage",
+    "gold_source_item_naughty_list_gold",
+    "gold_source_item_naughty_list_gold_orbs",
 ];
 
 /// `stats.gold_source_*` sub-fields that were exact copies of another `stats` column in every
