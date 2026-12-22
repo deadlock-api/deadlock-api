@@ -330,6 +330,10 @@ CREATE TABLE default.match_player
     `max_gold_item_trophy_collector` UInt32 MATERIALIZED arrayMax(`stats.gold_source_item_trophy_collector_gold`),
     `max_gold_item_cultist_sacrifice` UInt32 MATERIALIZED arrayMax(`stats.gold_source_item_cultist_sacrifice_gold`),
     `max_gold_item_goose_egg` UInt32 MATERIALIZED arrayMax(`stats.gold_source_item_goose_egg_gold`) CODEC(T64, LZ4),
+    `max_gold_item_scrooges_ledger` UInt32 MATERIALIZED arrayMax(`stats.gold_source_item_scrooges_ledger_gold`) CODEC(T64, LZ4),
+    `max_gold_item_charity_kettle` UInt32 MATERIALIZED arrayMax(`stats.gold_source_item_charity_kettle_gold`) CODEC(T64, LZ4),
+    `max_gold_item_six_geese_a_laying` UInt32 MATERIALIZED arrayMax(`stats.gold_source_item_six_geese_a_laying_gold`) CODEC(T64, LZ4),
+    `max_gold_item_naughty_list` UInt32 MATERIALIZED arrayMax(`stats.gold_source_item_naughty_list_gold`) CODEC(T64, LZ4),
     `damage_matrix.stat_type` Array(Enum8('damage' = 0, 'healing' = 1, 'heal_prevented' = 2, 'regen' = 5, 'crowd_control' = 6, 'mitigated_by_source' = 7)) COMMENT 'What the entry\'s value counts: damage (HP dealt; the entry also carries damage_matrix.mitigated and damage_matrix.lethal), healing, heal_prevented, regen (HP), crowd_control (milliseconds of the crowd control type in damage_matrix.source), mitigated_by_source (HP of the target\'s damage the dealer prevented, by mitigation kind in damage_matrix.source). Entries are end-of-match totals of Valve\'s damage matrix (CMsgMatchPlayerDamageMatrix), in (own entries first, stat_type, source, target_slot) order; the per-sample series are only in the raw metadata. Filled for every match: matches ingested before the 2026-11-26 deploy were backfilled from the packed metadata files on 2026-11-29. Empty only when the metadata has no damage matrix (~0.03% of rows)',
     `damage_matrix.source` Array(LowCardinality(String)) COMMENT 'Ability, item or weapon class name (e.g. upgrade_magic_burst, citadel_weapon_kelvin_set; a _crit suffix is the crit part), a category (Bullet, Ability, Melee, Misc, UnknownAbility, which are not always the sum of the specific sources), or for crowd_control and mitigated_by_source the kind (Citadel_Graph_CrowdControl_{Stun,Slow,Root,Silence,Fear,Sleep,Disarm,Tether}, Citadel_Graph_Mitigation_{BulletResist,SpiritResist,MeleeResist,DamageReduction,Barrier,Immunity,ItemsAndAbilities} or an ability)' CODEC(ZSTD(9)),
     `damage_matrix.dealer_slot` Array(UInt8) COMMENT 'player_slot of who did it: this row\'s player, or 0 (a non-hero: trooper, neutral, boss, objective) for entries that hit this row\'s player. For mitigated_by_source the dealer is the defender',
@@ -346,7 +350,7 @@ CREATE TABLE default.match_player
     INDEX idx_avg_badge_team1 average_badge_team1 TYPE minmax GRANULARITY 1,
     INDEX idx_created_at created_at TYPE minmax GRANULARITY 1,
     INDEX idx_demo_processed demo_processed TYPE set(2) GRANULARITY 4,
-    PROJECTION player_performance_curve_by_hero_v2
+    PROJECTION player_performance_curve_by_hero_v3
     (
         SELECT
             hero_id,
@@ -380,6 +384,10 @@ CREATE TABLE default.match_player
             stats.gold_source_item_trophy_collector_gold,
             stats.gold_source_item_cultist_sacrifice_gold,
             stats.gold_source_item_goose_egg_gold,
+            stats.gold_source_item_scrooges_ledger_gold,
+            stats.gold_source_item_charity_kettle_gold,
+            stats.gold_source_item_six_geese_a_laying_gold,
+            stats.gold_source_item_naughty_list_gold,
             stats.player_damage,
             stats.boss_damage,
             stats.neutral_damage,
@@ -398,7 +406,7 @@ CREATE TABLE default.match_player
             game_mode,
             start_time
     ),
-    PROJECTION item_stats_by_hero_mode_badge_v5
+    PROJECTION item_stats_by_hero_mode_badge_v6
     (
         SELECT
             match_id,
@@ -502,6 +510,10 @@ CREATE TABLE default.match_player
             max_gold_item_trophy_collector,
             max_gold_item_cultist_sacrifice,
             max_gold_item_goose_egg,
+            max_gold_item_scrooges_ledger,
+            max_gold_item_charity_kettle,
+            max_gold_item_six_geese_a_laying,
+            max_gold_item_naughty_list,
             permanent_buffs,
             first_permanent_buff_time_s,
             enemy_hero_ids

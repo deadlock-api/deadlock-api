@@ -228,6 +228,14 @@ pub struct AnalyticsGameStats {
     pub avg_gold_item_cultist_sacrifice: f64,
     /// Average souls per player per match from the Golden Goose Egg item
     pub avg_gold_item_goose_egg: f64,
+    /// Average souls per player per match from the Scrooge's Ledger item
+    pub avg_gold_item_scrooges_ledger: f64,
+    /// Average souls per player per match from the Charity Kettle item
+    pub avg_gold_item_charity_kettle: f64,
+    /// Average souls per player per match from the Six Geese A Laying item
+    pub avg_gold_item_six_geese_a_laying: f64,
+    /// Average souls per player per match from the Naughty List item
+    pub avg_gold_item_naughty_list: f64,
     pub avg_creep_damage: f64,
     pub avg_neutral_damage: f64,
     pub avg_self_healing: f64,
@@ -306,6 +314,13 @@ const AVERAGES: &[(&str, &str)] = &[
         "max_gold_item_cultist_sacrifice",
     ),
     ("gold_item_goose_egg", "max_gold_item_goose_egg"),
+    ("gold_item_scrooges_ledger", "max_gold_item_scrooges_ledger"),
+    ("gold_item_charity_kettle", "max_gold_item_charity_kettle"),
+    (
+        "gold_item_six_geese_a_laying",
+        "max_gold_item_six_geese_a_laying",
+    ),
+    ("gold_item_naughty_list", "max_gold_item_naughty_list"),
     ("creep_damage", "max_creep_damage"),
     ("neutral_damage", "max_neutral_damage"),
     ("self_healing", "max_self_healing"),
@@ -741,7 +756,7 @@ mod tests {
             let columns = output_columns(&mv);
             assert_eq!(columns, output_columns(&build_query(&query)));
             // Every field of `AnalyticsGameStats`.
-            assert_eq!(columns.len(), 57);
+            assert_eq!(columns.len(), 61);
         }
     }
 
