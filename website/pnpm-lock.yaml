@@ -253,10 +253,10 @@ importers:
         version: 1.11.23
       deadlock_api_client:
         specifier: github:deadlock-api/openapi-clients#path:/typescript
-        version: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/b6ba998c0a7ba7e28df7b1154d43dd9f33cd6c6f#path:/typescript(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
+        version: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/08424a87dfc468929e99dfa7b60c2a0393c82490#path:/typescript(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       deadlock_api_graphql_client:
         specifier: github:deadlock-api/openapi-clients#path:/typescript-graphql
-        version: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/b6ba998c0a7ba7e28df7b1154d43dd9f33cd6c6f#path:/typescript-graphql
+        version: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/08424a87dfc468929e99dfa7b60c2a0393c82490#path:/typescript-graphql
       framer-motion:
         specifier: ^15.0.2
         version: 15.0.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3325,12 +3325,12 @@ packages:
   dayjs@1.11.23:
     resolution: {integrity: sha512-QDTCU0M0MxR3hQfnlDJfwekQiaanm1ubOD231u73WBckQ/fsamwRLiE2GBz6D3a/xF1NgfiDLJjXBa1hYOYTtQ==}
 
-  deadlock_api_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/b6ba998c0a7ba7e28df7b1154d43dd9f33cd6c6f#path:/typescript:
-    resolution: {gitHosted: true, integrity: sha512-ew/UY26oGVXv7ioGePSfQ9FLz3mibDla7zJ0aXaNXYxZYNwr7qT4kHpzKhnNwZSgv3Q63Pq3q9Ishn3dGTVNcA==, path: /typescript, tarball: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/b6ba998c0a7ba7e28df7b1154d43dd9f33cd6c6f}
+  deadlock_api_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/08424a87dfc468929e99dfa7b60c2a0393c82490#path:/typescript:
+    resolution: {gitHosted: true, integrity: sha512-zJMp8qtf7tcxHSfNgUzfkkjetsJyJeseGD6Bdwc+1Prj2ps5hhs9VGwRGiFgysblZK3438kgr8wvNLushGMhBQ==, path: /typescript, tarball: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/08424a87dfc468929e99dfa7b60c2a0393c82490}
     version: 0.1.0
 
-  deadlock_api_graphql_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/b6ba998c0a7ba7e28df7b1154d43dd9f33cd6c6f#path:/typescript-graphql:
-    resolution: {gitHosted: true, integrity: sha512-ew/UY26oGVXv7ioGePSfQ9FLz3mibDla7zJ0aXaNXYxZYNwr7qT4kHpzKhnNwZSgv3Q63Pq3q9Ishn3dGTVNcA==, path: /typescript-graphql, tarball: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/b6ba998c0a7ba7e28df7b1154d43dd9f33cd6c6f}
+  deadlock_api_graphql_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/08424a87dfc468929e99dfa7b60c2a0393c82490#path:/typescript-graphql:
+    resolution: {gitHosted: true, integrity: sha512-zJMp8qtf7tcxHSfNgUzfkkjetsJyJeseGD6Bdwc+1Prj2ps5hhs9VGwRGiFgysblZK3438kgr8wvNLushGMhBQ==, path: /typescript-graphql, tarball: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/08424a87dfc468929e99dfa7b60c2a0393c82490}
     version: 0.1.0
 
   debug@4.4.3:
@@ -7672,14 +7672,14 @@ snapshots:
 
   dayjs@1.11.23: {}
 
-  deadlock_api_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/b6ba998c0a7ba7e28df7b1154d43dd9f33cd6c6f#path:/typescript(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2):
+  deadlock_api_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/08424a87dfc468929e99dfa7b60c2a0393c82490#path:/typescript(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2):
     dependencies:
       axios: 1.22.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
     transitivePeerDependencies:
       - debug
       - supports-color
 
-  deadlock_api_graphql_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/b6ba998c0a7ba7e28df7b1154d43dd9f33cd6c6f#path:/typescript-graphql: {}
+  deadlock_api_graphql_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/08424a87dfc468929e99dfa7b60c2a0393c82490#path:/typescript-graphql: {}
 
   debug@4.4.3(supports-color@10.2.2):
     dependencies:
