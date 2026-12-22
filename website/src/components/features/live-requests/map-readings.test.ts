@@ -88,7 +88,7 @@ test("markReading: the data lake tells its own reads from the cached ones, and t
     subtitle: "Stored in Europe",
     rows: [
       { label: "Files read here", value: "90/min" },
-      { label: "From Cloudflare's cache", value: "30/min" },
+      { label: "Answered by Cloudflare", value: "30/min" },
     ],
   });
   assert.deepEqual(markReading(FRA, null, edge).rows.slice(0, 2), [

@@ -28,9 +28,9 @@ const perMinute = (perSecond: number) => `${formatCompact(perSecond * 60)}/min`;
 /**
  * The card of a mark of the live map. Our server: its requests, what it is working on, how fast and how well it
  * answers. A Cloudflare data center: the requests it passed to our server for the players who reached it, the ones it
- * handed over as the data center next to our server, the ones it answered itself, the ones it
- * passed to the data lake, and where its players are. The data lake: the files read from it and from Cloudflare's
- * cache. Our server is named by its role, never its address. `stats` is null before the first batch; then only the name shows.
+ * handed over as the data center next to our server, the ones it answered itself, the ones it passed to the data lake,
+ * and where its players are. The data lake: the files read from it, and the requests for it Cloudflare answered itself.
+ * Our server is named by its role, never its address. `stats` is null before the first batch; then only the name shows.
  */
 export function markReading(place: MapPlace, stats: LiveStats | null, edge: EdgeMinute | null): MarkReading {
   if (place.kind === "origin") {
@@ -57,7 +57,7 @@ export function markReading(place: MapPlace, stats: LiveStats | null, edge: Edge
       for (const group of edge.groups) if (group.toLake) fetched += group.count / 60;
       rows.push(
         { label: "Files read here", value: perMinute(fetched) },
-        { label: "From Cloudflare's cache", value: perMinute(edge.perSecond.lake - fetched) },
+        { label: "Answered by Cloudflare", value: perMinute(edge.perSecond.lake - fetched) },
       );
     }
     return { title: "Data lake", subtitle: "Stored in Europe", rows };
