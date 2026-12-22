@@ -10,7 +10,7 @@ use tracing::debug;
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    BucketQuery as CommonBucket, MatchScope, PlayerFilters, account_match_prefilter,
+    BucketQuery as CommonBucket, MatchScope, PlayerFilters, SOULS_VIEW, account_match_prefilter,
     filter_protected_accounts, id_list, join_filters, round_timestamps,
 };
 use super::player_performance_curve_agg;
@@ -62,7 +62,7 @@ impl BucketQuery {
 /// Per-tick soul sources as (response name, `match_player` column), averaged per time bucket.
 /// Sources without a flat `stats.gold_*` column read their `stats.gold_source_*_gold` column.
 /// Order must match the `gold_*_avg`/`gold_*_std` field order in [`PlayerPerformanceCurvePoint`].
-const GOLD_SOURCES: [(&str, &str); 18] = [
+const GOLD_SOURCES: [(&str, &str); 22] = [
     ("gold_player", "stats.gold_player"),
     ("gold_player_orbs", "stats.gold_player_orbs"),
     ("gold_lane_creep", "stats.gold_lane_creep"),
@@ -92,6 +92,22 @@ const GOLD_SOURCES: [(&str, &str); 18] = [
     (
         "gold_item_goose_egg",
         "stats.gold_source_item_goose_egg_gold",
+    ),
+    (
+        "gold_item_scrooges_ledger",
+        "stats.gold_source_item_scrooges_ledger_gold",
+    ),
+    (
+        "gold_item_charity_kettle",
+        "stats.gold_source_item_charity_kettle_gold",
+    ),
+    (
+        "gold_item_six_geese_a_laying",
+        "stats.gold_source_item_six_geese_a_laying_gold",
+    ),
+    (
+        "gold_item_naughty_list",
+        "stats.gold_source_item_naughty_list_gold",
     ),
 ];
 
@@ -392,6 +408,22 @@ curve_point! {
         pub gold_item_goose_egg_avg: f64,
         /// Standard deviation of `gold_item_goose_egg_avg` at this time point
         pub gold_item_goose_egg_std: f64,
+        /// Average souls earned from the Scrooge's Ledger item at this time point
+        pub gold_item_scrooges_ledger_avg: f64,
+        /// Standard deviation of `gold_item_scrooges_ledger_avg` at this time point
+        pub gold_item_scrooges_ledger_std: f64,
+        /// Average souls earned from the Charity Kettle item at this time point
+        pub gold_item_charity_kettle_avg: f64,
+        /// Standard deviation of `gold_item_charity_kettle_avg` at this time point
+        pub gold_item_charity_kettle_std: f64,
+        /// Average souls earned from the Six Geese A Laying item at this time point
+        pub gold_item_six_geese_a_laying_avg: f64,
+        /// Standard deviation of `gold_item_six_geese_a_laying_avg` at this time point
+        pub gold_item_six_geese_a_laying_std: f64,
+        /// Average souls earned from the Naughty List item at this time point
+        pub gold_item_naughty_list_avg: f64,
+        /// Standard deviation of `gold_item_naughty_list_avg` at this time point
+        pub gold_item_naughty_list_std: f64,
         /// Average damage dealt to enemy heroes at this time point
         pub player_damage_avg: f64,
         /// Standard deviation of `player_damage_avg` at this time point
@@ -456,7 +488,7 @@ curve_point! {
     }
 }
 
-/// Hero-filtered requests read the hero-led `player_performance_curve_by_hero` projection
+/// Hero-filtered requests read the hero-led `player_performance_curve_by_hero_v3` projection
 /// (sorted by `hero_id, game_mode, start_time`) instead of every granule of the base table.
 /// Without a hero filter the planner would still pick a hero-led projection and read all of it,
 /// so those keep the base table.
@@ -589,7 +621,7 @@ fn build_query(query: &PlayerPerformanceCurveQuery) -> String {
         "
     WITH t_players AS (
             SELECT stats.time_stamp_s as timestamp_s, stats.net_worth as net_worths, stats.kills as kills_arr, stats.deaths as deaths_arr, stats.assists as assists_arr{players_sources}{players_buffs}, duration_s{bucket_column}
-            FROM match_player
+            FROM {SOULS_VIEW}
             WHERE {match_mode_filter}
                 AND {game_mode_filter}
                 AND duration_s > 0

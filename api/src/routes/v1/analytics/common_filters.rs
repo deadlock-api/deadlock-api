@@ -20,6 +20,13 @@ use utoipa::ToSchema;
 pub(super) const PREFER_V5_PROJECTION: &str =
     ", preferred_optimize_projection_name = 'item_stats_by_hero_mode_badge_v5'";
 
+/// `match_player` for the queries that read the Christmas item souls (`*_scrooges_ledger`,
+/// `*_charity_kettle`, `*_six_geese_a_laying`, `*_naughty_list`). For matches from before their patch
+/// the view returns zeros instead of reading those columns, so hero-filtered queries keep using the
+/// projections built before the columns existed. It exposes the columns of the hero projections
+/// and `created_at`; a query that needs another one has to add it to the view.
+pub(super) const SOULS_VIEW: &str = "default.match_player_souls";
+
 /// Bit of `items.upgrade_info` marking a corrupted item (build 6712+): the Broker swaps
 /// a T3/T4 upgrade for a corrupted version that keeps the normal item's `item_id`. Only
 /// ever test this bit; the other bits changed with the patch (0x10001 -> 0x10000).
