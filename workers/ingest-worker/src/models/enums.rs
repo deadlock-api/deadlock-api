@@ -85,6 +85,7 @@ pub(crate) enum MatchMode {
     Tutorial = 6,
     HeroLabs = 7,
     NewPlayerPlacement = 8,
+    DevMM1 = 9,
 }
 
 impl From<ECitadelMatchMode> for MatchMode {
@@ -99,6 +100,7 @@ impl From<ECitadelMatchMode> for MatchMode {
             ECitadelMatchMode::KECitadelMatchModeTutorial => Self::Tutorial,
             ECitadelMatchMode::KECitadelMatchModeHeroLabs => Self::HeroLabs,
             ECitadelMatchMode::KECitadelMatchModeNewPlayerPlacement => Self::NewPlayerPlacement,
+            ECitadelMatchMode::KECitadelMatchModeDevMm1 => Self::DevMM1,
         }
     }
 }

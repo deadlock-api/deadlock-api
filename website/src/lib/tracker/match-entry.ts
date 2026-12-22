@@ -14,6 +14,7 @@ const MATCH_MODES: Record<string, number> = {
   Tutorial: 6,
   HeroLabs: 7,
   NewPlayerPlacement: 8,
+  DevMM1: 9,
 };
 const PLAYER_OUTCOMES: Record<string, number> = { Win: 1, Loss: 2, Penalized: 3, PenalizedParty: 4, NotScored: 5 };
 

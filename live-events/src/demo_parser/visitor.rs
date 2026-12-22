@@ -426,6 +426,9 @@ const fn music_queue_name(queue: CitadelMusicMsgType) -> &'static str {
         CitadelMusicMsgType::KEMusicQueueCorruptedItemShopAnnounce => {
             "corrupted_item_shop_announce"
         }
+        CitadelMusicMsgType::KEMusicQueueNyeCelebration => "nye_celebration",
+        CitadelMusicMsgType::KEMusicQueueRejuvDrop6s => "rejuv_drop_6s",
+        CitadelMusicMsgType::KEMusicQueueRejuvDrop5s => "rejuv_drop_5s",
     }
 }
 

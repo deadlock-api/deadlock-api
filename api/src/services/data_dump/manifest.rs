@@ -16,6 +16,7 @@ use object_store::{
 use serde::{Deserialize, Serialize};
 
 use super::DumpError;
+use super::sql::vortex_type;
 
 pub(crate) const FORMAT_VERSION: u32 = 1;
 
@@ -112,9 +113,10 @@ pub(crate) struct Column {
 }
 
 impl Column {
-    /// What readers depend on: a comment change is not a schema change.
-    pub(crate) fn shape(&self) -> (&str, &str) {
-        (&self.name, &self.ch_type)
+    /// What readers depend on: the name and the type the files store. A comment change is not a
+    /// schema change, and neither is a new enum value, as enums are stored as strings.
+    pub(crate) fn shape(&self) -> (&str, String) {
+        (&self.name, vortex_type(&self.ch_type))
     }
 }
 
@@ -415,6 +417,19 @@ pub(crate) async fn publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_enum_value_keeps_the_shape() {
+        let column = |ch_type: &str| Column {
+            name: "match_mode".to_owned(),
+            ch_type: ch_type.to_owned(),
+            comment: None,
+        };
+        let narrow = column("Enum8('Invalid' = 0)");
+        let wide = column("Enum8('Invalid' = 0, 'DevMM1' = 9)");
+        assert_eq!(narrow.shape(), wide.shape());
+        assert_ne!(narrow.shape(), column("UInt8").shape());
+    }
 
     #[test]
     fn manifest_round_trips_through_json() {

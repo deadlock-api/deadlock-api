@@ -323,6 +323,38 @@ pub(crate) struct ClickhouseMatchPlayer {
     pub stats_gold_source_item_goose_egg_gold: Vec<u32>,
     #[serde(rename = "stats.gold_source_item_goose_egg_gold_orbs")]
     pub stats_gold_source_item_goose_egg_gold_orbs: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_scrooges_ledger_kills")]
+    pub stats_gold_source_item_scrooges_ledger_kills: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_scrooges_ledger_damage")]
+    pub stats_gold_source_item_scrooges_ledger_damage: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_scrooges_ledger_gold")]
+    pub stats_gold_source_item_scrooges_ledger_gold: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_scrooges_ledger_gold_orbs")]
+    pub stats_gold_source_item_scrooges_ledger_gold_orbs: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_charity_kettle_kills")]
+    pub stats_gold_source_item_charity_kettle_kills: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_charity_kettle_damage")]
+    pub stats_gold_source_item_charity_kettle_damage: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_charity_kettle_gold")]
+    pub stats_gold_source_item_charity_kettle_gold: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_charity_kettle_gold_orbs")]
+    pub stats_gold_source_item_charity_kettle_gold_orbs: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_six_geese_a_laying_kills")]
+    pub stats_gold_source_item_six_geese_a_laying_kills: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_six_geese_a_laying_damage")]
+    pub stats_gold_source_item_six_geese_a_laying_damage: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_six_geese_a_laying_gold")]
+    pub stats_gold_source_item_six_geese_a_laying_gold: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_six_geese_a_laying_gold_orbs")]
+    pub stats_gold_source_item_six_geese_a_laying_gold_orbs: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_naughty_list_kills")]
+    pub stats_gold_source_item_naughty_list_kills: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_naughty_list_damage")]
+    pub stats_gold_source_item_naughty_list_damage: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_naughty_list_gold")]
+    pub stats_gold_source_item_naughty_list_gold: Vec<u32>,
+    #[serde(rename = "stats.gold_source_item_naughty_list_gold_orbs")]
+    pub stats_gold_source_item_naughty_list_gold_orbs: Vec<u32>,
     #[serde(rename = "power_up_buffs.type")]
     pub power_up_buffs_type: Vec<String>,
     #[serde(rename = "power_up_buffs.value")]
@@ -902,6 +934,70 @@ impl From<(&MatchShared<'_>, bool, &Players)> for ClickhouseMatchPlayer {
             ),
             stats_gold_source_item_goose_egg_gold_orbs: gold(
                 EGoldSource::KEItemGooseEgg,
+                GoldSource::gold_orbs,
+            ),
+            stats_gold_source_item_scrooges_ledger_kills: gold(
+                EGoldSource::KEItemScroogesLedger,
+                GoldSource::kills,
+            ),
+            stats_gold_source_item_scrooges_ledger_damage: gold(
+                EGoldSource::KEItemScroogesLedger,
+                GoldSource::damage,
+            ),
+            stats_gold_source_item_scrooges_ledger_gold: gold(
+                EGoldSource::KEItemScroogesLedger,
+                GoldSource::gold,
+            ),
+            stats_gold_source_item_scrooges_ledger_gold_orbs: gold(
+                EGoldSource::KEItemScroogesLedger,
+                GoldSource::gold_orbs,
+            ),
+            stats_gold_source_item_charity_kettle_kills: gold(
+                EGoldSource::KEItemCharityKettle,
+                GoldSource::kills,
+            ),
+            stats_gold_source_item_charity_kettle_damage: gold(
+                EGoldSource::KEItemCharityKettle,
+                GoldSource::damage,
+            ),
+            stats_gold_source_item_charity_kettle_gold: gold(
+                EGoldSource::KEItemCharityKettle,
+                GoldSource::gold,
+            ),
+            stats_gold_source_item_charity_kettle_gold_orbs: gold(
+                EGoldSource::KEItemCharityKettle,
+                GoldSource::gold_orbs,
+            ),
+            stats_gold_source_item_six_geese_a_laying_kills: gold(
+                EGoldSource::KEItemSixGeeseALaying,
+                GoldSource::kills,
+            ),
+            stats_gold_source_item_six_geese_a_laying_damage: gold(
+                EGoldSource::KEItemSixGeeseALaying,
+                GoldSource::damage,
+            ),
+            stats_gold_source_item_six_geese_a_laying_gold: gold(
+                EGoldSource::KEItemSixGeeseALaying,
+                GoldSource::gold,
+            ),
+            stats_gold_source_item_six_geese_a_laying_gold_orbs: gold(
+                EGoldSource::KEItemSixGeeseALaying,
+                GoldSource::gold_orbs,
+            ),
+            stats_gold_source_item_naughty_list_kills: gold(
+                EGoldSource::KEItemNaughtyList,
+                GoldSource::kills,
+            ),
+            stats_gold_source_item_naughty_list_damage: gold(
+                EGoldSource::KEItemNaughtyList,
+                GoldSource::damage,
+            ),
+            stats_gold_source_item_naughty_list_gold: gold(
+                EGoldSource::KEItemNaughtyList,
+                GoldSource::gold,
+            ),
+            stats_gold_source_item_naughty_list_gold_orbs: gold(
+                EGoldSource::KEItemNaughtyList,
                 GoldSource::gold_orbs,
             ),
             power_up_buffs_type: value
