@@ -49,12 +49,12 @@ const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 const REACH: Record<ChartProbePoint["source"], number> = { mouse: 12, touch: 24, keyboard: 32 };
 
 /**
- * The world, Cloudflare's data centers and our server, with every request drawn as it happens. One for our server
+ * The world, Cloudflare's data centers, our server and the data lake, with every request drawn as it happens. One for our server
  * travels from the client to its Cloudflare edge, on to the data center that hands it to us and to our server, and its
  * response back the same way, colored by its status. One Cloudflare answers itself (an API cache hit, the website, an
- * asset) bounces off the client's edge. With reduced motion nothing travels: a dot where each request came from fades.
+ * asset) bounces off the client's edge. A data lake file that is not cached there travels on to the lake in Europe. With reduced motion nothing travels: a dot where each request came from fades.
  * The wheel, a pinch, a double click or the buttons zoom in on a region, and a drag pans it. Hovering, tapping or
- * stepping the probe onto a data center or our server names it, with its traffic of the last minute. Pressing entries
+ * stepping the probe onto a data center, our server or the data lake names it, with its traffic of the last minute. Pressing entries
  * of the key draws only those kinds.
  */
 export function LiveRequestMap({ subscribe, stats = null, edge = null, className, ...props }: LiveRequestMapProps) {
@@ -125,7 +125,7 @@ export function LiveRequestMap({ subscribe, stats = null, edge = null, className
         <canvas
           ref={trafficRef}
           {...targetProps}
-          aria-label="World map of the live requests to deadlock-api.com: requests to the API travel from the player to a Cloudflare data center, on to our server in Helsinki and back; requests Cloudflare answers itself bounce off the player's data center"
+          aria-label="World map of the live requests to deadlock-api.com: requests to the API travel from the player to a Cloudflare data center, on to our server in Helsinki and back; requests Cloudflare answers itself bounce off the player's data center; data lake files it has not cached come from the lake in Europe"
           className={cn("absolute inset-0 size-full", targetProps.className)}
         />
         <ChartProbeCard

@@ -28,7 +28,8 @@ const CACHED: &[&str] = &["hit", "stale", "updating", "revalidated"];
 /// Snippet, firewall blocks, client aborts. On the API host these stay out of the hit rate.
 const NOT_CACHEABLE: &str = "none";
 
-/// What Cloudflare served without the API.
+/// What Cloudflare served without the API. The data lake has two kinds: files it answered at its
+/// edge, and files it read from the lake's bucket in Europe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EdgeKind {
     ApiCache = 0,
@@ -36,6 +37,7 @@ enum EdgeKind {
     Assets = 2,
     Other = 3,
     DataLake = 4,
+    DataLakeOrigin = 5,
 }
 
 impl EdgeKind {
@@ -44,7 +46,11 @@ impl EdgeKind {
             return CACHED.contains(&cache_status).then_some(Self::ApiCache);
         }
         Some(if host == DATA_LAKE_HOST {
-            Self::DataLake
+            if CACHED.contains(&cache_status) || cache_status == NOT_CACHEABLE {
+                Self::DataLake
+            } else {
+                Self::DataLakeOrigin
+            }
         } else if WEBSITE_HOSTS.contains(&host) {
             Self::Website
         } else if host.starts_with(ASSETS_PREFIX) {
@@ -324,6 +330,16 @@ mod tests {
             Some(EdgeKind::DataLake)
         );
         assert_eq!(
+            EdgeKind::of("data.deadlock-api.com", "none"),
+            Some(EdgeKind::DataLake)
+        );
+        for status in ["miss", "expired", "bypass", "dynamic"] {
+            assert_eq!(
+                EdgeKind::of("data.deadlock-api.com", status),
+                Some(EdgeKind::DataLakeOrigin)
+            );
+        }
+        assert_eq!(
             EdgeKind::of("e.deadlock-api.com", "hit"),
             Some(EdgeKind::Other)
         );
@@ -336,6 +352,8 @@ mod tests {
             group(API_HOST, "stale", "FRA", 2),
             group(API_HOST, "miss", "FRA", 100),
             group("data.deadlock-api.com", "hit", "FRA", 3),
+            group("data.deadlock-api.com", "miss", "FRA", 6),
+            group("data.deadlock-api.com", "dynamic", "FRA", 2),
             group("e.deadlock-api.com", "dynamic", "FRA", 4),
             group("demo-extracts.deadlock-api.com", "miss", "FRA", 1),
         ]);
@@ -344,7 +362,8 @@ mod tests {
             vec![
                 (0, "FRA".to_owned(), "DE".to_owned(), 7),
                 (3, "FRA".to_owned(), "DE".to_owned(), 5),
-                (4, "FRA".to_owned(), "DE".to_owned(), 3)
+                (4, "FRA".to_owned(), "DE".to_owned(), 3),
+                (5, "FRA".to_owned(), "DE".to_owned(), 8)
             ]
         );
     }

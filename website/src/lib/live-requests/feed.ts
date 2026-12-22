@@ -3,6 +3,12 @@ import { CLOUDFLARE_COLOS, LAND_GRID, LAND_MASK } from "./geo-data";
 /** Where the API runs: Hetzner, Helsinki. */
 export const ORIGIN = { lat: 60.17, lon: 24.94, city: "Helsinki" } as const;
 
+/**
+ * Where the data lake is drawn. Its bucket is in Europe, its city unknown: a point in the middle of the continent, off
+ * the big data centers.
+ */
+export const LAKE = { lat: 48.8, lon: 14.5 } as const;
+
 /** One sampled request of the feed. */
 export interface LiveRequest {
   /** When it finished, in milliseconds after the batch's start. */
@@ -83,9 +89,12 @@ interface WireBatch {
   e: WireRow[];
 }
 
-/** What Cloudflare answered itself, without our server. */
+/** What Cloudflare served without our server. */
 export const EDGE_KINDS = ["apiCache", "website", "assets", "other", "lake"] as const;
 export type EdgeKind = (typeof EDGE_KINDS)[number];
+
+/** The feed's number for a data lake file read from the lake itself, not from the cache of the data center. */
+const WIRE_LAKE_ORIGIN = EDGE_KINDS.length;
 
 /** One (kind, data center, client country) group of a minute of Cloudflare-served requests. */
 export interface EdgeGroup {
@@ -93,6 +102,8 @@ export interface EdgeGroup {
   colo: string;
   country: string;
   count: number;
+  /** Whether the data center passed them on to the data lake in Europe instead of answering from its cache. */
+  toLake: boolean;
 }
 
 /** A minute of the requests Cloudflare answered itself, a few minutes behind real time. */
@@ -133,9 +144,10 @@ function parseEdgeMinute(wire: WireEdgeMinute): EdgeMinute | null {
   const perSecond: Record<EdgeKind, number> = { apiCache: 0, website: 0, assets: 0, other: 0, lake: 0 };
   const groups: EdgeGroup[] = [];
   for (const [kindIndex, colo, country, count] of wire.g) {
-    const kind = EDGE_KINDS[kindIndex];
+    const toLake = kindIndex === WIRE_LAKE_ORIGIN;
+    const kind = toLake ? "lake" : EDGE_KINDS[kindIndex];
     if (!kind || !CLOUDFLARE_COLOS[colo]) continue;
-    groups.push({ kind, colo, country, count });
+    groups.push({ kind, colo, country, count, toLake });
     perSecond[kind] += count / 60;
   }
   const s = wire.s;
@@ -437,16 +449,16 @@ export function colos(): [string, number, number][] {
   return Object.entries(CLOUDFLARE_COLOS).map(([code, [lat, lon]]) => [code, lat, lon]);
 }
 
-/** A mark of the map a point is on: our API server or a Cloudflare data center. */
-export type MapPlace = { kind: "origin" } | { kind: "colo"; code: string; city: string };
+/** A mark of the map a point is on: our API server, the data lake or a Cloudflare data center. */
+export type MapPlace = { kind: "origin" } | { kind: "lake" } | { kind: "colo"; code: string; city: string };
 
 /** The data centers where the map draws them, on its land, decoded once. */
 let coloSpots: { code: string; city: string; lat: number; lon: number }[] | null = null;
 
 /**
  * The mark nearest a point of the map, within `reach` CSS pixels of it; null when none is. `at` is in CSS pixels of the
- * map's box (`width` × `height`), drawn through `view` (the renderer's zoom). Our server is a disc, so a point on it
- * picks the server over the data centers beside it.
+ * map's box (`width` × `height`), drawn through `view` (the renderer's zoom). Our server and the data lake are discs, so
+ * a point on one picks it over the data centers beside it.
  */
 export function placeAt(
   size: { width: number; height: number },
@@ -464,14 +476,19 @@ export function placeAt(
     const [x, y] = screen(point);
     return Math.hypot(x - at.x, y - at.y);
   };
-  // The renderer's disc: 1.3 cells, grown on screen with the square root of the zoom.
-  const originRadius = (frame.width / 360) * 1.3 * Math.sqrt(view.scale);
+  // The renderer's discs: 1.3 cells, grown on screen with the square root of the zoom.
+  const discRadius = (frame.width / 360) * 1.3 * Math.sqrt(view.scale);
   let best: MapPlace | null = null;
   let bestDistance = reach;
-  const origin = Math.max(0, distance(project(frame, ORIGIN.lat, ORIGIN.lon)) - originRadius);
-  if (origin <= bestDistance) {
-    best = { kind: "origin" };
-    bestDistance = origin;
+  for (const [kind, { lat, lon }] of [
+    ["origin", ORIGIN],
+    ["lake", LAKE],
+  ] as const) {
+    const d = Math.max(0, distance(project(frame, lat, lon)) - discRadius);
+    if (d < bestDistance) {
+      best = { kind };
+      bestDistance = d;
+    }
   }
   coloSpots ??= Object.entries(CLOUDFLARE_COLOS).map(([code, [lat, lon, city]]) => {
     const [landLat, landLon] = onLand(lat, lon);

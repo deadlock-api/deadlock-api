@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fitMap, ORIGIN, placeAt, project } from "./feed";
+import { fitMap, LAKE, ORIGIN, parseMessage, placeAt, project } from "./feed";
 import { CLOUDFLARE_COLOS } from "./geo-data";
 
 const SIZE = { width: 1600, height: 640 };
@@ -20,6 +20,30 @@ test("placeAt names the data center under the point", () => {
 
 test("placeAt picks our server on its disc over the data center beside it", () => {
   assert.deepEqual(placeAt(SIZE, IDENTITY, screenOf(ORIGIN.lat, ORIGIN.lon), 12), { kind: "origin" });
+});
+
+test("placeAt picks the data lake on its disc", () => {
+  assert.deepEqual(placeAt(SIZE, IDENTITY, screenOf(LAKE.lat, LAKE.lon), 12), { kind: "lake" });
+});
+
+test("parseMessage: lake files from the cache and from the lake are one kind, told apart by toLake", () => {
+  const { edge } = parseMessage(
+    JSON.stringify({
+      hm: {
+        m: 1,
+        g: [
+          [4, "SYD", "AU", 60],
+          [5, "SYD", "AU", 120],
+          [6, "SYD", "AU", 600],
+        ],
+      },
+    }),
+  );
+  assert.deepEqual(edge?.groups, [
+    { kind: "lake", colo: "SYD", country: "AU", count: 60, toLake: false },
+    { kind: "lake", colo: "SYD", country: "AU", count: 120, toLake: true },
+  ]);
+  assert.equal(edge?.perSecond.lake, 3);
 });
 
 test("placeAt finds nothing in the open sea", () => {

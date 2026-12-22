@@ -37,7 +37,7 @@ function LivePage() {
     <PageShell height="viewport">
       <PageHeader
         title="Live API Traffic"
-        description="Every dot is a request to deadlock-api.com. API requests travel from the player to their nearest Cloudflare data center, across Cloudflare's network to the one next to our server, on to our server in Helsinki and all the way back. Requests Cloudflare answers itself (cached API answers, the website, images) bounce off the player's data center; they are drawn at the rate Cloudflare reports, a few minutes late. Beside it, the matches being written to our database stream in, about a minute behind."
+        description="Every dot is a request to deadlock-api.com. API requests travel from the player to their nearest Cloudflare data center, across Cloudflare's network to the one next to our server, on to our server in Helsinki and all the way back. Requests Cloudflare answers itself (cached API answers, the website, images) bounce off the player's data center. Our data lake is stored in Europe, so its files travel from there unless that data center has them cached. Both are drawn at the rate Cloudflare reports, a few minutes late. Beside it, the matches being written to our database stream in, about a minute behind."
         actions={
           <Badge variant={status === "live" ? "soft" : "outline"}>
             <Inline gap={1.5} align="center">

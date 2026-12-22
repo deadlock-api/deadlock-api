@@ -35,9 +35,9 @@ const STATS = {
 const EDGE: EdgeMinute = {
   start: 0,
   groups: [
-    { kind: "website", colo: "FRA", country: "DE", count: 600 },
-    { kind: "assets", colo: "FRA", country: "XX", count: 6000 },
-    { kind: "assets", colo: "AMS", country: "NL", count: 60 },
+    { kind: "website", colo: "FRA", country: "DE", count: 600, toLake: false },
+    { kind: "assets", colo: "FRA", country: "XX", count: 6000, toLake: false },
+    { kind: "assets", colo: "AMS", country: "NL", count: 60, toLake: false },
   ],
   perSecond: { apiCache: 0, website: 10, assets: 101, other: 0, lake: 0 },
   cache: null,
@@ -72,6 +72,29 @@ test("markReading: our server by its role, with its load", () => {
     reading.rows.map((row) => row.label),
     ["Requests", "In progress", "Median time", "Errors (5xx)", "Database queries"],
   );
+});
+
+test("markReading: the data lake tells its own reads from the cached ones, and the data center what it passed on", () => {
+  const edge: EdgeMinute = {
+    ...EDGE,
+    groups: [
+      { kind: "lake", colo: "FRA", country: "DE", count: 30, toLake: false },
+      { kind: "lake", colo: "FRA", country: "DE", count: 90, toLake: true },
+    ],
+    perSecond: { ...EDGE.perSecond, lake: 2 },
+  };
+  assert.deepEqual(markReading({ kind: "lake" }, null, edge), {
+    title: "Data lake",
+    subtitle: "Stored in Europe",
+    rows: [
+      { label: "Files read here", value: "90/min" },
+      { label: "From Cloudflare's cache", value: "30/min" },
+    ],
+  });
+  assert.deepEqual(markReading(FRA, null, edge).rows.slice(0, 2), [
+    { label: "Answered by Cloudflare", value: "30/min" },
+    { label: "To the data lake", value: "90/min" },
+  ]);
 });
 
 test("markReading: only the name before the first batch", () => {
