@@ -17,7 +17,7 @@
 use itertools::Itertools as _;
 
 use super::common_filters::{
-    MatchInfoFilters, id_list, is_non_empty, join_filters, rollup_badge_filters,
+    MatchInfoFilters, SOULS_VIEW, id_list, is_non_empty, join_filters, rollup_badge_filters,
 };
 use super::player_performance_curve::{PlayerPerformanceCurveQuery, curve_metrics};
 use super::power_up_buffs::{PERMANENT_BUFF_TIMES, PERMANENT_BUFFS_AT_TICKS};
@@ -139,7 +139,7 @@ FROM (
     SELECT duration_s{arrays},
         arrayMap(t -> if({absolute}, t, {NO_TIME}), stats.time_stamp_s) AS absolute_times,
         arrayMap(t -> {percent}, stats.time_stamp_s) AS percent_times
-    FROM default.match_player
+    FROM {SOULS_VIEW}
     WHERE match_mode IN ('Ranked', 'Unranked')
         AND {since_clause}
         AND duration_s > 0
@@ -397,7 +397,7 @@ fn edge_parts(
             "SELECT {bucket_key}toUInt32({edge_time}) AS gt, {sums}, sum({edge_position}) AS position_sum
         FROM (
             SELECT duration_s{edge_bucket}{arrays}
-            FROM match_player
+            FROM {SOULS_VIEW}
             WHERE {match_mode_filter}
                 AND {game_mode_filter}
                 AND duration_s > 0{info_filters}{hero_filter}

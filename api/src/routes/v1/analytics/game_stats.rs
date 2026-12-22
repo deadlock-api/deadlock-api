@@ -11,8 +11,8 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::ROLLUP_STATE_SETTINGS;
 use super::common_filters::{
-    BucketQuery, MatchScope, PlayerFilters, account_match_prefilter, filter_protected_accounts,
-    is_non_empty, join_filters, round_timestamps,
+    BucketQuery, MatchScope, PlayerFilters, SOULS_VIEW, account_match_prefilter,
+    filter_protected_accounts, is_non_empty, join_filters, round_timestamps,
 };
 use super::rollup_window::{Coverage, DaySplit, EdgeRows, Rollup, RollupFilters};
 use crate::context::AppState;
@@ -394,7 +394,7 @@ fn build_query(query: &GameStatsQuery) -> String {
         avg(permanent_buffs) AS avg_permanent_buffs,
         avg(permanent_buffs * 60 / greatest(1, duration_s)) AS avg_permanent_buffs_per_min,
         avg(first_permanent_buff_time_s) AS avg_first_permanent_buff_time_s
-    FROM match_player
+    FROM {SOULS_VIEW}
     WHERE {match_mode_filter}
         AND {game_mode_filter}
         {info_filters}
@@ -530,7 +530,7 @@ fn agg_rows(
     format!(
         "SELECT
     {grain_select}{measures}
-FROM default.match_player
+FROM {SOULS_VIEW}
 WHERE match_mode IN ('Ranked', 'Unranked') AND account_id != 0 AND {where_clause}{group_by}"
     )
 }

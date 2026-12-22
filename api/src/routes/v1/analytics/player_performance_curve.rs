@@ -10,7 +10,7 @@ use tracing::debug;
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    BucketQuery as CommonBucket, MatchScope, PlayerFilters, account_match_prefilter,
+    BucketQuery as CommonBucket, MatchScope, PlayerFilters, SOULS_VIEW, account_match_prefilter,
     filter_protected_accounts, id_list, join_filters, round_timestamps,
 };
 use super::player_performance_curve_agg;
@@ -621,7 +621,7 @@ fn build_query(query: &PlayerPerformanceCurveQuery) -> String {
         "
     WITH t_players AS (
             SELECT stats.time_stamp_s as timestamp_s, stats.net_worth as net_worths, stats.kills as kills_arr, stats.deaths as deaths_arr, stats.assists as assists_arr{players_sources}{players_buffs}, duration_s{bucket_column}
-            FROM match_player
+            FROM {SOULS_VIEW}
             WHERE {match_mode_filter}
                 AND {game_mode_filter}
                 AND duration_s > 0
