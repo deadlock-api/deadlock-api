@@ -60,14 +60,21 @@ impl Store for MemoryStore {
             .iter()
             .map(|window| usage(&logs, charge.now, window))
             .collect();
-        let admitted = usages
-            .iter()
-            .zip(charge.windows)
-            .all(|(usage, window)| usage.fits(window, charge.cost));
+        let exceeded = |shared| {
+            usages
+                .iter()
+                .zip(charge.windows)
+                .any(|(usage, window)| window.shared == shared && !usage.fits(window, charge.cost))
+        };
+        let (own_exceeded, shared_exceeded) = (exceeded(false), exceeded(true));
+        // A request only the shared windows reject is recorded nowhere.
+        let record_own = own_exceeded || !shared_exceeded;
+        let admitted = !own_exceeded && !shared_exceeded;
         let logs_to_record = charge
-            .always
+            .own
             .iter()
-            .chain(charge.if_admitted.iter().filter(|_| admitted));
+            .filter(|_| record_own)
+            .chain(charge.shared.iter().filter(|_| admitted));
         for log in logs_to_record {
             record(&mut logs, log, &charge);
         }

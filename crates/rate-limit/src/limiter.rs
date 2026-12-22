@@ -37,9 +37,10 @@ impl<T: Store> RateLimiter<T> {
     /// Charges a request by `client` costing `cost` against every quota of `limit`, admitting it
     /// if it fits in all of them.
     ///
-    /// The request counts against the client's subjects even when it is rejected, so a client
-    /// that keeps retrying stays locked out; it only counts against shared quotas once it is
-    /// admitted, so one client cannot use up everyone's budget.
+    /// A request over one of the client's own quotas still counts against its subjects, so a
+    /// client that keeps retrying stays locked out, but not against shared quotas, so one client
+    /// cannot use up everyone's budget. A request that only a shared quota rejects counts against
+    /// nothing, so a client does not pay for a budget others used up.
     ///
     /// Returns the status of the quota with the least left, or `None` if `limit` has no quotas
     /// or the store failed.
@@ -79,14 +80,14 @@ impl<T: Store> RateLimiter<T> {
             return;
         }
         let keys = keys(client, limit);
-        let (always, shared, _) = plan(limit, &keys);
+        let (own, shared, _) = plan(limit, &keys);
         // No windows to check, so the store admits it and records it in the shared logs too.
         let charge = Charge {
             cost,
             now,
-            always: &always,
+            own: &own,
             windows: &[],
-            if_admitted: &shared,
+            shared: &shared,
         };
         let started = Instant::now();
         let recorded = self.store.charge(charge).await;
@@ -113,13 +114,13 @@ impl<T: Store> RateLimiter<T> {
         }
 
         let keys = keys(client, limit);
-        let (always, shared, windows) = plan(limit, &keys);
+        let (own, shared, windows) = plan(limit, &keys);
         let charge = Charge {
             cost,
             now,
-            always: &always,
+            own: &own,
             windows: &windows,
-            if_admitted: &shared,
+            shared: &shared,
         };
         let started = Instant::now();
         let usages = self.store.charge(charge).await;
@@ -173,13 +174,14 @@ fn plan<'a, S: Scope>(
     limit: RateLimit<'a, S>,
     keys: &'a [Option<String>],
 ) -> (Vec<Log<'a>>, Vec<Log<'a>>, Vec<Window<'a>>) {
-    let mut always: Vec<Log<'_>> = Vec::new();
+    let mut own: Vec<Log<'_>> = Vec::new();
     let mut shared: Vec<Log<'_>> = Vec::new();
     let mut windows = Vec::with_capacity(limit.quotas.len());
     for (quota, key) in limit.quotas.iter().zip(keys) {
+        let is_shared = key.is_none();
         let (logs, key) = key
             .as_deref()
-            .map_or((&mut shared, limit.bucket), |key| (&mut always, key));
+            .map_or((&mut shared, limit.bucket), |key| (&mut own, key));
         match logs.iter_mut().find(|log| log.key == key) {
             Some(log) => log.retention = log.retention.max(quota.period),
             None => logs.push(Log {
@@ -191,9 +193,10 @@ fn plan<'a, S: Scope>(
             key,
             period: quota.period,
             limit: quota.limit,
+            shared: is_shared,
         });
     }
-    (always, shared, windows)
+    (own, shared, windows)
 }
 
 fn count(bucket: &str, outcome: &'static str) {
@@ -394,6 +397,32 @@ mod tests {
         }
         limiter
             .charge_at(&("b", "y"), limit, ONE, at(10))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn requests_rejected_by_a_shared_quota_do_not_count_against_the_subject() {
+        let limiter = RateLimiter::new(MemoryStore::new());
+        let quotas = [
+            Quota::new(By::Address, 2, MIN),
+            Quota::new(By::Everyone, 1, MIN),
+        ];
+        let limit = RateLimit::new("b", &quotas);
+        limiter
+            .charge_at(&("a", "x"), limit, ONE, at(0))
+            .await
+            .unwrap();
+        for secs in 1..10 {
+            let Exceeded(status) = limiter
+                .charge_at(&("b", "y"), limit, ONE, at(secs))
+                .await
+                .unwrap_err();
+            assert_eq!(status.quota.scope, By::Everyone);
+        }
+        // The shared budget is free again, and the address has used none of its own.
+        limiter
+            .charge_at(&("b", "y"), limit, ONE, at(60))
             .await
             .unwrap();
     }

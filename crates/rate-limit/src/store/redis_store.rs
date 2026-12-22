@@ -52,9 +52,9 @@ impl Store for RedisStore {
         invocation
             .arg(micros(charge.now))
             .arg(charge.cost.get())
-            .arg(charge.always.len())
-            .arg(charge.if_admitted.len());
-        for log in charge.always.iter().chain(charge.if_admitted) {
+            .arg(charge.own.len())
+            .arg(charge.shared.len());
+        for log in charge.own.iter().chain(charge.shared) {
             invocation
                 .key(format!("{KEY_PREFIX}{}", log.key))
                 .arg(saturating_micros(log.retention));
@@ -63,7 +63,8 @@ impl Store for RedisStore {
             invocation
                 .key(format!("{KEY_PREFIX}{}", window.key))
                 .arg(charge.now.checked_sub(window.period).map_or(0, micros))
-                .arg(window.limit);
+                .arg(window.limit)
+                .arg(u8::from(window.shared));
         }
         let reply: Vec<i64> = invocation
             .invoke_async(&mut self.connection.clone())

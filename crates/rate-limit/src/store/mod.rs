@@ -25,20 +25,24 @@ pub struct Window<'a> {
     pub key: &'a str,
     pub period: Duration,
     pub limit: u64,
+    /// Whether `key` counts everyone's requests rather than the client's own.
+    pub shared: bool,
 }
 
 /// One request to charge.
 ///
-/// The request is recorded in `always` first, so a client that keeps retrying stays locked out.
-/// It is admitted if, without it, every window has room for `cost` more, and only then is it
-/// recorded in `if_admitted`, so a rejected request does not use up a shared budget.
+/// It is admitted if, without it, every window has room for `cost` more, and then recorded in all
+/// logs. A request that one of the client's own windows rejects is still recorded in `own`, so a
+/// client that keeps retrying stays locked out, but not in `shared`, so it does not use up a
+/// shared budget. A request that only shared windows reject is recorded nowhere: the client did
+/// not exceed its own limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Charge<'a> {
     pub cost: NonZeroU64,
     pub now: SystemTime,
-    pub always: &'a [Log<'a>],
+    pub own: &'a [Log<'a>],
     pub windows: &'a [Window<'a>],
-    pub if_admitted: &'a [Log<'a>],
+    pub shared: &'a [Log<'a>],
 }
 
 /// What a [`Window`] held before the request.
@@ -97,6 +101,14 @@ pub(crate) mod conformance {
             key,
             period: Duration::from_secs(secs),
             limit,
+            shared: false,
+        }
+    }
+
+    fn shared_window(key: &str, secs: u64, limit: u64) -> Window<'_> {
+        Window {
+            shared: true,
+            ..window(key, secs, limit)
         }
     }
 
@@ -104,17 +116,17 @@ pub(crate) mod conformance {
         store: &S,
         cost: u64,
         secs: u64,
-        always: &[Log<'_>],
+        own: &[Log<'_>],
         windows: &[Window<'_>],
-        if_admitted: &[Log<'_>],
+        shared: &[Log<'_>],
     ) -> Vec<Usage> {
         store
             .charge(Charge {
                 cost: NonZeroU64::new(cost).unwrap(),
                 now: at(secs),
-                always,
+                own,
                 windows,
-                if_admitted,
+                shared,
             })
             .await
             .unwrap()
@@ -158,7 +170,7 @@ pub(crate) mod conformance {
         assert_eq!(usages[0].used, 6);
 
         // A request that fits is recorded in the shared log, one that does not fit is not.
-        let fits = [window(own, 60, open), window(shared, 60, 2)];
+        let fits = [window(own, 60, open), shared_window(shared, 60, 2)];
         charge(store, 2, 51, &[log(own)], &fits, &[log(shared)]).await;
         let usages = charge(store, 1, 52, &[log(own)], &fits, &[log(shared)]).await;
         assert_eq!(usages[1].used, 2);
@@ -172,7 +184,23 @@ pub(crate) mod conformance {
 
         // Past the retention of two minutes, only the requests at 30 s and later remain.
         let usages = charge(store, 1, 140, &[log(own)], &[window(own, 120, open)], &[]).await;
-        assert_eq!(usages[0].used, 4 + 5 + 1 + 1 + 2 + 1);
+        assert_eq!(usages[0].used, 4 + 5 + 1 + 1 + 2);
         assert_eq!(usages[0].oldest, Some(at(30)));
+
+        // A request over a shared limit only is recorded nowhere, one over its own limit is
+        // recorded in its own log, whether or not it is over the shared limit too.
+        let logs = (&[log(own)], &[log(shared)]);
+        for (own_limit, shared_limit, own_used, shared_used) in
+            [(9, 0, 0, 0), (0, 9, 1, 0), (0, 0, 2, 0), (9, 9, 3, 1)]
+        {
+            let windows = [
+                window(own, 60, own_limit),
+                shared_window(shared, 60, shared_limit),
+            ];
+            charge(store, 1, 300, logs.0, &windows, logs.1).await;
+            let read = [window(own, 60, open), shared_window(shared, 60, open)];
+            let usages = charge(store, 1, 300, &[], &read, &[]).await;
+            assert_eq!((usages[0].used, usages[1].used), (own_used, shared_used));
+        }
     }
 }
