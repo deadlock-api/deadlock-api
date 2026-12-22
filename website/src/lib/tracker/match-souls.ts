@@ -22,6 +22,10 @@ export const SOUL_FIELDS = [
   "gold_item_trophy_collector",
   "gold_item_cultist_sacrifice",
   "gold_item_goose_egg",
+  "gold_item_scrooges_ledger",
+  "gold_item_charity_kettle",
+  "gold_item_six_geese_a_laying",
+  "gold_item_naughty_list",
 ] as const;
 
 export type SoulField = (typeof SOUL_FIELDS)[number];
@@ -61,6 +65,10 @@ const REST_GOLD_SOURCE: Partial<Record<SoulField, number>> = {
   gold_item_cultist_sacrifice: 11,
   gold_breakable: 12,
   gold_item_goose_egg: 13,
+  gold_item_scrooges_ledger: 14,
+  gold_item_charity_kettle: 15,
+  gold_item_six_geese_a_laying: 16,
+  gold_item_naughty_list: 17,
 };
 
 export interface RestSoulSample {

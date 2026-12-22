@@ -662,6 +662,10 @@ function demoSouls(rng: Rng, netWorth: number, teamUrn: number): PlayerSouls {
     gold_item_trophy_collector: 0,
     gold_item_cultist_sacrifice: 0,
     gold_item_goose_egg: 0,
+    gold_item_scrooges_ledger: 0,
+    gold_item_charity_kettle: 0,
+    gold_item_six_geese_a_laying: 0,
+    gold_item_naughty_list: 0,
   };
 }
 
