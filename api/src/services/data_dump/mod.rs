@@ -126,7 +126,8 @@ struct BaseExport<'a> {
     bounds: bool,
 }
 
-/// One residual window over every partition: what [`DataDump::export_residual`] writes.
+/// One watermark window over every partition: what [`DataDump::export_residual`] and
+/// [`DataDump::export_delta`] write.
 #[derive(Clone, Copy)]
 struct ResidualExport<'a> {
     name: &'a str,
@@ -138,7 +139,7 @@ struct ResidualExport<'a> {
     watermark: &'a str,
     lo: i64,
     hi: i64,
-    /// `residual` (fold), `repack` or `resplit`: names the export steps.
+    /// `residual` (fold), `repack`, `resplit` or `delta`: names the export steps.
     label: &'a str,
 }
 
@@ -692,27 +693,18 @@ impl DataDump {
                     let hi = lo.saturating_add(HOUR).min(now_hi);
                     let mut entries = Vec::new();
                     for &generation in &generations {
-                        let key = self.data_key(&format!(
-                            "{name}/g{generation}/delta/{}-{}-{}",
-                            ts(lo),
-                            ts(hi),
-                            exporter.run_id
-                        ));
-                        let sql = sql::delta_export(&sink, name, &key, watermark, lo, hi);
-                        let step = format!("{name}-g{generation}-delta-{}", ts(hi));
-                        let increment = Increment {
-                            kind: FileKind::Delta,
+                        let delta = ResidualExport {
+                            name,
+                            sink: &sink,
+                            columns,
                             generation,
+                            partition_expr,
+                            watermark,
                             lo,
                             hi,
-                            columns,
+                            label: "delta",
                         };
-                        if let Some(entry) = exporter
-                            .export_increment(&sql, key, &step, partition_expr, increment)
-                            .await?
-                        {
-                            entries.push(entry);
-                        }
+                        entries.extend(self.export_delta(exporter, &delta).await?);
                     }
                     state.files.extend(entries);
                     state.watermark_hi = Some(hi);
@@ -1012,6 +1004,92 @@ impl DataDump {
             }
             let increment = Increment {
                 kind: FileKind::Residual,
+                generation,
+                lo,
+                hi,
+                columns,
+            };
+            files.push(
+                exporter
+                    .increment_entry(key, &written, &window_step, partition_expr, increment)
+                    .await?,
+            );
+        }
+        Ok(files)
+    }
+
+    /// Exports the hourly delta window `d` as files of at most `compaction::MAX_FILE_BYTES`:
+    /// one file, or, when that comes out too big, the window cut at row quantiles of the
+    /// watermark (the big file is deleted). A file over 512 MiB bypasses the edge cache, and
+    /// R2 answers a range starting at its end with the whole object, which `DuckDB`'s vortex
+    /// reader rejects (a 534 MiB delta of 2026-12-19 could not be read).
+    async fn export_delta(
+        &self,
+        exporter: &Exporter,
+        d: &ResidualExport<'_>,
+    ) -> Result<Vec<FileEntry>, DumpError> {
+        let ResidualExport {
+            name,
+            sink,
+            columns,
+            generation,
+            partition_expr,
+            watermark,
+            lo,
+            hi,
+            label,
+        } = *d;
+        // A delta window is a residual window without cutoffs.
+        let no_cutoffs = BTreeMap::new();
+        let step = format!("{name}-g{generation}-{label}-{}", ts(hi));
+        let mut todo = vec![(lo, hi)];
+        let mut files = Vec::new();
+        let mut seq = 0u32;
+        while let Some((lo, hi)) = todo.pop() {
+            shutdown_check()?;
+            let key = self.data_key(&format!(
+                "{name}/g{generation}/delta/{}-{}-{}",
+                ts(lo),
+                ts(hi),
+                exporter.run_id
+            ));
+            let sql = sql::delta_export(sink, name, &key, watermark, lo, hi);
+            let window_step = format!("{step}-{seq}");
+            seq = seq.saturating_add(1);
+            let Some(written) = exporter.export(&sql, &key, &window_step).await? else {
+                continue;
+            };
+            if written.bytes > compaction::MAX_FILE_BYTES {
+                let window = sql::Residual {
+                    partition_expr,
+                    watermark,
+                    lo,
+                    hi,
+                    cutoffs: &no_cutoffs,
+                };
+                let parts = compaction::chunk_count(written.bytes).max(2);
+                let pieces = self
+                    .split_residual(exporter, name, &window, parts, &window_step)
+                    .await?;
+                if pieces.len() > 1 {
+                    warn!(
+                        key,
+                        bytes = written.bytes,
+                        "data dump: delta file over the size limit; exporting it in {} pieces",
+                        pieces.len()
+                    );
+                    exporter.delete(&key).await?;
+                    todo.extend(pieces.into_iter().rev());
+                    continue;
+                }
+                warn!(
+                    key,
+                    bytes = written.bytes,
+                    "data dump: delta file over the size limit cannot be split further"
+                );
+            }
+            let increment = Increment {
+                kind: FileKind::Delta,
                 generation,
                 lo,
                 hi,

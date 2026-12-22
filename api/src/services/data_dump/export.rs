@@ -139,23 +139,6 @@ impl Exporter {
         Ok(Some(Exported { rows, bytes }))
     }
 
-    /// Exports an increment file (see [`Self::export`]) and counts its rows per partition.
-    pub(crate) async fn export_increment(
-        &self,
-        sql: &str,
-        key: String,
-        step: &str,
-        partition_expr: &str,
-        increment: Increment,
-    ) -> Result<Option<FileEntry>, DumpError> {
-        let Some(written) = self.export(sql, &key, step).await? else {
-            return Ok(None);
-        };
-        self.increment_entry(key, &written, step, partition_expr, increment)
-            .await
-            .map(Some)
-    }
-
     /// The manifest entry of an exported increment file, with its rows per partition.
     pub(crate) async fn increment_entry(
         &self,
