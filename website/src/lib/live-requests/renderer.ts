@@ -4,6 +4,7 @@ import {
   type EdgeMinute,
   fitMap,
   isLand,
+  LAKE,
   landPoints,
   type LiveBatch,
   type MapFrame,
@@ -37,18 +38,20 @@ export interface LiveMapPalette {
   lake: string;
 }
 
-/** Color slots: a request on its way in, its response by status, then the five kinds Cloudflare answers itself. */
+/** Color slots: a request on its way in, its response by status, then the five kinds served without our server. */
 const SLOT_LAYERS = ["request", "ok", "clientError", "serverError", ...EDGE_KINDS] as const;
-/** What the map draws, each of which the reader can hide: the color slots, and our server. */
+/** What the map draws, each of which the reader can hide: the color slots (the lake's with its mark), and our server. */
 export type LiveMapLayer = (typeof SLOT_LAYERS)[number] | "origin";
 const IN = 0;
 const OK = 1;
 const EDGE_SLOT = 4;
 const SLOTS = 9;
+const LAKE_SLOT = EDGE_SLOT + EDGE_KINDS.indexOf("lake");
 
 /**
  * A request's round trip. To our server: client → its Cloudflare edge → the data center that hands it to us → our
- * server, and back. Answered by Cloudflare: client → its edge → back. Stops that coincide are dropped.
+ * server, and back. Answered by Cloudflare: client → its edge → back. A data lake file that is not in the edge's
+ * cache: client → its edge → the lake in Europe → back. Stops that coincide are dropped.
  */
 interface Flight {
   born: number;
@@ -118,6 +121,7 @@ export class LiveMapRenderer {
   /** The view changed since the world was last painted: it is repainted with the next frame of traffic. */
   private viewDirty = false;
   private origin: [number, number] = [0, 0];
+  private lake: [number, number] = [0, 0];
   private flights: Flight[] = [];
   private pending: { due: number; flight: Omit<Flight, "born"> }[] = [];
   private edgeMinute: EdgeMinute | null = null;
@@ -127,6 +131,7 @@ export class LiveMapRenderer {
   /** Where each data center is drawn on the current frame, moved onto the map's coast if it sits off it. */
   private coloPoints = new Map<string, [number, number] | null>();
   private originPulse = 0;
+  private lakePulse = 0;
   /** Color slots the reader hid, and whether our server is hidden. */
   private hidden: boolean[] = SLOT_LAYERS.map(() => false);
   private originHidden = false;
@@ -156,6 +161,7 @@ export class LiveMapRenderer {
     this.frame = fitMap(width, height);
     this.coloPoints.clear();
     this.origin = project(this.frame, ORIGIN.lat, ORIGIN.lon);
+    this.lake = project(this.frame, LAKE.lat, LAKE.lon);
     // Trips in flight were placed on the old frame.
     this.flights = [];
     this.pending = [];
@@ -269,12 +275,13 @@ export class LiveMapRenderer {
       this.flights.length > 0 ||
       this.pending.length > 0 ||
       this.originPulse > 0.02 ||
+      this.lakePulse > 0.02 ||
       this.edgeMinute !== null;
     if (busy) this.wake();
     else this.last = 0;
   };
 
-  /** Plays out the Cloudflare minute: every group's requests at its rate, near its data center. */
+  /** Plays out the Cloudflare minute: every group's requests at its rate, near its data center, on to the lake if they go there. */
   private spawnEdge(now: number, dt: number) {
     const minute = this.edgeMinute;
     if (!minute || !dt || !this.frame.width) return;
@@ -295,11 +302,19 @@ export class LiveMapRenderer {
       for (; this.edgeOwed[i] >= 1; this.edgeOwed[i]--) {
         if (this.flights.length >= MAX_FLIGHTS) continue;
         const [ux, uy] = project(this.frame, ...this.clientNear(colo[0], colo[1]));
+        const points = [ux, uy, ex, ey];
+        const legs = [Math.max(120, Math.hypot(ex - ux, ey - uy) / speed)];
+        if (group.toLake) {
+          const [lx, ly] = this.lake;
+          points.push(lx, ly);
+          legs.push(...this.legs([ex, ey, lx, ly]));
+          this.lakePulse += 0.35;
+        }
         // Spread over the frame, so a busy group does not leave in lockstep.
         this.flights.push({
           born: now - Math.random() * dt,
-          points: [ux, uy, ex, ey],
-          legs: [Math.max(120, Math.hypot(ex - ux, ey - uy) / speed)],
+          points,
+          legs,
           dwell: 20,
           inSlot: slot,
           outSlot: slot,
@@ -504,23 +519,27 @@ export class LiveMapRenderer {
       ctx.fill();
     }
 
-    // Our server: a dot with a ring that swells with the traffic.
     this.originPulse = Math.min(this.originPulse * decay, 12);
+    this.lakePulse = Math.min(this.lakePulse * decay, 12);
+    if (!this.hidden[LAKE_SLOT]) this.drawDestination(this.lake, palette.lake, this.lakePulse, cell, mark);
+    if (!this.originHidden) this.drawDestination(this.origin, palette.origin, this.originPulse, cell, mark);
     ctx.globalAlpha = 1;
-    if (this.originHidden) return;
-    const [ox, oy] = this.origin;
+  }
+
+  /** Our server or the data lake: a dot with a ring that swells with the traffic. */
+  private drawDestination([x, y]: [number, number], color: string, pulse: number, cell: number, mark: number) {
+    const { ctx } = this;
     ctx.globalAlpha = 1;
-    ctx.fillStyle = palette.origin;
+    ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.arc(ox, oy, cell * 1.3, 0, Math.PI * 2);
+    ctx.arc(x, y, cell * 1.3, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalAlpha = Math.min(0.8, 0.2 + this.originPulse * 0.08);
-    ctx.strokeStyle = palette.origin;
+    ctx.globalAlpha = Math.min(0.8, 0.2 + pulse * 0.08);
+    ctx.strokeStyle = color;
     ctx.lineWidth = Math.max(mark, cell * 0.4);
     ctx.beginPath();
-    ctx.arc(ox, oy, cell * (2.2 + Math.min(this.originPulse, 12) * 0.35), 0, Math.PI * 2);
+    ctx.arc(x, y, cell * (2.2 + pulse * 0.35), 0, Math.PI * 2);
     ctx.stroke();
-    ctx.globalAlpha = 1;
   }
 
   /**

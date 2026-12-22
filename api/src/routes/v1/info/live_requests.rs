@@ -38,9 +38,9 @@ a slot and `cl` the current slot limit, `cq` / `rr` / `rb` the `ClickHouse` quer
 requests ran and the rows / bytes they read, `r` the route templates of this batch, and `e` the sampled requests as `[offset_ms, lat, lon, country, colo, route_index, status, \
 duration_ms, response_bytes, rows_read]`, where `colo` is the IATA code of the Cloudflare data center that \
 handed the request to the API (the Ray id's, usually one near the API rather than the client's edge) and `lat`, `lon`, `country` and `colo` are null when unknown. `hm` carries a minute \
-of the requests Cloudflare answered itself as `{m: unix_minute, g: [[kind, colo, country, count], ...], \
-s: {tr, cr, tb, cb, at, ac, lr, lb}, d: {lr, lb}}`: kind 0-4 is API cache hits, website, assets, other \
-subdomains, data lake; `s` holds the minute's requests (`tr`) and response bytes (`tb`) with the cached \
+of the requests Cloudflare served without the API as `{m: unix_minute, g: [[kind, colo, country, count], ...], \
+s: {tr, cr, tb, cb, at, ac, lr, lb}, d: {lr, lb}}`: kind 0-5 is API cache hits, website, assets, other \
+subdomains, data lake files answered at the data center, data lake files it read from the lake's bucket in Europe; `s` holds the minute's requests (`tr`) and response bytes (`tb`) with the cached \
 ones (`cr`, `cb`), the API's requests (`at`) with its cached ones (`ac`) and the data lake's requests \
 and bytes (`lr`, `lb`); `d` the data lake's since midnight UTC (null if unavailable). It comes first \
 on connect and then whenever a new minute is complete, a few minutes behind real time. `im` carries \
