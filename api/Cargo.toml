@@ -57,7 +57,7 @@ metrics = "0.25.1"
 bytes = { version = "1.12.2", features = ["serde"] }
 thiserror = "2.0.21"
 rand = "0.10.5"
-quick-xml = { version = "0.42.0", features = ["serde", "serialize"] }
+quick-xml = { version = "0.43.0", features = ["serde", "serialize"] }
 serde-env = "0.3.1"
 regex = "1.13.2"
 mimalloc = { workspace = true }
