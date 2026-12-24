@@ -28,7 +28,7 @@ import {
 } from "~/lib/game-mode";
 import { isPlayableHero } from "~/lib/hero-roster";
 import { defaultTemporalCoverage, defaultUnixRange } from "~/lib/period";
-import { prefetchCached } from "~/lib/prefetch-safe";
+import { catchPrefetch, ensureCached, prefetchCached } from "~/lib/prefetch-safe";
 import { DEFAULT_RANK_RANGE } from "~/lib/rank-utils";
 import { datasetJsonLd, pageTitle, seo, SITE_URL } from "~/lib/seo";
 import { heroesQueryOptions, itemUpgradesQueryOptions, loadPeriodLists } from "~/queries/asset-queries";
@@ -86,7 +86,7 @@ export const Route = createFileRoute("/analytics/builds")({
   loader: async ({ context: { queryClient, preferences }, deps }) => {
     const [lists, heroes] = await Promise.all([
       loadPeriodLists(queryClient),
-      prefetchCached(queryClient, heroesQueryOptions),
+      catchPrefetch(ensureCached(queryClient, heroesQueryOptions)),
     ]);
     const range = defaultUnixRange(lists, preferences.dateFilter);
     // Only a hero the URL names goes in the title: the bare page is the one search engines index, for every hero.
