@@ -26,11 +26,12 @@ import {
   MODE_CONFIG,
   modeFromParams,
 } from "~/lib/game-mode";
+import { isPlayableHero } from "~/lib/hero-roster";
 import { defaultTemporalCoverage, defaultUnixRange } from "~/lib/period";
 import { prefetchCached } from "~/lib/prefetch-safe";
 import { DEFAULT_RANK_RANGE } from "~/lib/rank-utils";
-import { datasetJsonLd, pageTitle, seo } from "~/lib/seo";
-import { itemUpgradesQueryOptions, loadPeriodLists } from "~/queries/asset-queries";
+import { datasetJsonLd, pageTitle, seo, SITE_URL } from "~/lib/seo";
+import { heroesQueryOptions, itemUpgradesQueryOptions, loadPeriodLists } from "~/queries/asset-queries";
 import {
   buildMetaBatches,
   heroBuildMetaQueryOptions,
@@ -72,6 +73,7 @@ export const Route = createFileRoute("/analytics/builds")({
     );
     return {
       heroId: integer(hero, DEFAULT_HERO_ID),
+      heroInUrl: hero !== undefined,
       minRankId: effectiveMinRankId,
       maxRankId: effectiveMaxRankId,
       minMatches: integer(min_matches, DEFAULT_MIN_MATCHES),
@@ -82,9 +84,18 @@ export const Route = createFileRoute("/analytics/builds")({
     };
   },
   loader: async ({ context: { queryClient, preferences }, deps }) => {
-    const lists = await loadPeriodLists(queryClient);
+    const [lists, heroes] = await Promise.all([
+      loadPeriodLists(queryClient),
+      prefetchCached(queryClient, heroesQueryOptions),
+    ]);
     const range = defaultUnixRange(lists, preferences.dateFilter);
-    if (deps.customDates) return { coverage: defaultTemporalCoverage(lists, preferences.dateFilter) };
+    // Only a hero the URL names goes in the title: the bare page is the one search engines index, for every hero.
+    const hero = deps.heroInUrl ? heroes?.find(({ id }) => id === deps.heroId) : undefined;
+    const pageData = {
+      coverage: defaultTemporalCoverage(lists, preferences.dateFilter),
+      hero: hero && isPlayableHero(hero) ? { id: hero.id, name: hero.name } : undefined,
+    };
+    if (deps.customDates) return pageData;
     // The item names of the build tiles and the hero's own win rate the builds are read against, so the server HTML
     // has them instead of "Item" and a placeholder. The heroes pages warm both, so they are usually cached.
     const context = Promise.all([
@@ -127,13 +138,15 @@ export const Route = createFileRoute("/analytics/builds")({
       );
     }
     await context;
-    return { coverage: defaultTemporalCoverage(lists, preferences.dateFilter) };
+    return pageData;
   },
   head: ({ loaderData }) =>
     seo({
-      title: pageTitle(TITLE),
+      // The hero first: a narrow browser tab cuts the end off.
+      title: pageTitle(loaderData?.hero ? `${loaderData.hero.name} Build Stats` : TITLE),
       description: DESCRIPTION,
       path: "/analytics/builds",
+      shareUrl: loaderData?.hero ? `${SITE_URL}/analytics/builds?hero=${loaderData.hero.id}` : undefined,
       jsonLd: datasetJsonLd({
         name: TITLE,
         description: DESCRIPTION,
@@ -148,7 +161,11 @@ export const Route = createFileRoute("/analytics/builds")({
 
 function BuildsPage() {
   const navigate = useNavigate();
-  const [heroParam, setHero] = useQueryState("hero", parseAsInteger.withDefault(DEFAULT_HERO_ID));
+  const [heroParam, setHero] = useQueryState(
+    "hero",
+    // Picking the default hero keeps it in the URL, which the page title reads it from.
+    parseAsInteger.withDefault(DEFAULT_HERO_ID).withOptions({ clearOnDefault: false }),
+  );
   const heroId = useKnownHeroId(heroParam) ?? DEFAULT_HERO_ID;
   const [buildId, setBuildId] = useQueryState("build", parseAsInteger);
   const [minRankId, setMinRankId] = useQueryState("min_rank", parseAsInteger.withDefault(DEFAULT_RANK_RANGE.min));

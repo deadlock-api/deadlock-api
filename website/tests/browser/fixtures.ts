@@ -19,6 +19,7 @@ export const heroes = [
   player_selectable: true,
   disabled: false,
   in_development: false,
+  development_state: "release",
   images: { minimap_image: image, minimap_image_webp: image },
   items: { signature1: "ability_test" },
 }));
