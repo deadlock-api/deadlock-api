@@ -72,6 +72,19 @@ export function buildAbilityTrie(rows: readonly AnalyticsAbilityOrderTreeNode[])
   return root;
 }
 
+/** The ability points Street Brawl hands out before each round, 32 in all: enough to max all four abilities. */
+export const BRAWL_ROUND_POINTS = [6, 6, 5, 5, 10] as const;
+
+/** The first Street Brawl round (from 1) by which a player has been given `points` ability points in all. */
+export function brawlRoundOf(points: number): number {
+  let given = 0;
+  for (const [i, granted] of BRAWL_ROUND_POINTS.entries()) {
+    given += granted;
+    if (points <= given) return i + 1;
+  }
+  return BRAWL_ROUND_POINTS.length;
+}
+
 export function getWinRate(node: AbilityTrieNode): number {
   if (node.matches === 0) return 0;
   return node.wins / node.matches;

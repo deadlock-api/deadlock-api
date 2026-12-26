@@ -10,7 +10,13 @@ import { Button } from "~/components/ui/button";
 import { Separator } from "~/components/ui/separator";
 import { Tooltip, TooltipHeader, TooltipStat, TooltipStats, TooltipTarget } from "~/components/ui/tooltip";
 import type { AbilityTrieNode } from "~/lib/ability-order-utils";
-import { getPickRate, getSortedChildren, getWinRate } from "~/lib/ability-order-utils";
+import {
+  BRAWL_ROUND_POINTS,
+  brawlRoundOf,
+  getPickRate,
+  getSortedChildren,
+  getWinRate,
+} from "~/lib/ability-order-utils";
 import { formatCountNoun } from "~/lib/format";
 import { TONE_TEXT, toneOf } from "~/lib/tone";
 
@@ -35,6 +41,8 @@ export interface AbilityOrderNodeProps {
   totalPointsSpent: number;
   isStreetBrawl: boolean;
   siblingCount: number;
+  /** A sibling is headed by its round, so this node keeps the heading's room and the row's cards line up. */
+  roundRow?: boolean;
   index: number;
 }
 
@@ -42,6 +50,12 @@ export interface AbilityOrderNodeProps {
 const NORMAL_LEVEL_COST = [0, 1, 2, 5] as const;
 // Street Brawl: all start at T0, so T1 = 1, T2 = 2, T3 = 5
 const BRAWL_LEVEL_COST = [1, 2, 5] as const;
+
+/** What a node's upgrade costs, by how often its ability was taken before. */
+function upgradeCost(ancestorAbilityIds: readonly number[], abilityId: number | null, isStreetBrawl: boolean): number {
+  const taken = abilityId === null ? 0 : ancestorAbilityIds.filter((id) => id === abilityId).length;
+  return (isStreetBrawl ? BRAWL_LEVEL_COST : NORMAL_LEVEL_COST)[taken] ?? 0;
+}
 
 const childStagger = {
   hidden: {},
@@ -72,15 +86,17 @@ export default function AbilityOrderNode({
   totalPointsSpent,
   isStreetBrawl,
   siblingCount,
+  roundRow = false,
   index,
 }: AbilityOrderNodeProps) {
   const childrenId = useId();
   const slot = node.abilityId != null ? abilitySlotMap.get(node.abilityId) : undefined;
   const rawLevel = node.abilityId != null ? ancestorAbilityIds.filter((id) => id === node.abilityId).length : 0;
   const abilityLevel = isStreetBrawl ? rawLevel + 1 : rawLevel;
-  const costTable = isStreetBrawl ? BRAWL_LEVEL_COST : NORMAL_LEVEL_COST;
-  const nodeCost = costTable[rawLevel] ?? 0;
-  const cumulativePoints = totalPointsSpent + nodeCost;
+  const cumulativePoints = totalPointsSpent + upgradeCost(ancestorAbilityIds, node.abilityId, isStreetBrawl);
+  // Street Brawl hands out its points round by round; a node that starts on a round's points is headed by that round.
+  const round = isStreetBrawl ? brawlRoundOf(cumulativePoints) : undefined;
+  const startsRound = round !== undefined && (totalPointsSpent === 0 || brawlRoundOf(totalPointsSpent) < round);
   const childAncestorIds = node.abilityId != null ? [...ancestorAbilityIds, node.abilityId] : ancestorAbilityIds;
   const winRate = getWinRate(node);
   const pickRate = getPickRate(node, parentMatches);
@@ -94,6 +110,12 @@ export default function AbilityOrderNode({
 
   const focusedChild = sortedChildren.find((child) => focusedPaths.has(`${currentPath}/${child.abilityId}`));
   const displayedChildren = focusedChild ? [focusedChild] : sortedChildren;
+
+  const childRoundRow =
+    round !== undefined &&
+    displayedChildren.some(
+      (child) => brawlRoundOf(cumulativePoints + upgradeCost(childAncestorIds, child.abilityId, true)) > round,
+    );
 
   // Full strength from a 50% pick rate, faintest (the card's 60% opacity step) at 30% and below.
   const emphasis = (pickRate * 2 - 0.6) / 0.4;
@@ -109,7 +131,9 @@ export default function AbilityOrderNode({
 
   const details = (
     <>
-      <TooltipHeader title={`T${abilityLevel} · ${formatCountNoun(cumulativePoints, "ability point")} spent`} />
+      <TooltipHeader
+        title={`T${abilityLevel} · ${formatCountNoun(cumulativePoints, "ability point")} spent${round ? ` · Round ${round}` : ""}`}
+      />
       <TooltipStats>
         <TooltipStat label="Win Rate" value={`${wrPercent.toFixed(1)}%`} className={TONE_TEXT[toneOf(winRate, 0.5)]} />
         <TooltipStat label="Pick Rate" value={`${prPercent.toFixed(1)}%`} />
@@ -164,6 +188,17 @@ export default function AbilityOrderNode({
       animate="show"
       transition={{ delay: index * 0.06 }}
     >
+      {(startsRound || roundRow) && (
+        <div className="flex h-7 items-start">
+          {startsRound ? (
+            <Badge variant="outline">
+              Round {round} · {BRAWL_ROUND_POINTS[round - 1]} AP
+            </Badge>
+          ) : (
+            <Separator orientation="vertical" />
+          )}
+        </div>
+      )}
       {/* A node without a press of its own opens its card on a tap, so a touch reader gets its numbers too. */}
       <Tooltip side="right" content={details} trigger={isFocusable ? "hover" : "toggle"}>
         {isFocusable ? card : <TooltipTarget display="block">{card}</TooltipTarget>}
@@ -240,6 +275,7 @@ export default function AbilityOrderNode({
                       totalPointsSpent={cumulativePoints}
                       isStreetBrawl={isStreetBrawl}
                       siblingCount={sortedChildren.length}
+                      roundRow={childRoundRow}
                       index={i}
                     />
                   </div>

@@ -117,6 +117,7 @@ export const queryKeys = {
   matches: {
     importedDraft: (matchId: number | null) => ["api-imported-draft", matchId] as const,
     recentlyFetched: () => ["api-recently-fetched-matches"] as const,
+    heroPlayer: (matchId: number, heroId: number) => ["match-hero-player", matchId, heroId] as const,
   },
   steam: {
     profiles: (batch: number[]) => ["steam-profiles", batch] as const,

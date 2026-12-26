@@ -22,16 +22,23 @@ import {
   type PlaystylePercentiles,
   playstylePercentiles,
 } from "~/lib/playstyle";
+import type { Color } from "~/types/general";
 
-import type { ComparedPlayer } from "./types";
 import type { CompareMetrics } from "./useCompareMetrics";
+
+/** One player on the radar: whose shape it is and in which color. */
+export interface PlaystylePlayer {
+  accountId: number;
+  name: string;
+  color: Color;
+}
 
 /** The radar beside its legend (under it when narrow), filling the panel's height. */
 const PLOT_AND_LEGEND =
   "grid min-h-0 flex-1 grid-cols-1 items-center gap-3 @sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]";
 
 interface RadarPlayer {
-  player: ComparedPlayer;
+  player: PlaystylePlayer;
   /** The series key on each row. */
   key: `p${number}`;
   percentiles: PlaystylePercentiles;
@@ -90,7 +97,7 @@ export function PlaystyleRadarPanel({
   gameMode,
   className,
 }: {
-  players: ComparedPlayer[];
+  players: PlaystylePlayer[];
   metrics: CompareMetrics;
   /** Street Brawl has no soul economy: no Farming axis. */
   gameMode: GameMode;
@@ -148,7 +155,7 @@ export function PlaystyleRadarPanel({
         {failed ? (
           <ErrorState
             variant="inline"
-            title="Some percentiles could not be loaded."
+            title="Some percentiles could not be loaded"
             onRetry={metrics.retry}
             retrying={metrics.retrying}
           />

@@ -22,6 +22,7 @@ import { badgeLabel, getRankImageUrl } from "~/lib/rank-utils";
 import { cn } from "~/lib/utils";
 
 import { trackGuessTheRank } from "./analytics";
+import { ClipSource } from "./ClipSource";
 import type { RankTier } from "./RankPicker";
 import { type GuessedRound, useRoundResult } from "./use-guess-the-rank";
 import { VoteDistributionChart } from "./VoteDistributionChart";
@@ -93,6 +94,7 @@ export function RoundReveal({
               <Stat label="Guesses" value={stats ? stats.total.toLocaleString("en-US") : undefined} />
               <Stat label="Correct" value={exactShare === undefined ? undefined : formatPercent(exactShare, 0)} />
             </StatGroup>
+            {stats && <ClipSource matchId={stats.matchId} heroId={stats.heroId} />}
           </Stack>
 
           <Stack gap={2} className="min-h-52 flex-1">

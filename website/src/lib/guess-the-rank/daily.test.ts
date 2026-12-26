@@ -11,6 +11,8 @@ function row(id: string, play_date: string | null, overrides: Partial<VideoRow> 
     r2_key: `videos/${id}.mp4`,
     poster_key: `videos/${id}.jpg`,
     badge: 74,
+    hero_id: 1,
+    match_id: 1,
     duration_s: 120,
     active: 1,
     play_date,

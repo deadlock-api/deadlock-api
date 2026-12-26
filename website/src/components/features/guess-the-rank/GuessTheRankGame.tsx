@@ -36,7 +36,7 @@ import {
 import { badgeLabel, getRankImageUrl } from "~/lib/rank-utils";
 
 import { type ClipPhase, trackGuessTheRank, useClipAnalytics } from "./analytics";
-import { applyClipAudio, rememberClipAudio } from "./clip-audio";
+import { applyClipAudio, pauseOtherClips, rememberClipAudio } from "./clip-audio";
 import { GuessTheRankFeedbackNotice } from "./GuessTheRankFeedbackNotice";
 import { RankPicker, type RankTier } from "./RankPicker";
 import { POINT_TONE, RoundReveal } from "./RoundReveal";
@@ -57,6 +57,10 @@ function RoundClip({
       ref={applyClipAudio}
       onVolumeChange={rememberClipAudio}
       {...handlers}
+      onPlay={(event) => {
+        pauseOtherClips(event);
+        handlers.onPlay(event);
+      }}
     />
   );
 }
@@ -295,7 +299,14 @@ function DaySummary({
 }
 
 /** Guess the Rank: three clips a day, the same for everyone; guess each player's rank, then see how everyone guessed. */
-export function GuessTheRankGame({ date: dateParam }: { date?: string }) {
+export function GuessTheRankGame({
+  date: dateParam,
+  askForFeedback = true,
+}: {
+  date?: string;
+  /** Off once the visitor moves between days, so the feedback notice does not open again on each. */
+  askForFeedback?: boolean;
+}) {
   const game = useGuessTheRank(dateParam);
   const { roundsQuery, ranksQuery, rounds, guessed, shownRound, date } = game;
   const ranks = ranksQuery.data;
@@ -330,7 +341,7 @@ export function GuessTheRankGame({ date: dateParam }: { date?: string }) {
   const [activeVideo, setActiveVideo] = useState<string | null>(null);
   const current = shownRound === null ? null : rounds[shownRound];
   const midRound = current != null && !guessed[current.round] && activeVideo === current.videoId;
-  const notice = <GuessTheRankFeedbackNotice ready={ready && !midRound} />;
+  const notice = <GuessTheRankFeedbackNotice ready={askForFeedback && ready && !midRound} />;
 
   if (roundsQuery.isError || ranksQuery.isError) {
     return (

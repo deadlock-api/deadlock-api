@@ -132,6 +132,7 @@ export function ProgressBar({
   value,
   min,
   max,
+  origin,
   color,
   variant = "bar",
   className,
@@ -142,6 +143,11 @@ export function ProgressBar({
     value?: number;
     min?: number;
     max?: number;
+    /**
+     * Where the fill starts, on the `min` to `max` scale, instead of at `min`: 0 for a signed value, so its length is
+     * its size and its side its sign. A tick marks it. Not for a bar with segments or markers.
+     */
+    origin?: number;
     color?: Color;
     /**
      * `ProgressBarSegment` elements, for a stacked bar (their sum replaces `value`), and `ProgressBarMarker` elements,
@@ -163,6 +169,8 @@ export function ProgressBar({
   // than a width of NaN% (which only happened to fill the track) or an empty bar that reads as the worst value.
   const span = maxVal - minVal;
   const width = `${(span > 0 ? ((clamped - minVal) / span) * 100 : 100).toFixed(2)}%`;
+  const at = (v: number) => (span > 0 ? ((Math.max(Math.min(v, maxVal), minVal) - minVal) / span) * 100 : 0);
+  const originAt = origin === undefined ? undefined : at(origin);
   const fill = cn("h-full transition-all duration-slow ease-standard", variant === "thin" && "rounded-full");
   const fallbackFill = variant === "thin" ? "bg-muted-foreground" : "bg-primary";
   const scale = useMemo(() => ({ min: minVal, max: maxVal, value: clamped }), [minVal, maxVal, clamped]);
@@ -181,6 +189,21 @@ export function ProgressBar({
         <div className={cn("flex overflow-hidden", fill)} style={{ width }}>
           <ProgressBarTotalContext value={total}>{segments}</ProgressBarTotalContext>
         </div>
+      ) : originAt !== undefined ? (
+        <>
+          <div
+            className={cn("absolute inset-y-0", fill, !color && fallbackFill)}
+            style={{
+              backgroundColor: color,
+              insetInlineStart: `${Math.min(originAt, at(clamped)).toFixed(2)}%`,
+              width: `${Math.abs(at(clamped) - originAt).toFixed(2)}%`,
+            }}
+          />
+          <span
+            className="absolute -inset-y-0.5 w-px bg-foreground/40"
+            style={{ insetInlineStart: `${originAt.toFixed(2)}%` }}
+          />
+        </>
       ) : (
         <div className={cn(fill, !color && fallbackFill)} style={{ backgroundColor: color, width }} />
       )}
@@ -193,6 +216,7 @@ export function ProgressBarWithLabel({
   value,
   min,
   max,
+  origin,
   color,
   label,
   delta,
@@ -206,6 +230,8 @@ export function ProgressBarWithLabel({
   value?: number;
   min?: number;
   max?: number;
+  /** Where the fill starts, as on `ProgressBar`: 0 for a signed value. */
+  origin?: number;
   color?: Color;
   label?: ReactNode;
   delta?: number;
@@ -227,7 +253,7 @@ export function ProgressBarWithLabel({
       {...props}
     >
       <div aria-hidden="true">
-        <ProgressBar value={value} min={min} max={max} color={color}>
+        <ProgressBar value={value} min={min} max={max} origin={origin} color={color}>
           {children}
         </ProgressBar>
       </div>

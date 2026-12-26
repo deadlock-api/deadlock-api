@@ -1,6 +1,7 @@
 import { ZoomIn } from "lucide-react";
 import { useState } from "react";
 
+import type { CompareMetrics } from "~/components/domain/player/useCompareMetrics";
 import { ChartLegend, ChartLegendItem } from "~/components/patterns/charts/ChartLegend";
 import { CHART_COLOR } from "~/components/patterns/charts/theme";
 import { Panel, PanelBody, PanelHeader, PanelShowMore } from "~/components/patterns/panel/Panel";
@@ -12,7 +13,6 @@ import type { GameMode } from "~/lib/game-mode";
 import { DistributionMarkers, distributionMetricsFor } from "./DistributionMarkers";
 import { PlayerLegendItems } from "./PlayerLegendItems";
 import type { ComparedPlayer } from "./types";
-import type { CompareMetrics } from "./useCompareMetrics";
 
 /** The stats people measure a player by, shown before "Show all". */
 const COLLAPSED_METRICS = 10;

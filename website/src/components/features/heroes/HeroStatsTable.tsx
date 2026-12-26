@@ -510,6 +510,7 @@ function HeroStatsRow({ rank, hero, table }: { rank: number; hero: HeroStatsRowD
           stat="zScore"
           min={scales.zScore.min}
           max={scales.zScore.max}
+          origin={0}
           value={hero.zScore}
           color={hero.zScore >= 0 ? CHART_COLOR.positive : CHART_COLOR.negative}
           label={`${hero.zScore >= 0 ? "+" : ""}${hero.zScore.toFixed(2)}`}
@@ -523,6 +524,7 @@ function HeroStatsRow({ rank, hero, table }: { rank: number; hero: HeroStatsRowD
           stat="residual"
           min={scales.residual.min}
           max={scales.residual.max}
+          origin={0}
           value={hero.residual}
           color={hero.residual >= 0 ? SERIES_COLORS[2] : CHART_COLOR.neutral}
           label={`${hero.residual >= 0 ? "+" : ""}${(hero.residual * 100).toFixed(2)}%`}

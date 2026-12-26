@@ -1,6 +1,8 @@
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { GitCompareArrows } from "lucide-react";
 
+import { PlaystyleRadarPanel } from "~/components/domain/player/PlaystyleRadarPanel";
+import { useCompareMetrics } from "~/components/domain/player/useCompareMetrics";
 import { COMPARE_COLORS } from "~/components/patterns/charts/theme";
 import { EmptyState } from "~/components/patterns/states/EmptyState";
 import { ErrorState } from "~/components/patterns/states/ErrorState";
@@ -22,7 +24,6 @@ import { MatchLengthPanel } from "./MatchLengthPanel";
 import { PercentileComparison } from "./PercentileComparison";
 import { PerformanceTrendPanel } from "./PerformanceTrendPanel";
 import { PlayerCards } from "./PlayerCards";
-import { PlaystyleRadarPanel } from "./PlaystyleRadarPanel";
 import { RankHistoryPanel } from "./RankHistoryPanel";
 import { RecordsPanel } from "./RecordsPanel";
 import { ShareComparison } from "./ShareComparison";
@@ -31,7 +32,6 @@ import { SharedMatchesPanel } from "./SharedMatchesPanel";
 import { TimelinePanel } from "./TimelinePanel";
 import type { ComparedPlayer } from "./types";
 import { useCompareMatchHistories } from "./useCompareMatchHistories";
-import { useCompareMetrics } from "./useCompareMetrics";
 import { usePlayerCompareState } from "./usePlayerCompareState";
 
 /**

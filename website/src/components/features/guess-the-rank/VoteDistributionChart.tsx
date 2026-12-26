@@ -1,6 +1,6 @@
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
 
-import { RankTierTick } from "~/components/domain/rank/RankTierTick";
+import { RANK_TIER_MARK_AXIS_HEIGHT, RankTierTick } from "~/components/domain/rank/RankTierTick";
 import { ChartLegend, ChartLegendItem } from "~/components/patterns/charts/ChartLegend";
 import { ChartSurface } from "~/components/patterns/charts/ChartSurface";
 import {
@@ -53,7 +53,8 @@ function TierTooltip({ entry }: { entry?: TierVotes }) {
 
 /**
  * How the community guessed one clip: guesses per rank tier, the actual tier in the positive color and the player's
- * guess in the brand color. The legend names both, so color is not the only cue.
+ * guess in the brand color. Both tiers are also underlined on the axis, which shows them when nobody guessed them, and
+ * the legend names them, so color is not the only cue.
  */
 export function VoteDistributionChart({
   tiers,
@@ -78,6 +79,7 @@ export function VoteDistributionChart({
     undefined,
   );
   const actual = data.find((entry) => entry.tier === actualTier);
+  const guess = data.find((entry) => entry.tier === guessTier);
   // At least four steps of one, so a handful of votes still gets whole-number ticks.
   const valueTicks = niceTicks(0, Math.max(4, ...data.map((entry) => entry.votes)));
   const label =
@@ -90,7 +92,15 @@ export function VoteDistributionChart({
       <ChartSurface label={label} size="grow" variant="flush">
         <BarChart data={data} margin={CHART_MARGIN} accessibilityLayer>
           <CartesianGrid {...CHART_GRID} />
-          <XAxis {...CHART_X_AXIS} dataKey="tier" interval={0} height={36} tick={<RankTierTick tiers={tiers} />} />
+          <XAxis
+            {...CHART_X_AXIS}
+            dataKey="tier"
+            interval={0}
+            height={RANK_TIER_MARK_AXIS_HEIGHT}
+            tick={
+              <RankTierTick tiers={tiers} marks={{ [guessTier]: ROLE_COLOR.guess, [actualTier]: ROLE_COLOR.actual }} />
+            }
+          />
           <YAxis
             {...CHART_Y_AXIS}
             allowDecimals={false}
@@ -109,11 +119,11 @@ export function VoteDistributionChart({
       </ChartSurface>
       <ChartLegend label="Bar colors">
         <ChartLegendItem shape="square" color={ROLE_COLOR.actual}>
-          Actual rank
+          Actual rank{actual && `: ${actual.name}`}
         </ChartLegendItem>
         {guessTier !== actualTier && (
           <ChartLegendItem shape="square" color={ROLE_COLOR.guess}>
-            Your guess
+            Your guess{guess && `: ${guess.name}`}
           </ChartLegendItem>
         )}
         <ChartLegendItem shape="square" color={ROLE_COLOR.other}>

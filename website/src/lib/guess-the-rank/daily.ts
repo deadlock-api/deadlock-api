@@ -43,13 +43,15 @@ export interface VideoRow {
   r2_key: string;
   poster_key: string | null;
   badge: number;
+  hero_id: number;
+  match_id: number;
   duration_s: number;
   active: number;
   /** The UTC day the video is scheduled for (YYYY-MM-DD); null until scheduled. */
   play_date: string | null;
 }
 
-/** One round as the browser gets it: the clip, never its rank. */
+/** One round as the browser gets it: the clip, never its rank or the match it is from. */
 export interface DailyRound {
   round: number;
   videoId: string;

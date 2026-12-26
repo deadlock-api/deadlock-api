@@ -13,7 +13,7 @@ import {
   RANK_ICON_NAME_AXIS_HEIGHT,
   RankTierIcons,
 } from "~/components/domain/rank/RankTierIcons";
-import { RankTierTick } from "~/components/domain/rank/RankTierTick";
+import { RANK_TIER_MARK_AXIS_HEIGHT, RankTierTick } from "~/components/domain/rank/RankTierTick";
 import { rankTierLook, RankTierWinRateChart } from "~/components/domain/rank/RankTierWinRateChart";
 import { ChartSurface } from "~/components/patterns/charts/ChartSurface";
 import {
@@ -177,7 +177,7 @@ export function DomainRank() {
       <Specimen
         name="RankTierTick"
         source="domain/rank/RankTierTick"
-        note="The x-axis tick of a chart with one bar or point per rank tier: the tier's badge, or its name when it has no image. The badges shrink to the chart's width."
+        note="The x-axis tick of a chart with one bar or point per rank tier: the tier's badge, or its name when it has no image. The badges shrink to the chart's width. marks underlines tiers in a color (give the axis RANK_TIER_MARK_AXIS_HEIGHT), so a tier still stands out where its bar is empty."
         className="grid gap-3 lg:grid-cols-2"
       >
         <ChartSurface label="Win rate by rank tier, RankTierTick sized from the chart" size="md">
@@ -205,8 +205,8 @@ export function DomainRank() {
               {...CHART_X_AXIS}
               dataKey="tier"
               interval={0}
-              height={32}
-              tick={<RankTierTick tiers={namedTiers} />}
+              height={RANK_TIER_MARK_AXIS_HEIGHT}
+              tick={<RankTierTick tiers={namedTiers} marks={{ 8: CHART_COLOR.positive }} />}
             />
             <YAxis
               {...CHART_Y_AXIS}

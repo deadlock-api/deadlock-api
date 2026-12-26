@@ -4,11 +4,26 @@ import { KdaLine } from "~/components/domain/match/KdaLine";
 import { PlayerCell } from "~/components/domain/player/PlayerCell";
 import { PlayerLink } from "~/components/domain/player/PlayerLink";
 import { PlayerSearch } from "~/components/domain/player/PlayerSearch";
+import { PlaystyleRadarPanel } from "~/components/domain/player/PlaystyleRadarPanel";
 import { SteamAvatar } from "~/components/domain/player/SteamAvatar";
+import type { CompareMetrics } from "~/components/domain/player/useCompareMetrics";
+import { SERIES_COLORS } from "~/components/patterns/charts/theme";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/ui/table";
 
 const AVATAR = "/favicon.png";
 const ACCOUNT_ID = 74963221;
+
+const RADAR_PLAYER = [{ accountId: 1, name: "Manuel", color: SERIES_COLORS[3] }];
+const NO_METRICS: CompareMetrics = {
+  population: undefined,
+  own: [undefined],
+  pending: [false],
+  failed: [false],
+  populationPending: false,
+  populationFailed: false,
+  retrying: false,
+  retry: () => {},
+};
 
 export function Round3DomainPlayer() {
   return (
@@ -32,6 +47,16 @@ export function Round3DomainPlayer() {
           <SteamAvatar loading />
           <SteamAvatar loading size="lg" shape="rounded" />
         </Variants>
+      </Specimen>
+
+      <Specimen
+        name="PlaystyleRadarPanel"
+        source="domain/player/PlaystyleRadarPanel"
+        note="How each player plays, as percentiles among all players on the same filters, with a playstyle label from their strongest axes. useCompareMetrics loads its metrics; one player or several."
+        className="grid gap-3 lg:grid-cols-2"
+      >
+        <PlaystyleRadarPanel players={RADAR_PLAYER} metrics={{ ...NO_METRICS, pending: [true] }} gameMode="normal" />
+        <PlaystyleRadarPanel players={RADAR_PLAYER} metrics={{ ...NO_METRICS, failed: [true] }} gameMode="normal" />
       </Specimen>
 
       <Specimen

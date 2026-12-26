@@ -443,6 +443,10 @@ export function Round3PrimitivesMore() {
             <ProgressBarSegment value={1} color="var(--item-spirit)" />
           </ProgressBar>
         </Variants>
+        <Variants label="origin: a signed value drawn from zero" className="items-center gap-6">
+          <ProgressBar value={0.051} min={-0.058} max={0.08} origin={0} color="var(--positive)" className="w-40" />
+          <ProgressBar value={-0.03} min={-0.058} max={0.08} origin={0} color="var(--negative)" className="w-40" />
+        </Variants>
         <Variants
           label="ProgressBarMarker: a second value to compare, above (extends the fill) and below (shades its end)"
           className="items-center gap-6"

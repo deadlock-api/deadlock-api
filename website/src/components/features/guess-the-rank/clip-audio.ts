@@ -47,7 +47,15 @@ export function applyClipAudio(video: HTMLVideoElement) {
 /** `onVolumeChange` for a clip: remembers the viewer's choice for the clips after it. */
 export function rememberClipAudio(event: React.SyntheticEvent<HTMLVideoElement>) {
   const { volume, muted } = event.currentTarget;
+  // The echo of a value `apply` set on another clip. Its event arrives late, so taking it for a choice would put the
+  // clip the viewer is still dragging back to where the slider was a moment ago.
+  if (current?.volume === volume && current.muted === muted) return;
   current = { volume, muted };
   writeLocalStorage(STORAGE_KEY, JSON.stringify(current));
   for (const video of mounted) apply(video, current);
+}
+
+/** `onPlay` for a clip: the results show several at once, and only the one just started is heard. */
+export function pauseOtherClips(event: React.SyntheticEvent<HTMLVideoElement>) {
+  for (const video of mounted) if (video !== event.currentTarget) video.pause();
 }

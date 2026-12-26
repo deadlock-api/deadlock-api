@@ -7,9 +7,9 @@ import { recordVote, voterHash } from "./votes";
 
 const DATE = "2026-10-12";
 const VIDEOS = [
-  { id: "v1", badge: 74 },
-  { id: "v2", badge: 31 },
-  { id: "v3", badge: 116 },
+  { id: "v1", badge: 74, hero_id: 1, match_id: 1 },
+  { id: "v2", badge: 31, hero_id: 1, match_id: 1 },
+  { id: "v3", badge: 116, hero_id: 1, match_id: 1 },
 ];
 
 const seededDatabase = () =>

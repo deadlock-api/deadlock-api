@@ -1,6 +1,7 @@
 import { cachedJson, type JsonCache, NO_CACHE } from "~/lib/edge-cache";
 import type { D1Database, D1PreparedStatement } from "~/lib/worker-env";
 
+import type { VideoRow } from "./daily";
 import { tierOfBadge } from "./scoring";
 
 // The community's guesses. A vote counts once per voter and video: the voter is a salted SHA-256 of the client's IP
@@ -15,8 +16,14 @@ export async function voterHash(ip: string, videoId: string): Promise<string> {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** What an answer tells about the clip. */
+type AnswerVideo = Pick<VideoRow, "id" | "badge" | "hero_id" | "match_id">;
+
 /** A round's answer, sent only to a voter who already voted on its video. */
 export interface RoundResult {
+  /** The match the clip is from, and the hero the player was on: together they name the player. */
+  matchId: number;
+  heroId: number;
   badge: number;
   tier: number;
   /** The tier this voter's vote counted for: their first guess, if they guessed again from another tab. */
@@ -68,14 +75,14 @@ function readTally(db: D1Database, cache: JsonCache, videoId: string): Promise<R
 /** Records a vote (once per voter) and returns the round's answer with the tally. */
 export async function recordVote(
   db: D1Database,
-  video: { id: string; badge: number },
+  video: AnswerVideo,
   voter: string,
   tier: number,
   cache: JsonCache = NO_CACHE,
 ): Promise<RoundResult> {
   const known = await cache.get<Rows>(guessKey(video.id, voter));
   if (known?.value.length) {
-    const counted = toRoundResult(video.badge, known.value, await readTally(db, cache, video.id));
+    const counted = toRoundResult(video, known.value, await readTally(db, cache, video.id));
     if (counted) return counted;
   }
   const results = await db.batch(voteStatements(db, video.id, voter, tier));
@@ -84,19 +91,19 @@ export async function recordVote(
     cache.set(guessKey(video.id, voter), voterRows, GUESS_TTL_SECONDS),
     cache.set(tallyKey(video.id), tallyRows, TALLY_TTL_SECONDS),
   ]);
-  return toRoundResult(video.badge, voterRows, tallyRows) ?? emptyResult(video.badge, tier);
+  return toRoundResult(video, voterRows, tallyRows) ?? emptyResult(video, tier);
 }
 
 /** The round's answer for a voter who already voted on it; null for anyone else, who must not learn the rank. */
 export async function readResult(
   db: D1Database,
-  video: { id: string; badge: number },
+  video: AnswerVideo,
   voter: string,
   cache: JsonCache = NO_CACHE,
 ): Promise<RoundResult | null> {
   const voterRows = await readVoterRows(db, video.id, voter, cache);
   if (voterRows.length === 0) return null;
-  return toRoundResult(video.badge, voterRows, await readTally(db, cache, video.id));
+  return toRoundResult(video, voterRows, await readTally(db, cache, video.id));
 }
 
 async function readVoterRows(db: D1Database, videoId: string, voter: string, cache: JsonCache): Promise<Rows> {
@@ -119,13 +126,17 @@ export async function readGuess(
   return Number.isInteger(guess) ? guess : null;
 }
 
-function emptyResult(badge: number, guess: number): RoundResult {
-  return { badge, tier: tierOfBadge(badge), guess, stats: {}, total: 0 };
+function answerOf({ badge, hero_id, match_id }: Omit<AnswerVideo, "id">) {
+  return { matchId: match_id, heroId: hero_id, badge, tier: tierOfBadge(badge) };
+}
+
+function emptyResult(video: AnswerVideo, guess: number): RoundResult {
+  return { ...answerOf(video), guess, stats: {}, total: 0 };
 }
 
 /** The payload from the read-back rows; null when the voter has no vote on the video. */
 export function toRoundResult(
-  badge: number,
+  video: Omit<AnswerVideo, "id">,
   voterRows: readonly Record<string, unknown>[],
   tallyRows: readonly Record<string, unknown>[],
 ): RoundResult | null {
@@ -140,5 +151,5 @@ export function toRoundResult(
     stats[tier] = count;
     total += count;
   }
-  return { badge, tier: tierOfBadge(badge), guess, stats, total };
+  return { ...answerOf(video), guess, stats, total };
 }

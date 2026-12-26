@@ -1,6 +1,8 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { MotionConfig } from "framer-motion";
+import { useState } from "react";
 
+import { DayNavigator } from "~/components/domain/minigames/DayNavigator";
 import { GamePage } from "~/components/domain/minigames/GamePage";
 import { TerminalBadge } from "~/components/domain/minigames/TerminalBadge";
 import { GuessTheRankGame } from "~/components/features/guess-the-rank/GuessTheRankGame";
@@ -10,7 +12,12 @@ import { TextLink } from "~/components/ui/text-link";
 import { day } from "~/dayjs";
 import { getTodayDate } from "~/lib/daily-seed";
 import { NEW_ROCKER_PRELOAD } from "~/lib/fonts";
-import { guessDayNumber, resolveGuessDate, validateGuessDateSearch } from "~/lib/guess-the-rank/daily";
+import {
+  GUESS_THE_RANK_EPOCH,
+  guessDayNumber,
+  resolveGuessDate,
+  validateGuessDateSearch,
+} from "~/lib/guess-the-rank/daily";
 import { ORGANIZATION, pageTitle, SITE_URL, seo } from "~/lib/seo";
 
 export const Route = createFileRoute("/games_/guess-the-rank")({
@@ -56,7 +63,8 @@ function HowToPlay() {
         <p>
           A guess of the right tier scores 5 points, and every tier it is off costs one, down to 1 point for four tiers
           off, for up to 15 points a day. After each guess you see the player's actual rank and how everyone else
-          guessed. Guesses are anonymous and count once per clip.
+          guessed. Guesses are anonymous and count once per clip. Missed a day? Go back to it with the date above the
+          clip.
         </p>
         <p>
           To see how players are spread over the ranks, look at the{" "}
@@ -77,7 +85,10 @@ function HowToPlay() {
 function GuessTheRank() {
   const { date: dateParam } = Route.useSearch();
   const date = resolveGuessDate(dateParam);
-  const isArchive = date !== getTodayDate();
+  const today = getTodayDate();
+  const isArchive = date !== today;
+  const navigate = useNavigate();
+  const [changedDay, setChangedDay] = useState(false);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -92,7 +103,17 @@ function GuessTheRank() {
           )
         }
       >
-        <GuessTheRankGame date={dateParam} />
+        <DayNavigator
+          value={date}
+          epoch={GUESS_THE_RANK_EPOCH}
+          label="Day of the clips"
+          onValueChange={(target) => {
+            setChangedDay(true);
+            void navigate({ to: "/games/guess-the-rank", search: target === today ? {} : { date: target } });
+          }}
+        />
+        {/* Keyed: a round being revealed belongs to its day. */}
+        <GuessTheRankGame key={date} date={dateParam} askForFeedback={!changedDay} />
         <HowToPlay />
       </GamePage>
     </MotionConfig>

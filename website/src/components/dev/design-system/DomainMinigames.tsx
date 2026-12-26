@@ -15,6 +15,7 @@ import { Fragment, useState } from "react";
 import { Specimen, Variants } from "~/components/dev/design-system/Specimen";
 import { HeroImage } from "~/components/domain/assets/HeroImage";
 import { AnswerOption, type AnswerOptionState, revealedState } from "~/components/domain/minigames/AnswerOption";
+import { DayNavigator } from "~/components/domain/minigames/DayNavigator";
 import { GamePage } from "~/components/domain/minigames/GamePage";
 import { GameTile } from "~/components/domain/minigames/GameTile";
 import { QuizQuestion } from "~/components/domain/minigames/QuizQuestion";
@@ -68,6 +69,7 @@ export function DomainMinigames() {
   const [hlGuess, setHlGuess] = useState<string | null>(null);
   const [h2hPick, setH2hPick] = useState<number | null>(null);
   const [revealed, setRevealed] = useState(false);
+  const [archiveDay, setArchiveDay] = useState("2026-10-12");
   const [captionShown, setCaptionShown] = useState(false);
 
   return (
@@ -509,6 +511,18 @@ export function DomainMinigames() {
           <QuizQuestion>
             Is Deadman Danny's hero damage per match higher or lower than Grey Talon's hero damage per match?
           </QuizQuestion>
+        </Variants>
+      </Specimen>
+
+      <Specimen
+        name="DayNavigator"
+        source="domain/minigames/DayNavigator"
+        note="Moves a daily game between its days, from epoch to today: previous, a date field, next, and Today on an archive day (its room is kept on today's). It reports playable days only. It takes every Inline prop."
+        className="theme-terminal"
+      >
+        <Variants label="an archive day, then the first day" className="flex-col items-center">
+          <DayNavigator value={archiveDay} epoch="2026-10-10" onValueChange={setArchiveDay} />
+          <DayNavigator value="2026-10-10" epoch="2026-10-10" label="First day" onValueChange={() => {}} />
         </Variants>
       </Specimen>
 

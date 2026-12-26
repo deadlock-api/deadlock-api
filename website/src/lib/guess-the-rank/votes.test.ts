@@ -12,12 +12,13 @@ const testDatabase = () =>
       "VALUES ('v1', 'videos/v1.mp4', 74, 1, 1, 120, '2026-10-01T00:00:00Z')",
   );
 
-const VIDEO = { id: "v1", badge: 74 };
+const VIDEO = { id: "v1", badge: 74, hero_id: 17, match_id: 143 };
+const ANSWER = { matchId: 143, heroId: 17, badge: 74, tier: 7 };
 
 test("a vote counts once per voter, and a second guess keeps the first", async () => {
   const db = testDatabase();
   const first = await recordVote(db, VIDEO, "voter-a", 6);
-  assert.deepEqual(first, { badge: 74, tier: 7, guess: 6, stats: { 6: 1 }, total: 1 });
+  assert.deepEqual(first, { ...ANSWER, guess: 6, stats: { 6: 1 }, total: 1 });
 
   const again = await recordVote(db, VIDEO, "voter-a", 9);
   assert.deepEqual(again, first);
@@ -25,14 +26,14 @@ test("a vote counts once per voter, and a second guess keeps the first", async (
   const other = await recordVote(db, VIDEO, "voter-b", 6);
   assert.deepEqual(other.stats, { 6: 2 });
   const third = await recordVote(db, VIDEO, "voter-c", 7);
-  assert.deepEqual(third, { badge: 74, tier: 7, guess: 7, stats: { 6: 2, 7: 1 }, total: 3 });
+  assert.deepEqual(third, { ...ANSWER, guess: 7, stats: { 6: 2, 7: 1 }, total: 3 });
 });
 
 test("the result is only read back for a voter who voted", async () => {
   const db = testDatabase();
   assert.equal(await readResult(db, VIDEO, "voter-a"), null);
   await recordVote(db, VIDEO, "voter-a", 8);
-  assert.deepEqual(await readResult(db, VIDEO, "voter-a"), { badge: 74, tier: 7, guess: 8, stats: { 8: 1 }, total: 1 });
+  assert.deepEqual(await readResult(db, VIDEO, "voter-a"), { ...ANSWER, guess: 8, stats: { 8: 1 }, total: 1 });
 });
 
 /** Counts the database's round trips. */
@@ -66,7 +67,7 @@ test("with an edge cache, repeated guesses and result reads do not reach the dat
   assert.equal(db.calls, 1);
 
   const first = await recordVote(db, VIDEO, "voter-a", 6, cache);
-  assert.deepEqual(first, { badge: 74, tier: 7, guess: 6, stats: { 6: 1 }, total: 1 });
+  assert.deepEqual(first, { ...ANSWER, guess: 6, stats: { 6: 1 }, total: 1 });
   assert.equal(db.calls, 2);
 
   for (let i = 0; i < 5; i++) {
@@ -88,7 +89,7 @@ test("the voter id is a salted hash per address and video", async () => {
 test("rows that are not counts are left out of the tally", () => {
   assert.deepEqual(
     toRoundResult(
-      116,
+      { badge: 116, hero_id: 17, match_id: 143 },
       [{ tier: 11 }],
       [
         { tier: 11, count: 2 },
@@ -97,6 +98,8 @@ test("rows that are not counts are left out of the tally", () => {
       ],
     ),
     {
+      matchId: 143,
+      heroId: 17,
       badge: 116,
       tier: 11,
       guess: 11,

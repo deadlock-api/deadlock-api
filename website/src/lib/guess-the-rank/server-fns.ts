@@ -51,7 +51,7 @@ async function loadDailyVideos(env: WorkerEnv, date: string): Promise<VideoRow[]
     // Only this day and the days before it: a later day's videos never leave the database early.
     db
       .prepare(
-        "SELECT id, r2_key, poster_key, badge, duration_s, active, play_date FROM videos " +
+        "SELECT id, r2_key, poster_key, badge, hero_id, match_id, duration_s, active, play_date FROM videos " +
           "WHERE active = 1 AND play_date IS NOT NULL AND play_date <= ?1",
       )
       .bind(date)
@@ -66,7 +66,8 @@ function dailyVideos(env: WorkerEnv | undefined, date: string, now = Date.now())
   if (!env) return Promise.resolve([]);
   const cached = pools.get(date);
   if (cached && now - cached.at < POOL_TTL_MS) return cached.videos;
-  const videos = cachedJson(cache, `guess-the-rank/daily/${date}`, POOL_TTL_MS / 1000, () =>
+  // v2: the rows carry the match and hero.
+  const videos = cachedJson(cache, `guess-the-rank/daily/v2/${date}`, POOL_TTL_MS / 1000, () =>
     loadDailyVideos(env, date),
   );
   pools.set(date, { at: now, videos });

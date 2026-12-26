@@ -1,5 +1,14 @@
 import type { PlayerMatchHistoryEntry } from "deadlock_api_client";
-import { ArrowUpRight, ChartNoAxesCombined, Clock3, Coins, Crosshair, GitCompareArrows, Trophy } from "lucide-react";
+import {
+  ArrowUpRight,
+  ChartNoAxesCombined,
+  Clock3,
+  Coins,
+  Crosshair,
+  Download,
+  GitCompareArrows,
+  Trophy,
+} from "lucide-react";
 import { parseAsNumberLiteral, useQueryState } from "nuqs";
 import { useMemo } from "react";
 
@@ -19,6 +28,7 @@ import { KeyValue, KeyValueList } from "~/components/ui/key-value";
 import { NoValue } from "~/components/ui/no-value";
 import { ProgressBar } from "~/components/ui/progress-bar";
 import { Stat, StatGroup } from "~/components/ui/stat";
+import { downloadText } from "~/lib/download-file";
 import { formatPercent } from "~/lib/format";
 import { hasSoulEconomy, MODE_CONFIG } from "~/lib/game-mode";
 import { toneOf } from "~/lib/tone";
@@ -38,6 +48,7 @@ import {
   type OutcomeSplit,
   type TrackerFilterValues,
 } from "~/lib/tracker/compute";
+import { trackerExport } from "~/lib/tracker/export";
 import { computeInsights } from "~/lib/tracker/insights";
 import { compareRecentMatches, RECENT_MATCH_WINDOWS } from "~/lib/tracker/overview";
 import { cn } from "~/lib/utils";
@@ -48,6 +59,7 @@ import { HeroStatsTable } from "./HeroStatsTable";
 import { ItemPanels } from "./ItemPanels";
 import { MatchStatsPanels } from "./MatchStatsPanels";
 import { PerformanceInsights } from "./PerformanceInsights";
+import { PlaystylePanel } from "./PlaystylePanel";
 import { PlaytimeHeatmap } from "./PlaytimeHeatmap";
 import { RankBenchmarks } from "./RankBenchmarks";
 import { RecentFormPanel } from "./RecentFormPanel";
@@ -181,6 +193,21 @@ export function OverviewTab({
           {filters.result !== "all" && (
             <Badge variant="outline">{filters.result === "win" ? "Wins only" : "Losses only"}</Badge>
           )}
+          <Button
+            variant="ghost"
+            size="xs"
+            title="Download these matches and their totals as JSON"
+            onClick={() =>
+              downloadText(
+                `deadlock-player-${accountId}.json`,
+                JSON.stringify(trackerExport(accountId, filters, sorted), null, 2),
+                "application/json",
+              )
+            }
+          >
+            <Download data-icon="inline-start" aria-hidden="true" />
+            Download JSON
+          </Button>
         </div>
       </div>
 
@@ -244,12 +271,15 @@ export function OverviewTab({
         />
       </div>
 
-      <PerformanceInsights
-        insights={insights}
-        baseline={s.winrate}
-        resultFiltered={filters.result !== "all"}
-        onSelectHero={onSelectHero}
-      />
+      <div className="grid gap-2 @3xl/overview:grid-cols-2">
+        <PerformanceInsights
+          insights={insights}
+          baseline={s.winrate}
+          resultFiltered={filters.result !== "all"}
+          onSelectHero={onSelectHero}
+        />
+        <PlaystylePanel accountId={accountId} filters={filters} />
+      </div>
 
       <RankBenchmarks key={accountId} accountId={accountId} filters={filters} latestBadge={latestBadge} />
 

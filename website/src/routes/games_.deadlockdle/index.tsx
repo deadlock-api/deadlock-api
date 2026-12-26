@@ -1,29 +1,16 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  ArrowUpDown,
-  ChevronLeft,
-  ChevronRight,
-  Clapperboard,
-  Crosshair,
-  Ear,
-  HelpCircle,
-  Puzzle,
-  ShoppingBag,
-  Swords,
-} from "lucide-react";
+import { ArrowUpDown, Clapperboard, Crosshair, Ear, HelpCircle, Puzzle, ShoppingBag, Swords } from "lucide-react";
 import { useMemo } from "react";
 
+import { DayNavigator } from "~/components/domain/minigames/DayNavigator";
 import { GameTile } from "~/components/domain/minigames/GameTile";
-import { RevealActions } from "~/components/domain/minigames/RevealActions";
 import { ShareButton } from "~/components/domain/minigames/ShareButton";
-import { TerminalButton } from "~/components/domain/minigames/TerminalButton";
 import { type DailyStatus, GameCard, getDailyResult, getDailyStatus } from "~/components/features/deadlockdle/GameCard";
 import { DURATION, enter, fadeUp, stagger, useEnterFrom } from "~/components/features/deadlockdle/motion";
 import { Hero, HeroActions } from "~/components/patterns/page/Hero";
 import { PageHeader } from "~/components/patterns/page/PageHeader";
 import { PageShell } from "~/components/patterns/page/PageShell";
-import { Input } from "~/components/ui/input";
 import { day } from "~/dayjs";
 import { useHydrated } from "~/hooks/useHydrated";
 import { trackDeadlockdle } from "~/lib/deadlockdle/analytics";
@@ -31,7 +18,6 @@ import {
   EPOCH_DATE,
   getDayNumber,
   getTodayDate,
-  isValidPuzzleDate,
   puzzleShareUrl,
   resolvePuzzleDate,
   validatePuzzleDateSearch,
@@ -175,11 +161,7 @@ function DeadlockdleHub() {
     return result;
   }, [hydrated]);
 
-  const prevDate = day(date).subtract(1, "day").format("YYYY-MM-DD");
-  const nextDate = day(date).add(1, "day").format("YYYY-MM-DD");
-
   function goToDate(target: string) {
-    if (!isValidPuzzleDate(target)) return;
     void navigate({ to: "/games/deadlockdle", search: target === today ? {} : { date: target } });
   }
 
@@ -205,43 +187,7 @@ function DeadlockdleHub() {
         </motion.div>
 
         <HeroActions className="gap-2">
-          <TerminalButton
-            size="icon-sm"
-            onClick={() => goToDate(prevDate)}
-            disabled={!isValidPuzzleDate(prevDate)}
-            aria-label="Previous day"
-            title="Previous day"
-          >
-            <ChevronLeft />
-          </TerminalButton>
-
-          <Input
-            type="date"
-            aria-label="Puzzle date"
-            value={date}
-            min={EPOCH_DATE}
-            max={today}
-            onChange={(e) => goToDate(e.target.value)}
-            size="sm"
-            className="cursor-target w-auto font-mono text-xs [color-scheme:dark] md:text-xs"
-          />
-
-          <TerminalButton
-            size="icon-sm"
-            onClick={() => goToDate(nextDate)}
-            disabled={!isValidPuzzleDate(nextDate)}
-            aria-label="Next day"
-            title="Next day"
-          >
-            <ChevronRight />
-          </TerminalButton>
-
-          {/* Laid out on today's puzzle too, so the day buttons stay put when the archive's Today comes in. */}
-          <RevealActions revealed={isArchive} focusOnReveal={false}>
-            <TerminalButton size="sm" onClick={() => goToDate(today)}>
-              Today
-            </TerminalButton>
-          </RevealActions>
+          <DayNavigator value={date} epoch={EPOCH_DATE} onValueChange={goToDate} />
         </HeroActions>
       </Hero>
 
