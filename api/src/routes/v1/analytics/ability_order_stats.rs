@@ -238,17 +238,15 @@ fn build_query(query: &AbilityOrderStatsQuery) -> String {
     )
 }
 
-/// Street brawl hands out ability points in blocks (6, 6, then 5 each); an upgrade costs 1, 2 then 5 points. The
-/// order within a block is the player's click order, not a choice, so each block is sorted by ability id. Yields the
-/// block index of each upgrade in `full_order`. An upgrade's cost comes from its occurrence count so far
+/// Street brawl hands out ability points in blocks, one per round (6, 6, 5, 5, then 10); an upgrade costs 1, 2 then 5
+/// points. The order within a block is the player's click order, not a choice, so each block is sorted by ability id.
+/// Yields the block index of each upgrade in `full_order`: the round whose points first cover everything spent up to
+/// it, so points saved in one round count for the next. An upgrade's cost comes from its occurrence count so far
 /// (`arrayEnumerateUniq`: 1 for the unlock, 2, then 3 and up).
-const STREET_BRAWL_BLOCKS: &str = "arrayFold(
-    (acc, cost) -> if(acc.2 + cost >= if(acc.1 < 2, 6, 5),
-        (toUInt32(acc.1 + 1), toUInt32(0), arrayPushBack(acc.3, acc.1)),
-        (acc.1, toUInt32(acc.2 + cost), arrayPushBack(acc.3, acc.1))),
-    arrayMap(n -> [1, 2, 5][least(n, 3)], arrayEnumerateUniq(full_order)),
-    (toUInt32(0), toUInt32(0), CAST([], 'Array(UInt32)'))
-).3";
+const STREET_BRAWL_BLOCKS: &str = "arrayMap(
+    spent -> (spent > 6) + (spent > 12) + (spent > 17) + (spent > 22),
+    arrayCumSum(arrayMap(n -> [1, 2, 5][least(n, 3)], arrayEnumerateUniq(full_order)))
+)";
 
 /// The player's upgrade order `full_order`, with street brawl's blocks sorted.
 fn order_for_mode(query: &AbilityOrderStatsQuery, brawl: &str, standard: &str) -> String {
