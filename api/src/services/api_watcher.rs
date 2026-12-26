@@ -10,6 +10,13 @@
 //! the set `api-watcher:v1:allow` (`site:<host>` or `headers:<hash>`) are never banned.
 //! `middleware::api_watch` turns banned requests away while the `api_watcher_bans` feature flag
 //! is on; off (the default), bans are only logged and stored.
+//!
+//! The sites' [`History`] (addresses per hour, and the addresses of quiet hours) lives in Redis
+//! too, so a deploy doesn't reset the baselines that tell a surge: `api-watcher:v1:hours` (one
+//! field `<site>\t<hour>` = `<addresses>,<surged 0|1>` per site and hour, merged over both
+//! replicas), `api-watcher:v1:known:<site>` (address = last quiet hour) and
+//! `api-watcher:v1:since` (the first hour recorded). Fields expire after
+//! [`HISTORY_TTL_SECS`].
 
 use core::net::IpAddr;
 use core::time::Duration;
@@ -18,8 +25,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use api_watcher::{
-    Ban, BanReason, BanScope, Charge, Config, Event, IpQuota, KeyMode, Keys, Net, SwarmKey,
-    SwarmStats, Watcher, fnv1a, site_of,
+    Alert, Ban, BanReason, BanScope, Charge, Config, Event, HOUR_MS, History, HourClose, IpQuota,
+    KeyMode, Keys, Net, SiteHour, SwarmKey, SwarmStats, Watcher, fnv1a, site_of,
 };
 use arc_swap::ArcSwap;
 use axum::http::{HeaderMap, Method};
@@ -34,8 +41,17 @@ use crate::utils::request::header_str;
 
 const BANS_KEY: &str = "api-watcher:v1:bans";
 const ALLOW_KEY: &str = "api-watcher:v1:allow";
+const HOURS_KEY: &str = "api-watcher:v1:hours";
+const KNOWN_PREFIX: &str = "api-watcher:v1:known:";
+const SINCE_KEY: &str = "api-watcher:v1:since";
+/// History fields outlive the baseline's week by a day.
+const HISTORY_TTL_SECS: u64 = 8 * 24 * 60 * 60;
 /// How often the shared bans and the allow list are read back.
 const SYNC_EVERY: Duration = Duration::from_secs(5);
+/// How often the shared history is read back (this replica's own closes apply at once).
+const HISTORY_EVERY: Duration = Duration::from_mins(30);
+/// Addresses written per Redis command.
+const KNOWN_CHUNK: usize = 1000;
 /// Requests waiting for the watcher; past it they are dropped (and counted), never awaited.
 const QUEUE: usize = 20_000;
 
@@ -229,6 +245,7 @@ async fn run(
     let mut watcher = Watcher::new(config());
     let mut known: HashSet<(SwarmKey, u64)> = HashSet::new();
     let mut tick = tokio::time::interval(SYNC_EVERY);
+    let mut history_tick = tokio::time::interval(HISTORY_EVERY);
     loop {
         tokio::select! {
             event = rx.recv() => {
@@ -244,6 +261,23 @@ async fn run(
                 }
                 if !bans.is_empty() {
                     publish(&watcher, &shared);
+                }
+                for alert in watcher.take_alerts() {
+                    report_alert(&alert);
+                }
+                for close in watcher.take_hour_closes() {
+                    if let Err(e) = store_close(&mut redis, &mut watcher, &close).await {
+                        warn!("Failed to store the API watcher's hour of {}: {e}", close.site);
+                    }
+                }
+            }
+            _ = history_tick.tick() => {
+                match load_history(&mut redis).await {
+                    Ok(history) => {
+                        watcher.set_history(history);
+                        publish(&watcher, &shared);
+                    }
+                    Err(e) => warn!("Failed to read the API watcher's history: {e}"),
                 }
             }
             _ = tick.tick() => {
@@ -288,6 +322,7 @@ fn report(ban: &Ban) {
         scope = scope_name(ban.scope),
         nets = ?ban.nets.iter().map(ToString::to_string).collect::<Vec<_>>(),
         key_ips = ban.key_ips.len(),
+        exempt_ips = ban.exempt.known.len(),
         minutes = ban.until_ms.saturating_sub(ban.from_ms) / 60_000,
         repeat = ban.repeat,
         bucket = %r.bucket,
@@ -307,7 +342,170 @@ const fn scope_name(scope: BanScope) -> &'static str {
     match scope {
         BanScope::DenseNets => "dense_nets",
         BanScope::RotatingIps => "rotating_ips",
+        BanScope::FreshIps => "fresh_ips",
     }
+}
+
+fn report_alert(alert: &Alert) {
+    metrics::counter!("api_watcher_alerts").increment(1);
+    warn!(
+        key = %alert.key,
+        bucket = %alert.bucket,
+        used = alert.used,
+        limit = alert.quota.limit,
+        period_s = alert.quota.period_ms / 1000,
+        hour_ips = alert.hour_ips,
+        baseline_ips = alert.baseline_ips,
+        fresh_ips = alert.fresh_ips,
+        fresh_share = alert.fresh_share,
+        burst_share = alert.burst_share,
+        ips = alert.stats.ips,
+        dense_share = alert.stats.dense_share,
+        rotating_share = alert.stats.rotating_share,
+        user_agents = ?alert.top_user_agents,
+        "API watcher found a surging swarm over the limit that it can't ban",
+    );
+}
+
+fn hour_field(site: &str, hour: u64) -> String {
+    format!("{site}\t{hour}")
+}
+
+fn parse_hour(value: &str) -> Option<SiteHour> {
+    let (ips, surge) = value.split_once(',')?;
+    Some(SiteHour {
+        ips: ips.parse().ok()?,
+        surge: surge == "1",
+    })
+}
+
+/// Merges the hour field `ARGV[1]` of `KEYS[1]` with `ARGV[2]` addresses and surge flag
+/// `ARGV[3]` (the larger count, surged if either replica saw a surge), and expires it after
+/// `ARGV[4]` seconds. Returns the merged value.
+const MERGE_HOUR: &str = "
+local current = redis.call('HGET', KEYS[1], ARGV[1])
+local ips = tonumber(ARGV[2])
+local surge = tonumber(ARGV[3])
+if current then
+  local i, s = string.match(current, '^(%d+),(%d)$')
+  if i then
+    ips = math.max(ips, tonumber(i))
+    surge = math.max(surge, tonumber(s))
+  end
+end
+local merged = ips .. ',' .. surge
+redis.call('HSET', KEYS[1], ARGV[1], merged)
+redis.call('HEXPIRE', KEYS[1], ARGV[4], 'FIELDS', 1, ARGV[1])
+return merged
+";
+
+/// Stores a closed hour, and makes its earlier quiet hour's addresses known if the shared
+/// record of that hour agrees it didn't surge.
+async fn store_close(
+    redis: &mut ConnectionManager,
+    watcher: &mut Watcher,
+    close: &HourClose,
+) -> Result<(), redis::RedisError> {
+    if close.value.ips > 0 {
+        let merged: String = redis::Script::new(MERGE_HOUR)
+            .key(HOURS_KEY)
+            .arg(hour_field(&close.site, close.hour))
+            .arg(close.value.ips)
+            .arg(u8::from(close.value.surge))
+            .arg(HISTORY_TTL_SECS)
+            .invoke_async(redis)
+            .await?;
+        if let Some(value) = parse_hour(&merged) {
+            watcher.record_hour(&close.site, close.hour, value);
+        }
+    }
+    let Some((hour, ips)) = &close.known else {
+        return Ok(());
+    };
+    let shared: Option<String> = redis
+        .hget(HOURS_KEY, hour_field(&close.site, *hour))
+        .await?;
+    if shared
+        .as_deref()
+        .and_then(parse_hour)
+        .is_some_and(|h| h.surge)
+    {
+        return Ok(());
+    }
+    let key = format!("{KNOWN_PREFIX}{}", close.site);
+    for chunk in ips.chunks(KNOWN_CHUNK) {
+        let fields: Vec<(String, u64)> = chunk.iter().map(|ip| (ip.to_string(), *hour)).collect();
+        let names: Vec<&str> = fields.iter().map(|(ip, _)| ip.as_str()).collect();
+        let () = redis::pipe()
+            .hset_multiple(&key, &fields)
+            .ignore()
+            .cmd("HEXPIRE")
+            .arg(&key)
+            .arg(HISTORY_TTL_SECS)
+            .arg("FIELDS")
+            .arg(names.len())
+            .arg(&names)
+            .ignore()
+            .query_async(redis)
+            .await?;
+    }
+    watcher.add_known(&close.site, *hour, ips);
+    Ok(())
+}
+
+/// Reads the shared history, first marking now as its start if it has none.
+async fn load_history(redis: &mut ConnectionManager) -> Result<History, redis::RedisError> {
+    let now_hour = now_ms() / HOUR_MS;
+    let _: Option<String> = redis::cmd("SET")
+        .arg(SINCE_KEY)
+        .arg(now_hour)
+        .arg("NX")
+        .query_async(redis)
+        .await?;
+    let since: Option<u64> = redis.get(SINCE_KEY).await?;
+    let mut history = History::new(since);
+    let hours: Vec<(String, String)> = redis.hgetall(HOURS_KEY).await?;
+    for (field, value) in hours {
+        let parsed = field.rsplit_once('\t').and_then(|(site, hour)| {
+            Some((
+                Arc::<str>::from(site),
+                hour.parse::<u64>().ok()?,
+                parse_hour(&value)?,
+            ))
+        });
+        if let Some((site, hour, value)) = parsed {
+            history.record_hour(&site, hour, value);
+        }
+    }
+    let mut keys: Vec<String> = Vec::new();
+    {
+        let mut iter = redis
+            .scan_match::<_, String>(format!("{KNOWN_PREFIX}*"))
+            .await?;
+        while let Some(key) = iter.next_item().await {
+            keys.push(key?);
+        }
+    }
+    let max = config().max_known_ips;
+    for key in keys {
+        let Some(site) = key.strip_prefix(KNOWN_PREFIX) else {
+            continue;
+        };
+        let site: Arc<str> = site.into();
+        let entries: Vec<(String, u64)> = redis.hgetall(&key).await?;
+        let mut by_hour: std::collections::HashMap<u64, Vec<IpAddr>> =
+            std::collections::HashMap::new();
+        for (ip, hour) in entries {
+            if let Ok(ip) = ip.parse() {
+                by_hour.entry(hour).or_default().push(ip);
+            }
+        }
+        for (hour, ips) in by_hour {
+            history.add_known(&site, hour, &ips, max);
+        }
+    }
+    history.prune(now_hour, config().baseline.hours.saturating_add(24));
+    Ok(history)
 }
 
 /// A [`Ban`] as stored in Redis.
@@ -370,7 +568,8 @@ impl TryFrom<StoredBan> for Ban {
         let scope = match s.scope.as_str() {
             "dense_nets" => BanScope::DenseNets,
             "rotating_ips" => BanScope::RotatingIps,
-            _ => return Err("unknown scope"),
+            "fresh_ips" => BanScope::FreshIps,
+            _ => return Err(UNKNOWN_SCOPE),
         };
         let mut key_ips = s.key_ips;
         key_ips.sort_unstable();
@@ -406,9 +605,13 @@ impl TryFrom<StoredBan> for Ban {
                 },
                 top_user_agents: s.user_agents.into_iter().map(Into::into).collect(),
             },
+            exempt: Arc::default(),
         })
     }
 }
+
+/// A ban of a scope a newer version of the watcher wrote; kept in the store for it.
+const UNKNOWN_SCOPE: &str = "unknown scope";
 
 async fn store(
     redis: &mut ConnectionManager,
@@ -438,6 +641,7 @@ async fn sync(
         match parsed {
             Ok(ban) if now.saturating_sub(ban.from_ms) < window => bans.push(ban),
             Ok(_) => stale.push(field),
+            Err(UNKNOWN_SCOPE) => {}
             Err(e) => {
                 debug!("Dropping unreadable API watcher ban {field}: {e}");
                 stale.push(field);
@@ -548,11 +752,29 @@ mod tests {
                 },
                 top_user_agents: vec!["ua".into()],
             },
+            exempt: Arc::default(),
         };
         let stored = StoredBan::from(&ban);
         let json = serde_json::to_string(&stored).unwrap();
         let back = Ban::try_from(serde_json::from_str::<StoredBan>(&json).unwrap()).unwrap();
         assert_eq!(back, ban);
+        // A newer scope is kept for the version that wrote it, not dropped as unreadable.
+        let mut newer = stored;
+        newer.scope = "someday".into();
+        assert_eq!(Ban::try_from(newer), Err(UNKNOWN_SCOPE));
+    }
+
+    #[test]
+    fn hour_fields_round_trip() {
+        assert_eq!(
+            parse_hour("12,1"),
+            Some(SiteHour {
+                ips: 12,
+                surge: true
+            })
+        );
+        assert_eq!(parse_hour("bad"), None);
+        assert_eq!(hour_field("a.example", 7), "a.example\t7");
     }
 
     #[tokio::test]

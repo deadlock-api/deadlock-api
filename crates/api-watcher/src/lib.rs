@@ -14,6 +14,13 @@
 //! requests with the same key from the networks that carried it, plus the addresses only it
 //! used. Bans expire, and a group banned again soon after gets a longer one.
 //!
+//! A pool of residential addresses can be too wide for that: no dense network, no rotation
+//! (2026-12-22: 86k addresses, three calls each within two seconds). For sites the watcher keeps
+//! a [`History`] of addresses per hour and of the addresses of quiet hours. A site with far more
+//! addresses than its usual busy hour, over the limit, whose new addresses carry the cost in
+//! short bursts, gets its requests from every address without a history on it banned
+//! ([`BanScope::FreshIps`]). Other surging sites over the limit raise an [`Alert`].
+//!
 //! The watcher is pure: [`Watcher::observe`] takes events with their timestamps and returns new
 //! bans, so the API runs it on live requests and `watcher-sim` replays logs through it.
 #![cfg_attr(
@@ -36,14 +43,16 @@
     )
 )]
 
+mod history;
 mod keys;
 mod net;
 mod watcher;
 mod window;
 
+pub use history::{BaselineRule, HOUR_MS, History, Known, SiteHour};
 pub use keys::{Keys, fnv1a, site_of};
 pub use net::{Cidr, Net};
 pub use watcher::{
-    Ban, BanReason, BanScope, Charge, Config, Event, IpQuota, KeyMode, SwarmKey, SwarmStats,
-    Watcher,
+    Alert, Ban, BanReason, BanScope, Charge, Config, Event, Exempt, HourClose, IpQuota, KeyMode,
+    SwarmKey, SwarmStats, Watcher,
 };

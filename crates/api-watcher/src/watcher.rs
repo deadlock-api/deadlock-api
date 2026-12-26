@@ -1,8 +1,9 @@
 use core::fmt;
 use core::net::IpAddr;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::history::{BaselineRule, HOUR_MS, History, Known, SiteHour};
 use crate::keys::{Keys, fnv1a};
 use crate::net::{Cidr, Net};
 use crate::window::{Decayed, SlidingSum};
@@ -139,6 +140,33 @@ pub struct Config {
     pub reclassify_ms: u64,
     /// Swarms without requests for this long are forgotten.
     pub idle_ms: u64,
+    /// A site surges while its addresses within the last hour are at least this many times its
+    /// baseline ([`History::baseline`]) and at least [`Config::surge_min_ips`]. A surging site
+    /// over the limit whose dense networks and rotating addresses don't qualify gets a
+    /// [`BanScope::FreshIps`] ban, or else an [`Alert`]. `None` turns both off.
+    pub surge_factor: Option<f64>,
+    pub surge_min_ips: usize,
+    pub baseline: BaselineRule,
+    /// Only hours with at most this many times the baseline addresses (and at least
+    /// [`Config::learn_min_ips`] allowed) are normal: they enter the baseline and their addresses
+    /// become known. Hours between this and the surge factor are neither banned nor learned, so a
+    /// farm that ramps up over days doesn't raise its own baseline (2026-12-19..22: chudlock's
+    /// crept from 13 to 5940 addresses an hour under a single 20x threshold).
+    pub learn_factor: f64,
+    pub learn_min_ips: usize,
+    /// An address is a burst when all its requests so far came within this long: a farm's
+    /// addresses fire a few calls within seconds and are gone (2026-12-22: 97% of the cost),
+    /// real visitors browse (the overlay 1%, deadlock-api.com 27%).
+    pub burst_ms: u64,
+    /// Least share of the fresh addresses' cost that bursts must carry for a fresh-address ban.
+    pub min_burst_share: f64,
+    /// Most addresses [`History`] knows per site.
+    pub max_known_ips: usize,
+    /// How long a surging site must stay over the limit without a ban before an alert, so a
+    /// farm that is banned a few minutes in doesn't raise one.
+    pub alert_after_ms: u64,
+    /// Least time between two alerts about the same swarm.
+    pub alert_every_ms: u64,
 }
 
 impl Default for Config {
@@ -165,6 +193,20 @@ impl Default for Config {
             repeat_window_ms: 7 * 24 * 60 * 60_000,
             reclassify_ms: 10_000,
             idle_ms: 2 * 60 * 60_000,
+            surge_factor: Some(20.0),
+            surge_min_ips: 200,
+            baseline: BaselineRule {
+                hours: 7 * 24,
+                warm_hours: 24,
+                quantile: 0.9,
+            },
+            learn_factor: 3.0,
+            learn_min_ips: 50,
+            burst_ms: 30_000,
+            min_burst_share: 0.8,
+            max_known_ips: 200_000,
+            alert_after_ms: 10 * 60_000,
+            alert_every_ms: 60 * 60_000,
         }
     }
 }
@@ -196,6 +238,17 @@ pub enum BanScope {
     DenseNets,
     /// The swarm's addresses that rotate user agents.
     RotatingIps,
+    /// A surging site's addresses without a history on it ([`History`]): its requests from
+    /// every address but the [`Exempt`] ones.
+    FreshIps,
+}
+
+/// The addresses a [`BanScope::FreshIps`] ban lets through: those that used the site in quiet
+/// hours, and shared egress.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Exempt {
+    pub known: Arc<Known>,
+    pub shared: Vec<Cidr>,
 }
 
 /// Why a swarm was banned.
@@ -211,8 +264,11 @@ pub struct BanReason {
     pub top_user_agents: Vec<Arc<str>>,
 }
 
-/// Requests without an API key with `key` from one of `nets` or `key_ips`, and requests from
-/// `ips` whatever their key, are turned away until `until_ms`.
+/// Turns away requests until `until_ms`: those without an API key with `key` from one of `nets`
+/// or `key_ips`, and those from `ips` whatever their key.
+///
+/// A [`BanScope::FreshIps`] ban turns away requests with `key` from any address but the
+/// `exempt` ones instead.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ban {
     pub key: SwarmKey,
@@ -227,15 +283,66 @@ pub struct Ban {
     /// The swarm was banned before within the repeat window.
     pub repeat: bool,
     pub reason: BanReason,
+    /// [`BanScope::FreshIps`] only; not stored, rebuilt from the [`History`]
+    /// ([`Watcher::set_bans`]).
+    pub exempt: Arc<Exempt>,
 }
 
 impl Ban {
     #[must_use]
     pub fn matches(&self, ip: IpAddr, key: &SwarmKey) -> bool {
-        self.ips.binary_search(&ip).is_ok()
-            || (self.key == *key
-                && (self.nets.contains(&Net::of(ip)) || self.key_ips.binary_search(&ip).is_ok()))
+        if self.ips.binary_search(&ip).is_ok() {
+            return true;
+        }
+        if self.key != *key {
+            return false;
+        }
+        match self.scope {
+            BanScope::FreshIps => {
+                !self.exempt.known.contains_key(&ip)
+                    && !self.exempt.shared.iter().any(|c| c.contains(ip))
+            }
+            BanScope::DenseNets | BanScope::RotatingIps => {
+                self.nets.contains(&Net::of(ip)) || self.key_ips.binary_search(&ip).is_ok()
+            }
+        }
     }
+}
+
+/// A surging site over the limit that the watcher couldn't ban, for an operator to look at.
+///
+/// It has no dense networks or rotating addresses, and its fresh addresses don't qualify: they
+/// carry too little of the cost, or they browse like real visitors.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Alert {
+    pub key: SwarmKey,
+    pub at_ms: u64,
+    pub bucket: Arc<str>,
+    pub used: u64,
+    pub quota: IpQuota,
+    pub stats: SwarmStats,
+    /// The site's addresses within the last hour, and its baseline.
+    pub hour_ips: usize,
+    pub baseline_ips: f64,
+    /// The active addresses without a history on the site, their estimated share of the usage,
+    /// and the share of their cost from bursts.
+    pub fresh_ips: usize,
+    pub fresh_share: f64,
+    pub burst_share: f64,
+    pub top_user_agents: Vec<Arc<str>>,
+}
+
+/// A site's closed hour, for the [`History`] store.
+///
+/// The hour itself is already in the watcher's history. `known` holds the addresses of an
+/// earlier quiet hour that may now become known, if the store agrees that hour didn't surge
+/// ([`Watcher::commit_known`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HourClose {
+    pub site: Arc<str>,
+    pub hour: u64,
+    pub value: SiteHour,
+    pub known: Option<(u64, Vec<IpAddr>)>,
 }
 
 /// [`Config::shared_egress`] by default:
@@ -266,6 +373,9 @@ const MAX_BAN_IPS: usize = 50_000;
 
 #[derive(Debug, Default)]
 struct IpState {
+    /// The address's first and last request since it became active.
+    first_ms: u64,
+    last_ms: u64,
     weight: Decayed,
     /// Requests with another user agent than the address's previous one.
     switches: Decayed,
@@ -286,6 +396,19 @@ struct Swarm {
     costs: HashMap<Arc<str>, Decayed>,
     last_seen_ms: u64,
     last_classified_ms: Option<u64>,
+    last_alert_ms: Option<u64>,
+    /// Since when the swarm surged over the limit without a ban.
+    unbanned_since_ms: Option<u64>,
+    /// Sites only (see [`History`]): when each address last sent a request within the last
+    /// hour; the hour being counted, its addresses, and whether it surged; and the addresses of
+    /// the last quiet hour, which become known once the next hour didn't surge either.
+    recent: HashMap<IpAddr, u64>,
+    hour: u64,
+    hour_ips: HashSet<IpAddr>,
+    hour_surge: bool,
+    pending_known: Option<(u64, Vec<IpAddr>)>,
+    /// The site's baseline and when it was taken.
+    baseline: Option<(u64, Option<f64>)>,
 }
 
 /// A part of a swarm that acts as one pool.
@@ -294,6 +417,40 @@ struct Pool {
     share: f64,
     nets: Vec<Net>,
     ips: Vec<IpAddr>,
+}
+
+/// The active addresses of a swarm without a history on its site.
+struct FreshPart {
+    pool: Option<Pool>,
+    ips: usize,
+    share: f64,
+    burst_share: f64,
+}
+
+/// How often a swarm's baseline is taken again.
+const BASELINE_EVERY_MS: u64 = 60_000;
+
+/// Whether a part of a swarm, with `ips` active addresses, `weight` recent requests of which its
+/// busiest address sent `max_ip`, and the charges `(cost, max_ip_cost)` (all and its costliest
+/// address's), is one pool over `needed` units of a quota the swarm used `used` of, given its
+/// estimated `share` of that usage. One heavy client is held by its own per-IP limit, not a pool.
+#[expect(clippy::too_many_arguments, reason = "the measures of one part")]
+fn qualifies(
+    config: &Config,
+    used: f64,
+    needed: f64,
+    ips: usize,
+    weight: f64,
+    max_ip: f64,
+    (cost, max_ip_cost): (f64, f64),
+    share: f64,
+) -> bool {
+    ips >= config.min_ips
+        && weight > 0.0
+        && max_ip <= config.max_ip_share * weight
+        && max_ip_cost <= config.max_ip_share * cost
+        && used * share > needed
+        && used * share >= config.min_part_units
 }
 
 /// One network's active addresses in a swarm.
@@ -312,14 +469,22 @@ struct Analysis {
 }
 
 impl Swarm {
-    fn record(&mut self, event: &Event, tau_ms: u64) {
+    fn record(&mut self, event: &Event, tau_ms: u64, site: bool) {
         let now = event.at_ms;
         self.total.add(now, 1.0, tau_ms);
         if event.ip.is_ipv6() {
             self.v6.add(now, 1.0, tau_ms);
         }
+        if site {
+            self.recent.insert(event.ip, now);
+            self.hour_ips.insert(event.ip);
+        }
         let ua = fnv1a(&[event.keys.user_agent.as_bytes()]);
-        let ip = self.ips.entry(event.ip).or_default();
+        let ip = self.ips.entry(event.ip).or_insert_with(|| IpState {
+            first_ms: now,
+            ..IpState::default()
+        });
+        ip.last_ms = ip.last_ms.max(now);
         if ip.last_ua != 0 && ip.last_ua != ua {
             ip.switches.add(now, 1.0, tau_ms);
         }
@@ -458,7 +623,6 @@ impl Swarm {
 
     /// The part of the swarm that is one pool over `needed` of a quota the swarm used `used` of:
     /// its dense networks, else its rotating addresses.
-    #[expect(clippy::too_many_lines, reason = "the two kinds of pool, side by side")]
     fn pool(
         &self,
         now: u64,
@@ -491,17 +655,9 @@ impl Swarm {
                 weight / total
             }
         };
-        // `max_ip`: the busiest address's requests; `max_ip_cost`: the costliest one's charges.
-        // One heavy client in the part is held by its own per-IP limit, not a pool.
-        let qualifies =
-            |ips: usize, weight: f64, max_ip: f64, (cost, max_ip_cost): (f64, f64), share: f64| {
-                ips >= config.min_ips
-                    && weight > 0.0
-                    && max_ip <= config.max_ip_share * weight
-                    && max_ip_cost <= config.max_ip_share * cost
-                    && used * share > needed
-                    && used * share >= config.min_part_units
-            };
+        let qualifies = |ips: usize, weight: f64, max_ip: f64, cost: (f64, f64), share: f64| {
+            qualifies(config, used, needed, ips, weight, max_ip, cost, share)
+        };
 
         let weight: f64 = dense.iter().map(|(_, p)| p.weight).sum();
         let max_ip = dense.iter().map(|(_, p)| p.max_ip).fold(0.0, f64::max);
@@ -578,6 +734,84 @@ impl Swarm {
         None
     }
 
+    /// The swarm's active addresses without a history on its site (outside `known` and shared
+    /// egress), and whether they are one pool over `needed` of a quota the swarm used `used`
+    /// of, mostly in bursts.
+    fn fresh_part(
+        &self,
+        now: u64,
+        config: &Config,
+        bucket: &str,
+        (used, needed): (f64, f64),
+        known: &Known,
+    ) -> FreshPart {
+        let tau = config.tau_ms;
+        let total = self.total.get(now, tau).max(f64::MIN_POSITIVE);
+        let bucket_cost = self.costs.get(bucket).map_or(0.0, |d| d.get(now, tau));
+        let (mut weight, mut max_ip, mut cost, mut max_ip_cost) = (0.0_f64, 0.0_f64, 0.0, 0.0_f64);
+        let (mut decided, mut bursts) = (0.0, 0.0);
+        let mut ips = Vec::new();
+        for (ip, state) in &self.ips {
+            let w = state.weight.get(now, tau);
+            if w < ACTIVE_WEIGHT
+                || known.contains_key(ip)
+                || config.shared_egress.iter().any(|c| c.contains(*ip))
+            {
+                continue;
+            }
+            let c = state
+                .costs
+                .iter()
+                .find(|(b, _)| &**b == bucket)
+                .map_or(0.0, |(_, d)| d.get(now, tau));
+            ips.push(*ip);
+            weight += w;
+            max_ip = max_ip.max(w);
+            cost += c;
+            max_ip_cost = max_ip_cost.max(c);
+            // An address that arrived within the burst window may still turn out to browse.
+            if now.saturating_sub(state.first_ms) >= config.burst_ms {
+                decided += c;
+                if state.last_ms.saturating_sub(state.first_ms) < config.burst_ms {
+                    bursts += c;
+                }
+            }
+        }
+        let share = if bucket_cost > 0.0 {
+            cost / bucket_cost
+        } else {
+            weight / total
+        };
+        let burst_share = if decided > 0.0 { bursts / decided } else { 0.0 };
+        let count = ips.len();
+        let pool = (burst_share >= config.min_burst_share
+            && qualifies(
+                config,
+                used,
+                needed,
+                count,
+                weight,
+                max_ip,
+                (cost, max_ip_cost),
+                share,
+            ))
+        .then(|| {
+            ips.sort_unstable();
+            Pool {
+                scope: BanScope::FreshIps,
+                share,
+                nets: Vec::new(),
+                ips,
+            }
+        });
+        FreshPart {
+            pool,
+            ips: count,
+            share,
+            burst_share,
+        }
+    }
+
     fn top_user_agents(&self, now: u64, tau_ms: u64, n: usize) -> Vec<Arc<str>> {
         let mut uas: Vec<(f64, &Arc<str>)> = self
             .user_agents
@@ -600,6 +834,8 @@ impl Swarm {
                 .retain(|(_, d)| d.get(now, tau_ms) >= PRUNE_WEIGHT);
         }
         self.costs.retain(|_, d| d.get(now, tau_ms) >= PRUNE_WEIGHT);
+        let hour_ago = now.saturating_sub(HOUR_MS);
+        self.recent.retain(|_, at| *at >= hour_ago);
         self.nets.retain(|_, d| d.get(now, tau_ms) >= PRUNE_WEIGHT);
         self.user_agents
             .retain(|_, (d, _)| d.get(now, tau_ms) >= PRUNE_WEIGHT);
@@ -642,6 +878,70 @@ fn grow_ban(
     Some(Vec::new())
 }
 
+/// Closes `site`'s counted hour of `swarm` into `history` and `closes`, and starts counting
+/// `next_hour`.
+///
+/// The hour is not quiet (recorded as surged) if the swarm saw it surge, the site had a ban in
+/// force in it (maybe from the other replica), or it had more addresses than
+/// [`Config::learn_factor`] allows. The addresses of the last quiet hour are handed on to become
+/// known once this hour was quiet too, so a farm's first minutes before it was noticed never do.
+fn close_hour(
+    config: &Config,
+    site: &Arc<str>,
+    swarm: &mut Swarm,
+    next_hour: u64,
+    bans: &[Ban],
+    history: &mut History,
+    closes: &mut Vec<HourClose>,
+) {
+    let hour = swarm.hour;
+    if hour >= next_hour {
+        return;
+    }
+    swarm.hour = next_hour;
+    let surge_seen = core::mem::take(&mut swarm.hour_surge);
+    let ips: Vec<IpAddr> = swarm.hour_ips.drain().collect();
+    let (start, end) = (
+        hour.saturating_mul(HOUR_MS),
+        hour.saturating_add(1).saturating_mul(HOUR_MS),
+    );
+    let banned = bans.iter().any(|b| {
+        matches!(&b.key, SwarmKey::Site(s) if s == site) && b.from_ms < end && b.until_ms > start
+    });
+    // The baseline as of this hour (cached within the last minute); without one the history is
+    // still warming up and every hour counts.
+    let baseline = match swarm.baseline {
+        Some((at, b)) if at / HOUR_MS == hour => b,
+        _ => history.baseline(site, hour, config.baseline),
+    };
+    #[expect(clippy::cast_precision_loss, reason = "address counts")]
+    let elevated = baseline.is_some_and(|b| {
+        ips.len() > config.learn_min_ips && ips.len() as f64 > config.learn_factor * b
+    });
+    let surge = surge_seen || banned || elevated;
+    let pending = swarm.pending_known.take();
+    if ips.is_empty() && pending.is_none() {
+        return;
+    }
+    let value = SiteHour {
+        ips: u32::try_from(ips.len()).unwrap_or(u32::MAX),
+        surge,
+    };
+    if !ips.is_empty() {
+        history.record_hour(site, hour, value);
+    }
+    let known = pending.filter(|_| !surge);
+    if !surge && !ips.is_empty() {
+        swarm.pending_known = Some((hour, ips));
+    }
+    closes.push(HourClose {
+        site: Arc::clone(site),
+        hour,
+        value,
+        known,
+    });
+}
+
 /// Finds swarms in a stream of requests and bans them. See the crate docs.
 #[derive(Debug)]
 pub struct Watcher {
@@ -656,6 +956,17 @@ pub struct Watcher {
     /// When a rotation ban that grew was last handed out.
     ban_updates: HashMap<SwarmKey, u64>,
     last_prune_ms: u64,
+    history: History,
+    closes: Vec<HourClose>,
+    alerts: Vec<Alert>,
+}
+
+/// What a classification found to ban: the part, the swarm's statistics, and for a fresh-address
+/// ban the addresses it lets through.
+struct Found {
+    pool: Pool,
+    stats: SwarmStats,
+    exempt: Arc<Exempt>,
 }
 
 impl Watcher {
@@ -670,6 +981,9 @@ impl Watcher {
             allowed: Vec::new(),
             ban_updates: HashMap::new(),
             last_prune_ms: 0,
+            history: History::default(),
+            closes: Vec::new(),
+            alerts: Vec::new(),
         }
     }
 
@@ -703,18 +1017,84 @@ impl Watcher {
     }
 
     /// Replaces the bans with `bans` (the shared list, which an operator may have edited), and
-    /// remembers when each swarm was last banned.
-    pub fn set_bans(&mut self, bans: Vec<Ban>) {
-        for ban in &bans {
+    /// remembers when each swarm was last banned. Fresh-address bans get their exempt addresses
+    /// from the history.
+    pub fn set_bans(&mut self, mut bans: Vec<Ban>) {
+        for ban in &mut bans {
             let at = self.last_banned.entry(ban.key.clone()).or_default();
             *at = (*at).max(ban.from_ms);
+            self.exempt_for(ban);
         }
         self.bans = bans;
+    }
+
+    fn exempt_for(&self, ban: &mut Ban) {
+        if let (BanScope::FreshIps, SwarmKey::Site(site)) = (ban.scope, &ban.key) {
+            ban.exempt = Arc::new(Exempt {
+                known: self.history.known(site),
+                shared: self.config.shared_egress.clone(),
+            });
+        }
     }
 
     /// Swarms that are never banned.
     pub fn set_allowed(&mut self, allowed: Vec<SwarmKey>) {
         self.allowed = allowed;
+    }
+
+    /// The sites' history (see [`History`]).
+    #[must_use]
+    pub const fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// Replaces the history with `history` (the shared store's), and rebuilds the exempt
+    /// addresses of the fresh-address bans from it. The hours this watcher is counting are kept.
+    pub fn set_history(&mut self, history: History) {
+        self.history = history;
+        let mut bans = core::mem::take(&mut self.bans);
+        for ban in &mut bans {
+            self.exempt_for(ban);
+        }
+        self.bans = bans;
+        for swarm in self.swarms.values_mut() {
+            swarm.baseline = None;
+        }
+    }
+
+    /// Makes the addresses of `close` known, as [`HourClose`] describes, if this watcher's
+    /// history agrees their hour didn't surge. The API checks its shared store instead and calls
+    /// [`Watcher::add_known`].
+    pub fn commit_known(&mut self, close: &HourClose) {
+        if let Some((hour, ips)) = &close.known
+            && !self
+                .history
+                .hour(&close.site, *hour)
+                .is_some_and(|h| h.surge)
+        {
+            self.add_known(&close.site, *hour, ips);
+        }
+    }
+
+    /// Records `site`'s `hour` as the shared store merged it.
+    pub fn record_hour(&mut self, site: &Arc<str>, hour: u64, value: SiteHour) {
+        self.history.record_hour(site, hour, value);
+    }
+
+    /// Remembers that `ips` used `site` in the quiet `hour`.
+    pub fn add_known(&mut self, site: &Arc<str>, hour: u64, ips: &[IpAddr]) {
+        self.history
+            .add_known(site, hour, ips, self.config.max_known_ips);
+    }
+
+    /// The sites' hours closed since the last call, for the history store.
+    pub fn take_hour_closes(&mut self) -> Vec<HourClose> {
+        core::mem::take(&mut self.closes)
+    }
+
+    /// The alerts raised since the last call.
+    pub fn take_alerts(&mut self) -> Vec<Alert> {
+        core::mem::take(&mut self.alerts)
     }
 
     /// The statistics of the swarm `key` at `now_ms`.
@@ -733,6 +1113,7 @@ impl Watcher {
     /// Records a request and returns the bans it made or grew (a grown ban keeps its `key` and
     /// `from_ms`; store it in place of the old one). Events should come in about time order;
     /// slightly late ones count as current.
+    #[expect(clippy::too_many_lines, reason = "one classification, step by step")]
     pub fn observe(&mut self, event: &Event) -> Vec<Ban> {
         if event.keyed {
             return Vec::new();
@@ -746,10 +1127,52 @@ impl Watcher {
             .add(now, 1.0, tau);
 
         let key = self.key(&event.keys);
+        let site = match &key {
+            SwarmKey::Site(site) if self.config.surge_factor.is_some() => Some(Arc::clone(site)),
+            _ => None,
+        };
         let swarm = self.swarms.entry(key.clone()).or_default();
-        swarm.record(event, tau);
+        if let Some(site) = &site {
+            let hour = now / HOUR_MS;
+            if swarm.hour < hour {
+                close_hour(
+                    &self.config,
+                    site,
+                    swarm,
+                    hour,
+                    &self.bans,
+                    &mut self.history,
+                    &mut self.closes,
+                );
+            }
+        }
+        swarm.record(event, tau, site.is_some());
 
-        if let Some(grown) = grow_ban(
+        // A site's surge is noted for its hour whether or not it's over the limit, so neither
+        // the hour nor its addresses count as normal.
+        let surge = site.as_ref().and_then(|site| {
+            let baseline = match swarm.baseline {
+                Some((at, b)) if now.saturating_sub(at) < BASELINE_EVERY_MS => b,
+                _ => {
+                    let b = self
+                        .history
+                        .baseline(site, now / HOUR_MS, self.config.baseline);
+                    swarm.baseline = Some((now, b));
+                    b
+                }
+            }?;
+            let factor = self.config.surge_factor?;
+            let hour_ips = swarm.recent.len();
+            #[expect(clippy::cast_precision_loss, reason = "address counts")]
+            let surging = hour_ips >= self.config.surge_min_ips
+                && hour_ips as f64 >= factor * baseline.max(1.0);
+            surging.then_some((hour_ips, baseline))
+        });
+        if surge.is_some() {
+            swarm.hour_surge = true;
+        }
+
+        let in_force = match grow_ban(
             &mut self.bans,
             &mut self.ban_updates,
             &self.config,
@@ -758,9 +1181,22 @@ impl Watcher {
             event.ip,
             now,
         ) {
-            return grown;
-        }
+            Some(grown) if !grown.is_empty() => return grown,
+            Some(_) => true,
+            None => false,
+        };
         if self.allowed.contains(&key) {
+            return Vec::new();
+        }
+        // A fresh-address ban covers everything but the known addresses; nothing more to find.
+        if in_force
+            && self.bans.iter().any(|b| {
+                b.key == key
+                    && b.scope == BanScope::FreshIps
+                    && b.from_ms <= now
+                    && now < b.until_ms
+            })
+        {
             return Vec::new();
         }
         if swarm
@@ -770,14 +1206,76 @@ impl Watcher {
             return Vec::new();
         }
         let Some((_, bucket, quota, used)) = swarm.over_limit(now, self.config.over_limit) else {
+            swarm.unbanned_since_ms = None;
             return Vec::new();
         };
         swarm.last_classified_ms = Some(now);
         #[expect(clippy::cast_precision_loss, reason = "exact below 2^52 units")]
         let (used_f, needed) = (used as f64, self.config.over_limit * quota.limit as f64);
-        let Some((pool, stats)) = swarm.pool(now, &self.config, &bucket, used_f, needed) else {
+
+        // A dense or rotating part, unless one is banned already: then only a surge's fresh
+        // addresses can add to it (a pool that left its banned networks).
+        let mut found = if in_force {
+            None
+        } else {
+            swarm
+                .pool(now, &self.config, &bucket, used_f, needed)
+                .map(|(pool, stats)| Found {
+                    pool,
+                    stats,
+                    exempt: Arc::default(),
+                })
+        };
+        if found.is_none()
+            && let (Some(site), Some((hour_ips, baseline))) = (&site, surge)
+        {
+            let known = self.history.known(site);
+            let fresh = swarm.fresh_part(now, &self.config, &bucket, (used_f, needed), &known);
+            let stats = swarm.analyze(now, &self.config).stats;
+            if let Some(pool) = fresh.pool {
+                found = Some(Found {
+                    pool,
+                    stats,
+                    exempt: Arc::new(Exempt {
+                        known,
+                        shared: self.config.shared_egress.clone(),
+                    }),
+                });
+            } else if now.saturating_sub(*swarm.unbanned_since_ms.get_or_insert(now))
+                >= self.config.alert_after_ms
+                && swarm
+                    .last_alert_ms
+                    .is_none_or(|at| now.saturating_sub(at) >= self.config.alert_every_ms)
+            {
+                swarm.last_alert_ms = Some(now);
+                self.alerts.push(Alert {
+                    key: key.clone(),
+                    at_ms: now,
+                    bucket: Arc::clone(&bucket),
+                    used,
+                    quota,
+                    stats,
+                    hour_ips,
+                    baseline_ips: baseline,
+                    fresh_ips: fresh.ips,
+                    fresh_share: fresh.share,
+                    burst_share: fresh.burst_share,
+                    top_user_agents: swarm.top_user_agents(now, tau, 5),
+                });
+            }
+        }
+        if surge.is_none() {
+            swarm.unbanned_since_ms = None;
+        }
+        let Some(Found {
+            pool,
+            stats,
+            exempt,
+        }) = found
+        else {
             return Vec::new();
         };
+        swarm.unbanned_since_ms = None;
 
         let ips = self
             .config
@@ -800,7 +1298,7 @@ impl Watcher {
                 ips
             });
         let key_ips = match pool.scope {
-            BanScope::DenseNets => Vec::new(),
+            BanScope::DenseNets | BanScope::FreshIps => Vec::new(),
             BanScope::RotatingIps => pool.ips,
         };
         let top_user_agents = swarm.top_user_agents(now, tau, 5);
@@ -830,6 +1328,7 @@ impl Watcher {
                 stats,
                 top_user_agents,
             },
+            exempt,
         };
         self.last_banned.insert(key, now);
         self.bans.push(ban.clone());
@@ -843,12 +1342,31 @@ impl Watcher {
         self.last_prune_ms = now;
         let tau = self.config.tau_ms;
         let idle = self.config.idle_ms;
+        let hour = now / HOUR_MS;
         self.bans.retain(|b| b.until_ms > now);
         let bans = &self.bans;
         self.ban_updates
             .retain(|key, _| bans.iter().any(|b| b.key == *key));
-        self.swarms
-            .retain(|_, s| now.saturating_sub(s.last_seen_ms) < idle);
+        let (config, history, closes) = (&self.config, &mut self.history, &mut self.closes);
+        self.swarms.retain(|key, swarm| {
+            let forget = now.saturating_sub(swarm.last_seen_ms) >= idle;
+            if let SwarmKey::Site(site) = key
+                && swarm.hour < hour
+            {
+                close_hour(config, site, swarm, hour, bans, history, closes);
+            }
+            if forget && let (SwarmKey::Site(site), Some(known)) = (key, swarm.pending_known.take())
+            {
+                // Nothing came after the last quiet hour: let the store decide on it now.
+                closes.push(HourClose {
+                    site: Arc::clone(site),
+                    hour: known.0,
+                    value: SiteHour::default(),
+                    known: Some(known),
+                });
+            }
+            !forget
+        });
         for swarm in self.swarms.values_mut() {
             swarm.prune(now, tau);
         }
@@ -857,6 +1375,8 @@ impl Watcher {
         let window = self.config.repeat_window_ms;
         self.last_banned
             .retain(|_, at| now.saturating_sub(*at) < window);
+        self.history
+            .prune(hour, self.config.baseline.hours.saturating_add(24));
     }
 }
 
@@ -1099,6 +1619,173 @@ mod tests {
             let bans = watcher.observe(&event(u64::from(i) * 300, addr, None, "x", 1));
             assert_eq!(bans, []);
         }
+    }
+
+    const H: u64 = HOUR_MS;
+    /// The hour (since the epoch) the surge tests start in.
+    const START_HOUR: u64 = 500_000;
+
+    /// A history of 48 quiet hours of `site`, `ips` addresses each, with 20 known users.
+    fn quiet_history(site: &str, ips: u32) -> (History, Vec<IpAddr>) {
+        let site: Arc<str> = site.into();
+        let mut history = History::new(Some(START_HOUR - 48));
+        for hour in START_HOUR - 48..START_HOUR {
+            history.record_hour(&site, hour, SiteHour { ips, surge: false });
+        }
+        let users: Vec<IpAddr> = (0..20).map(|i| ip(10, 1, 0, i)).collect();
+        history.add_known(&site, START_HOUR - 1, &users, 1000);
+        (history, users)
+    }
+
+    /// 3000 addresses spread over 3000 /16s, arriving 600 ms apart, each sending three requests
+    /// `gap_ms` apart; the known `users` keep browsing meanwhile.
+    fn spread(watcher: &mut Watcher, site: &str, gap_ms: u64, users: &[IpAddr]) -> Vec<Ban> {
+        let start = START_HOUR * H;
+        let mut events = Vec::new();
+        for i in 0..3000u32 {
+            let [_, _, c, d] = i.to_be_bytes();
+            let addr = ip(
+                20 + u8::try_from(i % 200).unwrap(),
+                u8::try_from(i / 200).unwrap(),
+                c,
+                d,
+            );
+            for n in 0..3 {
+                events.push(event(
+                    start + u64::from(i) * 600 + n * gap_ms,
+                    addr,
+                    Some(site),
+                    "browser",
+                    1,
+                ));
+            }
+        }
+        for (n, user) in users.iter().enumerate() {
+            for t in (0..30).map(|m| start + m * 60_000 + n as u64 * 100) {
+                events.push(event(t, *user, Some(site), "real", 1));
+            }
+        }
+        events.sort_by_key(|e| e.at_ms);
+        events.iter().flat_map(|e| watcher.observe(e)).collect()
+    }
+
+    #[test]
+    fn a_surging_site_s_fresh_burst_addresses_are_banned_and_its_known_users_pass() {
+        let mut watcher = Watcher::new(Config::default());
+        let (history, users) = quiet_history("farmed.example", 10);
+        watcher.set_history(history);
+        let bans = spread(&mut watcher, "farmed.example", 700, &users);
+        assert_eq!(bans.len(), 1, "{bans:?}");
+        let ban = &bans[0];
+        assert_eq!(ban.scope, BanScope::FreshIps);
+        assert!(!ban.repeat);
+        let key = SwarmKey::Site("farmed.example".into());
+        let at = ban.from_ms + 1;
+        // Any new address is turned away, known users and shared egress are not.
+        assert!(watcher.banned(at, ip(99, 1, 2, 3), false, &key).is_some());
+        assert!(watcher.banned(at, users[3], false, &key).is_none());
+        assert!(watcher.banned(at, ip(104, 28, 1, 1), false, &key).is_none());
+        let other = SwarmKey::Site("other.example".into());
+        assert!(watcher.banned(at, ip(99, 1, 2, 3), false, &other).is_none());
+        assert_eq!(watcher.take_alerts(), []);
+        // The ban survives a reload from the store, exempt addresses rebuilt from the history.
+        let mut stored = ban.clone();
+        stored.exempt = Arc::default();
+        watcher.set_bans(vec![stored]);
+        assert!(watcher.banned(at, users[3], false, &key).is_none());
+        assert!(watcher.banned(at, ip(99, 1, 2, 3), false, &key).is_some());
+    }
+
+    #[test]
+    fn a_surging_crowd_that_browses_raises_an_alert_instead() {
+        let mut watcher = Watcher::new(Config::default());
+        let (history, users) = quiet_history("viral.example", 10);
+        watcher.set_history(history);
+        // The same addresses, each browsing for two minutes.
+        assert_eq!(spread(&mut watcher, "viral.example", 60_000, &users), []);
+        let alerts = watcher.take_alerts();
+        assert_eq!(alerts.len(), 1, "one alert per hour");
+        let alert = &alerts[0];
+        assert_eq!(alert.key, SwarmKey::Site("viral.example".into()));
+        assert!(alert.hour_ips >= 200 && (alert.baseline_ips - 10.0).abs() < 1e-9);
+        assert!(alert.burst_share < 0.5, "{alert:?}");
+    }
+
+    #[test]
+    fn a_site_at_its_usual_size_or_without_history_is_left_alone() {
+        let mut watcher = Watcher::new(Config::default());
+        let (history, users) = quiet_history("big.example", 3000);
+        watcher.set_history(history);
+        assert_eq!(spread(&mut watcher, "big.example", 700, &users), []);
+        assert_eq!(watcher.take_alerts(), []);
+
+        let mut watcher = Watcher::new(Config::default());
+        watcher.set_history(History::new(Some(START_HOUR - 5)));
+        assert_eq!(spread(&mut watcher, "cold.example", 700, &[]), []);
+        assert_eq!(watcher.take_alerts(), []);
+    }
+
+    #[test]
+    fn surge_hours_teach_nothing_and_quiet_ones_do() {
+        let mut watcher = Watcher::new(Config::default());
+        let (history, users) = quiet_history("farmed.example", 10);
+        watcher.set_history(history);
+        spread(&mut watcher, "farmed.example", 700, &users);
+        let site: Arc<str> = "farmed.example".into();
+        let newcomer = ip(10, 1, 9, 9);
+        // The farm's addresses count for an hour after it stopped; then a newcomer browses
+        // in quiet hours, and becomes known once the hour after its first quiet one was quiet too.
+        for hour in START_HOUR + 1..START_HOUR + 5 {
+            for m in 0..3 {
+                watcher.observe(&event(
+                    hour * H + m * 60_000,
+                    newcomer,
+                    Some(&site),
+                    "real",
+                    1,
+                ));
+            }
+        }
+        for close in watcher.take_hour_closes() {
+            watcher.commit_known(&close);
+        }
+        let surged = watcher.history().hour(&site, START_HOUR).unwrap();
+        assert!(surged.surge && surged.ips > 3000);
+        let known = watcher.history().known(&site);
+        assert!(
+            !known.contains_key(&ip(20, 0, 0, 0)),
+            "farm addresses never become known"
+        );
+        assert!(known.contains_key(&newcomer));
+        assert!(known.contains_key(&users[0]));
+    }
+
+    #[test]
+    fn a_slow_ramp_doesn_t_raise_its_own_baseline() {
+        let mut watcher = Watcher::new(Config::default());
+        let (history, _) = quiet_history("ramp.example", 10);
+        watcher.set_history(history);
+        let site: Arc<str> = "ramp.example".into();
+        // Twelve hours of 150 addresses: under the surge bar (200), over three times the baseline.
+        for hour in START_HOUR..START_HOUR + 13 {
+            for i in 0..150u8 {
+                let at = hour * H + u64::from(i) * 1000;
+                watcher.observe(&event(at, ip(30, i, 0, 1), Some(&site), "browser", 0));
+            }
+        }
+        let rule = watcher.config().baseline;
+        let hour = watcher.history().hour(&site, START_HOUR).unwrap();
+        assert!(hour.surge && hour.ips == 150);
+        assert_eq!(
+            watcher.history().baseline(&site, START_HOUR + 12, rule),
+            Some(10.0)
+        );
+        assert!(
+            !watcher
+                .history()
+                .known(&site)
+                .contains_key(&ip(30, 1, 0, 1))
+        );
     }
 
     #[test]

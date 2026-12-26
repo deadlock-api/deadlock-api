@@ -4,15 +4,24 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use api_watcher::{Ban, Config, Event, Keys, Watcher, fnv1a};
+use api_watcher::{Alert, Ban, Config, Event, HOUR_MS, History, Keys, Watcher, fnv1a};
 
 use crate::data::Data;
 use crate::model::ChargeModel;
 use crate::scenarios::{Expect, Scenario, SimEvent};
 
-/// Real sites and user agents known to be pools (2026-12-14 analysis). The ban rule decides
-/// whether they qualify; the report shows them apart from the collateral.
-const KNOWN_POOL_SITES: &[&str] = &["deadlockitembuilder.com", "deadbuff.net", "locktv.org"];
+/// Real sites and user agents known to be pools (2026-12-14 and 2026-12-26 analyses). The ban
+/// rule decides whether they qualify; the report shows them apart from the collateral.
+const KNOWN_POOL_SITES: &[&str] = &[
+    "deadlockitembuilder.com",
+    "deadbuff.net",
+    "locktv.org",
+    "chudlock.com",
+    "deadlockhandbook.com",
+];
+/// A known pool's address with at least this many requests on its site over the replay is
+/// probably a real visitor (the farms' addresses averaged ~4 a day, real ones ~20).
+const RETURNING_REQUESTS: u32 = 10;
 const KNOWN_POOL_UAS: &[&str] = &["sybil-deadlock"];
 
 #[derive(Debug, Default, Clone)]
@@ -56,7 +65,11 @@ pub(crate) struct Report {
     /// Real requests of everyone else, blocked ones by actor (site, else user agent).
     pub(crate) real: Tally,
     pub(crate) collateral: HashMap<Arc<str>, Tally>,
+    /// Blocked requests of known pools' returning addresses (see [`RETURNING_REQUESTS`]): likely
+    /// real visitors of a farmed site.
+    pub(crate) returning_blocked: HashMap<Arc<str>, Tally>,
     pub(crate) bans: Vec<Ban>,
+    pub(crate) alerts: Vec<Alert>,
     pub(crate) seconds: f64,
 }
 
@@ -108,7 +121,8 @@ fn upsert(bans: &mut Vec<Ban>, new: Vec<Ban>) {
     }
 }
 
-/// Replays `data` from `from_ms` to `to_ms` (all if `None`) with `synthetic` merged in.
+/// Replays `data` from `from_ms` to `to_ms` (all if `None`) with `synthetic` merged in. Requests
+/// before `score_from_ms` only warm up the watcher's history and aren't counted.
 #[expect(
     clippy::too_many_lines,
     reason = "one replay loop with its bookkeeping"
@@ -120,9 +134,36 @@ pub(crate) fn run(
     scenarios: &[Scenario],
     synthetic: &[SimEvent],
     range: Option<(u64, u64)>,
+    score_from_ms: u64,
 ) -> Report {
     let started = Instant::now();
     let mut watcher = Watcher::new(config.clone());
+    let (from, to) = range.unwrap_or((0, u64::MAX));
+    let first = data
+        .records
+        .iter()
+        .find(|r| r.ts_ms >= from)
+        .map_or(0, |r| r.ts_ms);
+    watcher.set_history(History::new(Some(first / HOUR_MS)));
+    let pool_sites: Vec<bool> = data
+        .tables
+        .sites
+        .iter()
+        .map(|s| s.as_deref().is_some_and(|s| KNOWN_POOL_SITES.contains(&s)))
+        .collect();
+    let mut site_ip_requests: HashMap<(u32, u32), u32> = HashMap::new();
+    for r in &data.records {
+        if pool_sites
+            .get(usize::try_from(r.site).unwrap_or(0))
+            .copied()
+            .unwrap_or(false)
+        {
+            let n = site_ip_requests.entry((r.site, r.ip)).or_default();
+            *n = n.saturating_add(1);
+        }
+    }
+    let mut returning_blocked: HashMap<Arc<str>, Tally> = HashMap::new();
+    let mut alerts = Vec::new();
     let mut results = vec![ScenarioResult::default(); scenarios.len()];
     let mut known_pools: HashMap<Arc<str>, Tally> = HashMap::new();
     let mut real = Tally::default();
@@ -130,7 +171,6 @@ pub(crate) fn run(
     let mut actors: HashMap<(u32, u32), (Arc<str>, bool)> = HashMap::new();
     let mut shapes: HashMap<(u16, u32), u64> = HashMap::new();
     let mut bans = Vec::new();
-    let (from, to) = range.unwrap_or((0, u64::MAX));
     // The API's watcher ignores the MCP server (`api_watch::IGNORED_PREFIXES`).
     let ignored: Vec<bool> = data
         .tables
@@ -201,7 +241,18 @@ pub(crate) fn run(
                     (actor, pool)
                 })
                 .clone();
-            if pool {
+            if r.ts_ms < score_from_ms {
+            } else if pool {
+                if blocked
+                    && site_ip_requests
+                        .get(&(r.site, r.ip))
+                        .is_some_and(|&n| n >= RETURNING_REQUESTS)
+                {
+                    returning_blocked
+                        .entry(Arc::clone(&actor))
+                        .or_default()
+                        .add(true, units);
+                }
                 known_pools.entry(actor).or_default().add(blocked, units);
             } else {
                 real.add(blocked, units);
@@ -267,13 +318,19 @@ pub(crate) fn run(
                 }),
             );
         }
+        for close in watcher.take_hour_closes() {
+            watcher.commit_known(&close);
+        }
+        alerts.extend(watcher.take_alerts());
     }
     Report {
         scenarios: results,
         known_pools,
         real,
         collateral,
+        returning_blocked,
         bans,
+        alerts,
         seconds: started.elapsed().as_secs_f64(),
     }
 }

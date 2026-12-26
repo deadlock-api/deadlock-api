@@ -50,6 +50,11 @@ struct Grid {
     /// Exclusive share for address bans; 0 turns them off.
     #[arg(long, value_delimiter = ',', default_value = "0")]
     ip_ban_exclusive: Vec<f64>,
+    /// Surge factor for fresh-address bans and alerts; 0 turns them off.
+    #[arg(long, value_delimiter = ',', default_value = "20")]
+    surge_factor: Vec<f64>,
+    #[arg(long, value_delimiter = ',', default_value = "0.8")]
+    min_burst_share: Vec<f64>,
 }
 
 #[derive(clap::Args)]
@@ -64,6 +69,10 @@ struct Replay {
     from_hours: Option<u64>,
     #[arg(long)]
     to_hours: Option<u64>,
+    /// Count requests only from this many hours after the first replayed one: the hours before
+    /// warm up the sites' history.
+    #[arg(long, default_value = "0")]
+    score_from_hours: u64,
 }
 
 #[derive(Subcommand)]
@@ -128,12 +137,15 @@ fn configs(grid: &Grid) -> Result<Vec<Config>, BoxError> {
     expand!(&grid.tau_min, |c, v| c.tau_ms = v.saturating_mul(60_000));
     expand!(&grid.ip_ban_exclusive, |c, v| c.ip_ban_exclusive =
         (v > 0.0).then_some(v));
+    expand!(&grid.surge_factor, |c, v| c.surge_factor =
+        (v > 0.0).then_some(v));
+    expand!(&grid.min_burst_share, |c, v| c.min_burst_share = v);
     Ok(out)
 }
 
 fn describe(c: &Config) -> String {
     format!(
-        "{:?} over={} ips>={} ip<={} net_ips>={}/{} switch>={:?} tau={}m ipban={:?}",
+        "{:?} over={} ips>={} ip<={} net_ips>={}/{} switch>={:?} tau={}m ipban={:?} surge={:?} burst>={}",
         c.key_mode,
         c.over_limit,
         c.min_ips,
@@ -142,7 +154,9 @@ fn describe(c: &Config) -> String {
         c.min_net_ips_v6,
         c.min_ua_switch_share,
         c.tau_ms / 60_000,
-        c.ip_ban_exclusive
+        c.ip_ban_exclusive,
+        c.surge_factor,
+        c.min_burst_share
     )
 }
 
@@ -152,6 +166,7 @@ struct Loaded {
     scenarios: Vec<scenarios::Scenario>,
     synthetic: Vec<scenarios::SimEvent>,
     range: Option<(u64, u64)>,
+    score_from_ms: u64,
 }
 
 fn load(replay: &Replay) -> Result<Loaded, BoxError> {
@@ -160,8 +175,20 @@ fn load(replay: &Replay) -> Result<Loaded, BoxError> {
     let day = 24 * 60 * 60_000;
     let base = first.checked_div(day).unwrap_or(0).saturating_mul(day);
     let model = model::ChargeModel::new(&data.tables.routes);
-    let (scenarios, synthetic) = scenarios::build(&data.tables.routes, base, &replay.scenario);
     let hour = 60 * 60_000_u64;
+    let start = first.saturating_add(replay.from_hours.unwrap_or(0).saturating_mul(hour));
+    let score_from_ms = start.saturating_add(replay.score_from_hours.saturating_mul(hour));
+    // Scenarios run after the warm-up, on a day boundary like before.
+    let scenario_base = if replay.score_from_hours == 0 && replay.from_hours.is_none() {
+        base
+    } else {
+        score_from_ms
+            .checked_div(day)
+            .unwrap_or(0)
+            .saturating_mul(day)
+    };
+    let (scenarios, synthetic) =
+        scenarios::build(&data.tables.routes, scenario_base, &replay.scenario);
     let range = (replay.from_hours.is_some() || replay.to_hours.is_some()).then(|| {
         (
             first.saturating_add(replay.from_hours.unwrap_or(0).saturating_mul(hour)),
@@ -176,6 +203,7 @@ fn load(replay: &Replay) -> Result<Loaded, BoxError> {
         scenarios,
         synthetic,
         range,
+        score_from_ms,
     })
 }
 
@@ -246,6 +274,37 @@ fn print_report(
     for (actor, t) in collateral.iter().take(25) {
         writeln!(out, "  blocked {:>8}  {}", t.blocked, actor)?;
     }
+    writeln!(
+        out,
+        "\nKNOWN POOLS' RETURNING ADDRESSES BLOCKED (likely real visitors)"
+    )?;
+    for (actor, t) in &report.returning_blocked {
+        writeln!(out, "  {:<50} {:>9} blocked", actor, t.blocked)?;
+    }
+    writeln!(out, "\nALERTS ({})", report.alerts.len())?;
+    let first_ms = loaded.data.records.first().map_or(0, |r| r.ts_ms);
+    for alert in report.alerts.iter().take(60) {
+        #[expect(clippy::cast_precision_loss, reason = "hours for display")]
+        let hours = alert.at_ms.saturating_sub(first_ms) as f64 / 3_600_000.0;
+        writeln!(
+            out,
+            "  +{:>5.1}h {:<32} {} used {} > {}x{} | hour_ips={} baseline={:.0} fresh={} share={:.2} burst={:.2} | ips={} dense={:.2} rot={:.2}",
+            hours,
+            alert.key.to_string(),
+            alert.bucket,
+            alert.used,
+            config.over_limit,
+            alert.quota.limit,
+            alert.hour_ips,
+            alert.baseline_ips,
+            alert.fresh_ips,
+            alert.fresh_share,
+            alert.burst_share,
+            alert.stats.ips,
+            alert.stats.dense_share,
+            alert.stats.rotating_share,
+        )?;
+    }
     writeln!(out, "\nBANS ({})", report.bans.len())?;
     let first = loaded.data.records.first().map_or(0, |r| r.ts_ms);
     for ban in report.bans.iter().take(60) {
@@ -315,6 +374,7 @@ fn main() -> Result<(), BoxError> {
                     &loaded.scenarios,
                     &loaded.synthetic,
                     loaded.range,
+                    loaded.score_from_ms,
                 );
                 print_report(&mut out, &loaded, &config, &report)?;
                 writeln!(out)?;
@@ -363,6 +423,7 @@ fn sweep(
                             &loaded.scenarios,
                             &loaded.synthetic,
                             loaded.range,
+                            loaded.score_from_ms,
                         );
                         let score = sim::score(&loaded.scenarios, &report);
                         let mut pools: Vec<String> = report
