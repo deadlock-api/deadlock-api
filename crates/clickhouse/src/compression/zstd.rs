@@ -15,23 +15,29 @@ pub(crate) const ZSTD_MAGIC: u8 = 0x90;
 
 pub(crate) fn compress(uncompressed: &[u8], level: Option<i32>) -> Result<Bytes> {
     let level = level.unwrap_or(zstd::DEFAULT_COMPRESSION_LEVEL);
-    let max_compressed_size = zstd::zstd_safe::compress_bound(uncompressed.len());
-
     let mut buffer = BytesMut::new();
-    buffer.resize(
-        native_framing::META_SIZE.saturating_add(max_compressed_size),
-        0,
-    );
 
-    let output = buffer
-        .get_mut(native_framing::META_SIZE..)
-        .ok_or_else(|| Error::Compression("ZSTD output buffer is too small".into()))?;
-    let compressed_data_size = zstd::zstd_safe::compress(output, uncompressed, level)
-        .map_err(|code| Error::Compression(zstd::zstd_safe::get_error_name(code).into()))?;
+    for frame in native_framing::frames(uncompressed) {
+        let start = buffer.len();
+        let data_start = start.saturating_add(native_framing::META_SIZE);
+        buffer.resize(
+            data_start.saturating_add(zstd::zstd_safe::compress_bound(frame.len())),
+            0,
+        );
 
-    buffer.truncate(native_framing::META_SIZE.saturating_add(compressed_data_size));
+        let output = buffer
+            .get_mut(data_start..)
+            .ok_or_else(|| Error::Compression("ZSTD output buffer is too small".into()))?;
+        let compressed_data_size = zstd::zstd_safe::compress(output, frame, level)
+            .map_err(|code| Error::Compression(zstd::zstd_safe::get_error_name(code).into()))?;
 
-    native_framing::write_meta(&mut buffer, ZSTD_MAGIC, uncompressed.len())?;
+        buffer.truncate(data_start.saturating_add(compressed_data_size));
+
+        let framed = buffer
+            .get_mut(start..)
+            .ok_or_else(|| Error::Compression("ZSTD output buffer is too small".into()))?;
+        native_framing::write_meta(framed, ZSTD_MAGIC, frame.len())?;
+    }
 
     Ok(buffer.freeze())
 }
@@ -294,5 +300,32 @@ mod tests {
         let decompressed =
             zstd::bulk::decompress(&compressed[native_framing::META_SIZE..], source.len()).unwrap();
         assert_eq!(decompressed, source);
+    }
+
+    #[test]
+    fn it_compresses_into_frames_of_max_size() {
+        use crate::compression::native_framing::MAX_FRAME_SIZE;
+        use crate::compression::test_util::split_frames;
+
+        let source: Vec<u8> = (0..2 * MAX_FRAME_SIZE + 100)
+            .map(|i| u8::try_from(i % 251).unwrap())
+            .collect();
+
+        let compressed = compress(&source, None).unwrap();
+        let frames = split_frames(&compressed, ZSTD_MAGIC);
+
+        let sizes: Vec<usize> = frames.iter().map(|(size, _)| *size).collect();
+        assert_eq!(sizes, [MAX_FRAME_SIZE, MAX_FRAME_SIZE, 100]);
+
+        let mut decompressed = Vec::new();
+        for (size, payload) in frames {
+            decompressed.extend(zstd::bulk::decompress(payload, size).unwrap());
+        }
+        assert_eq!(decompressed, source);
+    }
+
+    #[test]
+    fn it_compresses_empty_input_into_no_frame() {
+        assert!(compress(&[], None).unwrap().is_empty());
     }
 }

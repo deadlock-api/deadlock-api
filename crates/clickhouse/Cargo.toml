@@ -71,7 +71,7 @@ hyper-util = { version = "0.1.22", features = ["client-legacy", "http1"] }
 hyper-tls = { version = "0.6.0", optional = true }
 tokio-native-tls = { version = "0.3", optional = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"], optional = true }
-rustls = { version = "0.23", default-features = false, optional = true }
+rustls = { version = "0.23.48", default-features = false, optional = true }
 hyper-rustls = { version = "0.27.11", default-features = false, features = [
     "http1",
     "tls12",
@@ -79,7 +79,7 @@ hyper-rustls = { version = "0.27.11", default-features = false, features = [
 url = "2.5.9"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "io"] }
 futures-channel = { version = "0.3.34", features = ["sink"] }
-twox-hash = { version = "2.1.5", optional = true }
+twox-hash = { version = "2.1.5", optional = true, default-features = false, features = ["xxhash32"] }
 lz4_flex = { version = "0.14.2", optional = true, default-features = false, features = ["std"] }
 cityhash-rs = { version = "=1.0.1", optional = true } # exact version for safety, this package has been stable for years
 zstd = { version = "0.14", default-features = false, optional = true }
