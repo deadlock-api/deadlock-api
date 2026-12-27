@@ -127,7 +127,8 @@ pub(crate) struct GameStatsQuery {
 
 impl_match_info!(GameStatsQuery);
 
-/// How game stats group their rows: [`BucketQuery`]'s match-level buckets, or the player's hero.
+/// How game stats group their rows: [`BucketQuery`]'s match-level buckets, the match duration, or
+/// the player's hero.
 #[derive(Debug, Clone, Copy, Deserialize, ToSchema, Default, Display, PartialEq, Eq, Hash)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 #[serde(rename_all = "snake_case")]
@@ -149,10 +150,14 @@ pub(crate) enum GameStatsBucket {
     /// Bucket By Hero: one row per hero, with the hero id in `bucket`, the same as one request per
     /// hero with `hero_ids`. Combine with `hero_ids` to get only those heroes. See more: <https://api.deadlock-api.com/v1/assets/heroes>
     Hero,
+    /// Bucket By Match Duration, in 5-minute steps: the bucket is the step's start in seconds
+    /// (`1200` for matches of 20 to 25 minutes), the same as one request per step with
+    /// `min_duration_s=1200&max_duration_s=1499`.
+    Duration,
 }
 
 impl GameStatsBucket {
-    /// The match-level bucket, or `None` for the hero bucket.
+    /// The shared match-level bucket, or `None` for the hero and duration buckets.
     const fn match_bucket(self) -> Option<BucketQuery> {
         match self {
             Self::NoBucket => Some(BucketQuery::NoBucket),
@@ -161,7 +166,7 @@ impl GameStatsBucket {
             Self::StartTimeDay => Some(BucketQuery::StartTimeDay),
             Self::StartTimeWeek => Some(BucketQuery::StartTimeWeek),
             Self::StartTimeMonth => Some(BucketQuery::StartTimeMonth),
-            Self::Hero => None,
+            Self::Hero | Self::Duration => None,
         }
     }
 
@@ -169,12 +174,13 @@ impl GameStatsBucket {
     const fn base_expr(self) -> &'static str {
         match self.match_bucket() {
             Some(bucket) => bucket.base_expr(),
+            None if matches!(self, Self::Duration) => "toUInt32(intDiv(duration_s, 300) * 300)",
             None => "toUInt32(hero_id)",
         }
     }
 
     /// The bucket expression against `game_stats_agg`, or `None` when its grain can't express
-    /// it: hourly buckets and heroes (the rollup has no hero column).
+    /// it: hourly buckets, heroes and durations (the rollup has no column for them).
     const fn mv_bucket_expr(self) -> Option<&'static str> {
         match self.match_bucket() {
             Some(bucket) => bucket.mv_bucket_expr(),
@@ -710,6 +716,25 @@ mod tests {
     }
 
     #[test]
+    fn duration_bucket_groups_the_base_query_by_5_minute_steps() {
+        let query = GameStatsQuery {
+            bucket: GameStatsBucket::Duration,
+            min_unix_timestamp: Some(1_790_121_600),
+            ..Default::default()
+        };
+        // The rollup has no duration column.
+        assert!(build_mv_query(&query).is_none());
+        let sql = build_query(&query);
+        assert_valid_sql(&sql);
+        assert!(sql.contains("toUInt32(intDiv(duration_s, 300) * 300) AS bucket"));
+        assert!(sql.contains("GROUP BY bucket"));
+        assert_eq!(
+            serde_json::from_str::<GameStatsBucket>("\"duration\"").unwrap(),
+            GameStatsBucket::Duration
+        );
+    }
+
+    #[test]
     fn buff_averages_read_the_scalar_columns() {
         let sql = build_query(&GameStatsQuery {
             min_unix_timestamp: Some(1_790_121_600),
@@ -774,6 +799,10 @@ mod tests {
             },
             GameStatsQuery {
                 bucket: GameStatsBucket::Hero,
+                ..base.clone()
+            },
+            GameStatsQuery {
+                bucket: GameStatsBucket::Duration,
                 ..base.clone()
             },
             GameStatsQuery {
