@@ -36,7 +36,10 @@ pub(crate) const QUERY_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long a query waits for a free slot before it is turned away as busy.
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
 const REFRESH_INTERVAL: Duration = Duration::from_secs(300);
-const MAX_CONCURRENT_QUERIES: usize = 16;
+/// Was 16 until 2026-12-27: the API kept running into its 32 GB container limit, with glibc heaps
+/// (probably `DuckDB` and its extensions, which allocate outside [`MEMORY_LIMIT`]) jumping by
+/// several GB within a minute.
+const MAX_CONCURRENT_QUERIES: usize = 4;
 const MEMORY_LIMIT: &str = "6GB";
 /// Remote Vortex scans wait on R2, not the CPU: more threads mean more requests in flight.
 const THREADS: i64 = 16;
