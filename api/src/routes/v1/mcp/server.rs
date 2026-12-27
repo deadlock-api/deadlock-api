@@ -5,6 +5,7 @@ use axum::extract::FromRequestParts as _;
 use game_assets::client::AssetsClient;
 use game_assets::versions::items::Item;
 use game_assets::versions::items::types::{ItemSlotType, ItemType};
+use redis::aio::ConnectionManager;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
@@ -24,6 +25,7 @@ use crate::error::APIError;
 use crate::services::data_lake::{DATABASE, MAX_ROWS, QueryError, SCHEMA, SnapshotCatalog};
 use crate::services::rate_limiter::extractor::RateLimitKey;
 use crate::services::rate_limiter::{Quota, RateLimit, RateLimitClient, Scope};
+use crate::services::sql_timeout_bans;
 use crate::services::steam::client::SteamClient;
 use crate::services::steam::types::FeedItem;
 
@@ -33,7 +35,7 @@ Read-only SQL access to hourly Vortex snapshots of the Deadlock API database (ht
 - Database `deadlock`, schema `main`; unqualified table names resolve there.
 - Engine: DuckDB (DuckDB SQL dialect). The database is attached read-only: CREATE, INSERT, UPDATE, DELETE, DROP, SET and extension loading fail.
 - Results are capped at 1,024 rows and 50 KB per query; queries time out after 45 seconds.
-- Meant for coding agents and short scripts, not for polling or bulk export: `execute_query` is limited to 30 calls per minute, 300 per hour and 400 per day per client. For recurring or bulk access download the Vortex dumps directly (https://deadlock-api.com/data-dumps) or use the REST API (https://api.deadlock-api.com/docs).
+- Meant for coding agents and short scripts, not for polling or bulk export: `execute_query` is limited to 30 calls per minute, 300 per hour and 400 per day per client, and a client whose queries (here or on the REST endpoint `/v1/sql`) time out 5 times within an hour can't run queries for an hour. For recurring or bulk access download the Vortex dumps directly (https://deadlock-api.com/data-dumps) or use the REST API (https://api.deadlock-api.com/docs).
 - Column comments carry the original ClickHouse type and, for many columns, what the values mean and their pitfalls; check them with `list_columns` before relying on a column. Table comments say how the table is exported.
 - Only read queries run: SELECT, WITH, FROM, DESCRIBE, SHOW, SUMMARIZE.
 - `match_player` holds hundreds of gigabytes in Vortex files. Filters on `match_id` or `start_time` are fast because the Vortex reader skips data by its zone maps; a filter on `account_id` alone has to scan everything and is slow, so combine it with a `start_time` range. Select only needed columns and use LIMIT.
@@ -53,6 +55,7 @@ pub(super) struct McpServer {
     pub(super) assets: AssetsClient,
     pub(super) rate_limit: RateLimitClient,
     pub(super) steam: SteamClient,
+    pub(super) redis: ConnectionManager,
 }
 
 /// The MCP server is for agents running a handful of queries, not for jobs that poll it around
@@ -212,18 +215,8 @@ enum Missing {
 impl McpServer {
     /// Returns the tool error to answer with when the caller is over a query quota. The quota is
     /// reported as a tool result rather than an HTTP 429 so the agent reads why it was stopped.
-    async fn check_rate_limit(
-        &self,
-        context: &RequestContext<RoleServer>,
-    ) -> Option<CallToolResult> {
-        let mut parts = context
-            .extensions
-            .get::<axum::http::request::Parts>()?
-            .clone();
-        let key = RateLimitKey::from_request_parts(&mut parts, &())
-            .await
-            .ok()?;
-        match self.rate_limit.check(&key, QUERY_RATE_LIMIT).await {
+    async fn check_rate_limit(&self, key: &RateLimitKey) -> Option<CallToolResult> {
+        match self.rate_limit.check(key, QUERY_RATE_LIMIT).await {
             Ok(_) => None,
             Err(APIError::RateLimitExceeded(status)) => Some(query_error(
                 format!(
@@ -251,8 +244,19 @@ impl McpServer {
         Parameters(ExecuteQueryArgs { sql }): Parameters<ExecuteQueryArgs>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        if let Some(limited) = self.check_rate_limit(&context).await {
-            return limited;
+        let key = rate_limit_key(&context).await;
+        if let Some(key) = &key {
+            if let Some(remaining) =
+                sql_timeout_bans::ban_remaining(&self.redis, &key.client_id()).await
+            {
+                return query_error(
+                    sql_timeout_bans::banned_message(remaining),
+                    "TimeoutBanError".to_owned(),
+                );
+            }
+            if let Some(limited) = self.check_rate_limit(key).await {
+                return limited;
+            }
         }
         debug!("MCP QUERY: {sql}");
         match self.catalog.query(sql, MAX_ROWS, context.ct.clone()).await {
@@ -271,6 +275,11 @@ impl McpServer {
                     debug!("MCP query cancelled");
                 } else {
                     warn!("MCP query failed: {e}");
+                }
+                if matches!(e, QueryError::Timeout)
+                    && let Some(key) = &key
+                {
+                    sql_timeout_bans::record_timeout(&self.redis, &key.client_id()).await;
                 }
                 let (error, error_type) = describe_query_error(&e);
                 query_error(error, error_type)
@@ -470,6 +479,15 @@ impl McpServer {
             .collect();
         success(&json!({ "success": true, "patchCount": patches.len(), "patches": patches }))
     }
+}
+
+/// Who sent the HTTP request a tool call came in.
+async fn rate_limit_key(context: &RequestContext<RoleServer>) -> Option<RateLimitKey> {
+    let mut parts = context
+        .extensions
+        .get::<axum::http::request::Parts>()?
+        .clone();
+    RateLimitKey::from_request_parts(&mut parts, &()).await.ok()
 }
 
 const fn patch_source(item: &FeedItem) -> PatchSource {

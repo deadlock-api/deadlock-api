@@ -23,6 +23,7 @@ pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
     let assets = state.assets_client.clone();
     let rate_limit = state.rate_limit_client.clone();
     let steam = state.steam_client.clone();
+    let redis = state.redis_client.clone();
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_cancellation_token(SHUTDOWN_TOKEN.child_token())
@@ -34,6 +35,7 @@ pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
                 assets: assets.clone(),
                 rate_limit: rate_limit.clone(),
                 steam: steam.clone(),
+                redis: redis.clone(),
             })
         },
         Arc::new(NeverSessionManager::default()),

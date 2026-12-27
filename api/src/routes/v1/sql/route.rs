@@ -4,7 +4,7 @@ use arrow_duckdb::json::writer::{JsonArray, LineDelimited};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum_extra::extract::Query;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -17,6 +17,7 @@ use crate::services::data_lake::QueryError;
 use crate::services::data_lake::json::write_json;
 use crate::services::rate_limiter::extractor::RateLimitKey;
 use crate::services::rate_limiter::{Quota, RateLimit, Scope, describe};
+use crate::services::sql_timeout_bans;
 use crate::utils::json_stream::ResponseFormat;
 
 const SQL_RATE_LIMIT: RateLimit = RateLimit::new(
@@ -71,6 +72,7 @@ pub struct TableSchemaRow {
     params(SQLQuery),
     responses(
         (status = OK, body = String),
+        (status = FORBIDDEN, description = "Too many of the client's queries timed out"),
         (status = INTERNAL_SERVER_ERROR, body = String)
     ),
     tags = ["SQL"],
@@ -86,6 +88,9 @@ the database), the same one the MCP server at `/v1/mcp` queries. Unqualified tab
 to its views; filter `match_player` on `match_id` or `start_time` to skip data. At most 100,000
 rows are returned (`X-Truncated: true` when cut off), and queries time out after 45 seconds.
 
+A client with 5 timed-out queries within an hour, here and on the MCP server together, gets a `403`
+with `Retry-After` on its queries for the next hour.
+
     ",
         SQL_RATE_LIMIT,
     )
@@ -98,7 +103,11 @@ pub(super) async fn sql(
     rate_limit_key: RateLimitKey,
     Query(query): Query<SQLQuery>,
     State(state): State<AppState>,
-) -> APIResult<impl IntoResponse> {
+) -> APIResult<Response> {
+    let client = rate_limit_key.client_id();
+    if let Some(remaining) = sql_timeout_bans::ban_remaining(&state.redis_client, &client).await {
+        return Ok(sql_timeout_bans::banned_response(remaining));
+    }
     check_access(&state, &rate_limit_key, SQL_RATE_LIMIT).await?;
 
     let format = query.format;
@@ -108,10 +117,13 @@ pub(super) async fn sql(
     let cancel = CancellationToken::new();
     let _cancel_on_drop = cancel.clone().drop_guard();
     let catalog = std::sync::Arc::clone(&state.data_lake);
-    let output = tokio::spawn(async move { catalog.query(query.query, MAX_ROWS, cancel).await })
+    let result = tokio::spawn(async move { catalog.query(query.query, MAX_ROWS, cancel).await })
         .await
-        .log_internal("SQL query task failed", "Query execution failed")?
-        .map_err(|e| query_error(&e))?;
+        .log_internal("SQL query task failed", "Query execution failed")?;
+    if matches!(result, Err(QueryError::Timeout)) {
+        sql_timeout_bans::record_timeout(&state.redis_client, &client).await;
+    }
+    let output = result.map_err(|e| query_error(&e))?;
 
     let body = match format {
         ResponseFormat::Json => write_json::<JsonArray>(&output.batches),
@@ -132,7 +144,8 @@ pub(super) async fn sql(
             ),
         ],
         body,
-    ))
+    )
+        .into_response())
 }
 
 /// Maps a failed query to a response: the caller's mistakes to 400 with `DuckDB`'s message,
