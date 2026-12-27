@@ -474,13 +474,16 @@ pub(super) struct LaneDuoFilterSql {
 }
 
 impl LaneDuoFilters<'_> {
-    pub(super) fn build(&self) -> LaneDuoFilterSql {
-        let account_prefilter = self.accounts.map_or_else(String::new, |ids| {
-            format!(
-                " AND match_id IN (SELECT match_id FROM match_player WHERE account_id IN ({}))",
-                id_list(ids)
-            )
-        });
+    pub(super) fn build(&self, scope: &MatchScope<'_>) -> LaneDuoFilterSql {
+        // From `player_match_stats`, not the `match_player` account bloom filters, which are
+        // checked over every granule: -37% CPU on one-hero player curves, identical results
+        // (2026-12-27).
+        let account_filters = PlayerFilters {
+            account_ids: self.accounts,
+            ..Default::default()
+        };
+        let account_prefilter = account_match_prefilter(account_filters, scope)
+            .map_or_else(String::new, |prefilter| format!(" AND {prefilter}"));
 
         // Dropping players before the GROUP BY is sound only with both lists set as pools: every
         // player of a surviving lane is then in their union, so the prefilter cannot truncate a duo

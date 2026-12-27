@@ -12,8 +12,8 @@ use tracing::{debug, warn};
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    LaneDuoFilterSql, LaneDuoFilters, default_min_matches_u64, filter_protected_accounts,
-    join_filters, range_filters, round_timestamps,
+    LaneDuoFilterSql, LaneDuoFilters, MatchScope, default_min_matches_u64,
+    filter_protected_accounts, join_filters, range_filters, round_timestamps,
 };
 use super::lane_common::{
     LaneGroupBy, LaneGrouping, LaneScanFilters, LaneStat, LaneStats, LaneTableFilters,
@@ -571,7 +571,11 @@ fn build_query(query: &LaneSoulCurveQuery, stats: &LaneStats) -> String {
         hero_prefilter,
         required_heroes,
         duo_filters,
-    } = duo_filters(query).build();
+    } = duo_filters(query).build(&MatchScope::new(
+        query.match_mode.as_deref(),
+        query.game_mode.as_deref(),
+        query.match_info(),
+    ));
     let scan_filters = scan_filters(query, &account_prefilter, &hero_prefilter, &required_heroes);
 
     let grouping = LaneGrouping::new(query.group_by.as_deref());

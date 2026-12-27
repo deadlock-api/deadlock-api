@@ -123,7 +123,16 @@ pub(crate) struct KillDeathStats {
 /// ARRAY JOIN did a 128-bit set lookup per death of every scanned row: on one hero over 2 weeks
 /// the mask is -39% CPU and -23..-29% wall time (vs. -34% CPU for a `match_id IN` prefilter on the
 /// tuple filter), identical results.
-fn kill_source(match_filters: &str, player_filters: &str, game_time_filters: &str) -> String {
+///
+/// `victim_prefilter` (` AND ...`, or empty) narrows the victim rows to the filtered accounts'
+/// matches. The join alone doesn't prune that scan: over 30 days it read ~100M rows for one
+/// account, with the prefilter under 2M (-91% CPU, -76% wall time, identical results, 2026-12-27).
+fn kill_source(
+    match_filters: &str,
+    player_filters: &str,
+    victim_prefilter: &str,
+    game_time_filters: &str,
+) -> String {
     if player_filters.is_empty() {
         let mut kill_join_cols = vec!["death_details.killer_pos AS kpos"];
         if !game_time_filters.is_empty() {
@@ -154,7 +163,7 @@ fn kill_source(match_filters: &str, player_filters: &str, game_time_filters: &st
                 WHERE {match_filters} {player_filters}
                 GROUP BY match_id
             ) AS killers USING match_id
-            WHERE {match_filters}
+            WHERE {match_filters}{victim_prefilter}
         )
                  ARRAY JOIN arrayFilter((p, s) -> bitTest(slot_mask, s), kp, ks) AS kpos{game_time_join}
         WHERE TRUE {game_time_filters}"
@@ -185,7 +194,11 @@ fn build_query(query: &KillDeathStatsQuery) -> String {
     let mut player_filters = player_filter_inputs.build();
     // An account's matches from `player_match_stats` (sorted by account) instead of the
     // `match_player` account bloom filters, which are checked over every granule of the window.
-    player_filters.extend(account_match_prefilter(player_filter_inputs, &scope));
+    let account_prefilter = account_match_prefilter(player_filter_inputs, &scope);
+    let victim_prefilter = account_prefilter
+        .as_ref()
+        .map_or_else(String::new, |prefilter| format!(" AND {prefilter}"));
+    player_filters.extend(account_prefilter);
     // The handler rejects any other team.
     if let Some(team) = query.team.filter(|&team| team <= 1) {
         player_filters.push(format!("team = 'Team{team}'"));
@@ -202,7 +215,12 @@ fn build_query(query: &KillDeathStatsQuery) -> String {
     }
     let death_array_join = death_join_cols.join(", ");
     let match_filters = scope.sql();
-    let kill_source = kill_source(&match_filters, &player_filters, &game_time_filters);
+    let kill_source = kill_source(
+        &match_filters,
+        &player_filters,
+        &victim_prefilter,
+        &game_time_filters,
+    );
     let mut raster_filters = range_filters(
         "deaths",
         query.min_deaths_per_raster,
@@ -312,6 +330,15 @@ mod tests {
         assert_valid_sql(&sql);
         assert!(sql.contains("bitTest(slot_mask, s), gt, ks) AS g_time"));
         assert!(!sql.contains("killer_player_slot) IN"));
+        assert!(!sql.contains("player_match_stats"));
+
+        // Deaths, the killers' slot masks and the victim rows each read only the account's matches.
+        let account = build_query(&KillDeathStatsQuery {
+            account_ids: Some(vec![18_373_975]),
+            ..query.clone()
+        });
+        assert_valid_sql(&account);
+        assert_eq!(account.matches("FROM player_match_stats").count(), 3);
 
         let unfiltered = build_query(&KillDeathStatsQuery {
             hero_ids: None,

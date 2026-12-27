@@ -11,8 +11,8 @@ use tracing::{debug, warn};
 use utoipa::{IntoParams, ToSchema};
 
 use super::common_filters::{
-    LaneDuoFilterSql, LaneDuoFilters, default_min_matches_u64, filter_protected_accounts,
-    round_timestamps,
+    LaneDuoFilterSql, LaneDuoFilters, MatchScope, default_min_matches_u64,
+    filter_protected_accounts, round_timestamps,
 };
 use super::lane_common::{
     LaneGroupBy, LaneGrouping, LaneScanFilters, LaneStat, LaneStats, LaneTableFilters,
@@ -358,7 +358,11 @@ fn build_query(query: &LaneMatchupStatsQuery, stats: &LaneStats) -> String {
         hero_prefilter,
         required_heroes,
         duo_filters,
-    } = duo_filters(query).build();
+    } = duo_filters(query).build(&MatchScope::new(
+        query.match_mode.as_deref(),
+        query.game_mode.as_deref(),
+        query.match_info(),
+    ));
     let scan_filters = scan_filters(query, &account_prefilter, &hero_prefilter, &required_heroes);
 
     let sample_time_s = query.sample_time_s.unwrap_or(DEFAULT_SAMPLE_S);
@@ -550,6 +554,7 @@ mod tests {
             &stats,
         );
         assert!(with_account.contains("account_id IN (18373975)"));
+        assert!(with_account.contains("match_id IN (SELECT match_id FROM player_match_stats"));
         assert!(!with_account.contains("uniqExact"));
     }
 
