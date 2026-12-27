@@ -195,8 +195,18 @@ pub(crate) fn query(client: &Client, sql: String, format: Option<&str>) -> Resul
     );
 
     Ok(Response::Waiting(Box::pin(async move {
-        let (receiver, summary) = started.await?;
-        Ok((Chunks::from_receiver(receiver, final_summary_rx), summary))
+        match started.await {
+            Ok((receiver, summary)) => {
+                Ok((Chunks::from_receiver(receiver, final_summary_rx), summary))
+            }
+            // Deliver the error as the first chunk, so the cursor gets the summary with it.
+            Err(e) => {
+                e.record_in_current_span("response error");
+                let (error_tx, receiver) = mpsc::channel(1);
+                drop(error_tx.try_send(Err(e)));
+                Ok((Chunks::from_receiver(receiver, final_summary_rx), None))
+            }
+        }
     })))
 }
 
@@ -445,7 +455,7 @@ type HeaderSummary = Option<Box<QuerySummary>>;
 /// Delivers the response to the cursor.
 struct Sink<T> {
     header_tx: Option<oneshot::Sender<Result<HeaderSummary>>>,
-    /// Receives the summary at the end of a successful response.
+    /// Receives the summary at the end of the response, also of a failed one.
     final_summary_tx: Option<oneshot::Sender<QuerySummary>>,
     chunk_tx: mpsc::Sender<Result<T>>,
     /// The response is collected before it is sent (`wait_end_of_query = 1`).
@@ -511,7 +521,15 @@ impl<T> Sink<T> {
         }
     }
 
-    async fn fail(mut self, error: Error) {
+    /// Send the error that ended the response, with the summary of what the query did until then.
+    async fn fail(mut self, error: Error, summary: Option<QuerySummary>) {
+        if let Some(summary) = summary
+            && let Some(final_summary_tx) = self.final_summary_tx.take()
+        {
+            // Before the error, so that the cursor has it by then.
+            drop(final_summary_tx.send(summary));
+        }
+
         match self.header_tx.take() {
             Some(header_tx) => {
                 drop(header_tx.send(Err(error)));
@@ -537,6 +555,8 @@ enum Outcome {
 pub(crate) struct Failure {
     pub(crate) error: Error,
     pub(crate) reusable: bool,
+    /// What the query did until it failed, if it ran.
+    pub(crate) summary: Option<QuerySummary>,
 }
 
 impl Failure {
@@ -545,6 +565,7 @@ impl Failure {
         Self {
             error,
             reusable: false,
+            summary: None,
         }
     }
 
@@ -553,6 +574,7 @@ impl Failure {
         Self {
             error,
             reusable: true,
+            summary: None,
         }
     }
 }
@@ -570,7 +592,7 @@ async fn run<C: Converter>(
 
     let mut pooled = match pool.acquire(&request.key, request.session.clone()).await {
         Ok(pooled) => pooled,
-        Err(e) => return sink.fail(e).await,
+        Err(e) => return sink.fail(e, None).await,
     };
 
     // The caller gave up while waiting for a connection: don't start the query.
@@ -598,7 +620,7 @@ async fn run<C: Converter>(
         }
         Err(failure) => {
             pooled.release(failure.reusable && stateless);
-            sink.fail(failure.error).await;
+            sink.fail(failure.error, failure.summary).await;
         }
     }
 }
@@ -995,7 +1017,10 @@ async fn execute<C: Converter>(
                 });
             }
             ServerPacket::Exception(error) => {
-                return Err(Failure::reusable(error));
+                return Err(Failure {
+                    summary: Some(progress.to_summary(profile.as_ref(), &events)),
+                    ..Failure::reusable(error)
+                });
             }
             ServerPacket::Pong | ServerPacket::Other | ServerPacket::TableColumns => continue,
         };
@@ -1069,6 +1094,11 @@ mod tests {
     /// Runs a query against the scripted server, which answers with `response` once it has read
     /// the query, and returns how `execute` ended (`None` on an error or after 5 s).
     async fn run_execute(cursor_alive: bool, response: &[u8]) -> Option<Outcome> {
+        run_query(cursor_alive, response).await?.ok()
+    }
+
+    /// Like [`run_execute`], with the failure of the query (`None` after 5 s).
+    async fn run_query(cursor_alive: bool, response: &[u8]) -> Option<Result<Outcome, Failure>> {
         let (mut conn, mut server) = server_tests::connect(protocol::CLIENT_REVISION).await;
         let client = Client::default()
             .with_url("tcp://localhost")
@@ -1097,7 +1127,67 @@ mod tests {
         })
         .await;
         drop(receivers);
-        ran.ok()?.ok()
+        ran.ok()
+    }
+
+    /// An `Exception` packet: code, name, message, stack trace, no nested exception.
+    fn exception_packet() -> Vec<u8> {
+        let mut out = Vec::new();
+        varuint::write(&mut out, 2);
+        out.extend(159_i32.to_le_bytes());
+        for text in ["DB::Exception", "Timeout exceeded", ""] {
+            varuint::write(&mut out, text.len());
+            out.extend(text.as_bytes());
+        }
+        out.push(0);
+        out
+    }
+
+    #[tokio::test]
+    async fn a_failed_query_reports_what_it_read() {
+        let mut response = progress_packet();
+        response.extend(exception_packet());
+        let Some(Err(failure)) = run_query(true, &response).await else {
+            panic!("the query should fail");
+        };
+        assert!(failure.reusable);
+        let summary = failure.summary.unwrap();
+        assert_eq!(summary.read_rows(), Some(10));
+        assert_eq!(summary.read_bytes(), Some(100));
+    }
+
+    /// The cursor has the summary once it returned the error, before or after the first rows.
+    #[tokio::test]
+    async fn the_cursor_gets_the_summary_with_the_error() {
+        for started in [false, true] {
+            let (summary_tx, summary_rx) = oneshot::channel();
+            let (header_tx, _header_rx) = oneshot::channel();
+            let (item_tx, item_rx) = mpsc::channel(CHANNEL_CAPACITY);
+            let mut sink = Sink::<Chunk>::new(header_tx, item_tx);
+            sink.final_summary_tx = Some(summary_tx);
+            // As after the start of the response, where errors go to the channel of the chunks.
+            sink.header_tx = None;
+            if started {
+                let data = bytes::Bytes::from_static(b"x");
+                assert!(sink.send(Chunk { data, net_size: 1 }).await);
+            }
+            let events = ProfileEvents::default();
+            let progress = Progress {
+                read_rows: 7,
+                ..Progress::default()
+            };
+            let summary = progress.to_summary(None, &events);
+            sink.fail(Error::TimedOut, Some(summary)).await;
+
+            let chunks = Chunks::from_receiver(item_rx, summary_rx);
+            let response = Response::Waiting(Box::pin(async move { Ok((chunks, None)) }));
+            let mut cursor = crate::cursors::RawCursor::new(response);
+            if started {
+                assert!(cursor.next().await.unwrap().is_some());
+            }
+            assert_matches!(cursor.next().await, Err(Error::TimedOut));
+            assert_eq!(cursor.summary().unwrap().read_rows(), Some(7));
+        }
     }
 
     #[tokio::test]
@@ -1145,6 +1235,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(running, 0, "the query should be canceled");
+    }
+
+    /// A real server reports what a query read before it reports the timeout.
+    #[tokio::test]
+    #[ignore = "needs a throwaway ClickHouse at TEST_CLICKHOUSE_TCP_URL (tcp://host:port)"]
+    async fn a_timed_out_query_reports_its_reads() {
+        let url = std::env::var("TEST_CLICKHOUSE_TCP_URL").unwrap();
+        let client = Client::default().with_url(url);
+        for sql in [
+            "CREATE OR REPLACE TABLE timeout_reads (n UInt64) ENGINE = MergeTree ORDER BY n",
+            "INSERT INTO timeout_reads SELECT number FROM numbers(20000000)",
+        ] {
+            client.query(sql).execute().await.unwrap();
+        }
+        let mut cursor = client
+            .query("SELECT count() FROM timeout_reads WHERE NOT ignore(sleepEachRow(0.000001), n)")
+            .with_setting("max_execution_time", "1")
+            .with_setting("max_threads", "2")
+            .with_setting("wait_end_of_query", "1")
+            .fetch::<u64>()
+            .unwrap();
+        let error = cursor.next().await.unwrap_err();
+        assert!(error.to_string().contains("TIMEOUT_EXCEEDED"), "{error}");
+        let summary = cursor.summary().unwrap();
+        assert!(summary.read_rows().unwrap() > 0);
+        let compressed: u64 = summary.get("ReadCompressedBytes").unwrap().parse().unwrap();
+        assert!(compressed > 0);
     }
 
     #[test]

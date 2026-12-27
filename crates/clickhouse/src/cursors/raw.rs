@@ -39,19 +39,24 @@ impl RawCursor {
         if let RawCursorState::Loading(state) = &mut self.0 {
             let chunks = pin!(&mut state.chunks);
 
-            Poll::Ready(if let Some(chunk) = ready!(chunks.poll_next(cx)?) {
-                state.net_size = state.net_size.saturating_add(chunk.net_size as u64);
-                state.data_size = state.data_size.saturating_add(chunk.data.len() as u64);
-                Ok(Some(chunk.data))
-            } else {
-                // The native TCP transport sends the summary at the end of the response.
-                #[cfg(feature = "tcp")]
-                if let Some(summary) = state.chunks.take_final_summary() {
-                    state.summary = Some(summary);
+            let end = match ready!(chunks.poll_next(cx)) {
+                Some(Ok(chunk)) => {
+                    state.net_size = state.net_size.saturating_add(chunk.net_size as u64);
+                    state.data_size = state.data_size.saturating_add(chunk.data.len() as u64);
+                    return Poll::Ready(Ok(Some(chunk.data)));
                 }
+                Some(Err(e)) => Err(e),
+                None => Ok(None),
+            };
 
-                Ok(None)
-            })
+            // The native TCP transport sends the summary at the end of the response, also of a
+            // failed one.
+            #[cfg(feature = "tcp")]
+            if let Some(summary) = state.chunks.take_final_summary() {
+                state.summary = Some(summary);
+            }
+
+            Poll::Ready(end)
         } else {
             ready!(self.poll_resolve(cx)?);
             self.poll_next(cx)

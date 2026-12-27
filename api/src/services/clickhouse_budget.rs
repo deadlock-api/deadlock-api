@@ -9,8 +9,8 @@
 //! reads from a few MB to GBs) and, unlike its duration, do not grow while `ClickHouse` is busy.
 //! Compressed bytes track it more evenly across endpoints than uncompressed ones, as decompressing
 //! is most of the work, and columns found in the columns cache cost nothing. The cost is only known once
-//! the queries have run, so [`admit`] admits a request while one unit is left, and [`record`] adds
-//! its measured cost afterwards, taking the client past its budget until enough of it has left the
+//! the queries have run, so [`admit`] admits a request while one unit is left, and [`Charge`] adds
+//! its measured cost afterwards, also if they failed or the client hung up, taking the client past its budget until enough of it has left the
 //! window.
 
 use core::num::NonZeroU64;
@@ -87,7 +87,8 @@ macro_rules! cost_docs {
          (see the `X-CH-Read-Compressed-Bytes` response header). Each megabyte counts as one unit by default, \
          2.7 units on `GET /v1/matches/metadata` and 1.5 units on `POST /v1/graphql`. Responses served from a cache \
          cost next to nothing. A request is admitted while any budget is left, so an expensive one \
-         can take you past the limit until its cost leaves the window. Narrow time ranges and \
+         can take you past the limit until its cost leaves the window. Queries that time out or that \
+         you cancel are charged for what they read. Narrow time ranges and \
          filters, request fewer matches or select fewer fields to read less. At most 16 of your \
          requests to these endpoints run at once on each server; more get a 429 with \
          `Retry-After: 1`."
@@ -123,12 +124,53 @@ pub(crate) async fn admit(state: &AppState, client: &RateLimitKey) -> APIResult<
     state.rate_limit_client.check(client, BUDGET).await
 }
 
-/// Records what the request's `ClickHouse` queries read so far past the unit [`admit`] charged,
-/// weighted for `endpoint`. Call it once they have finished.
-pub(crate) async fn record(state: &AppState, client: &RateLimitKey, endpoint: Endpoint) {
-    let cost = cost_units(ch_cost::current().read_compressed_bytes, endpoint);
-    if let Some(rest) = NonZeroU64::new(cost.get().saturating_sub(1)) {
-        state.rate_limit_client.record(client, BUDGET, rest).await;
+/// An admitted request whose cost is still to be charged. [`Self::record`] it once its queries
+/// have finished. Dropping it first, as when the client hangs up mid-query, charges what they cost
+/// until then in the background, so hanging up doesn't make a query free.
+#[must_use = "dropping it at once charges the request before its queries ran"]
+pub(crate) struct Charge {
+    /// `None` once charged.
+    pending: Option<(AppState, RateLimitKey)>,
+    endpoint: Endpoint,
+}
+
+impl Charge {
+    /// Call it after [`admit`], in the same [`ch_cost::track`] scope as the request's queries.
+    pub(crate) fn new(state: &AppState, client: &RateLimitKey, endpoint: Endpoint) -> Self {
+        Self {
+            pending: Some((state.clone(), client.clone())),
+            endpoint,
+        }
+    }
+
+    /// Records what the request's `ClickHouse` queries read past the unit [`admit`] charged,
+    /// weighted for the endpoint.
+    pub(crate) async fn record(mut self) {
+        // Stays pending while recording, so a client hanging up now is still charged.
+        if let Some(rest) = self.rest()
+            && let Some((state, client)) = &self.pending
+        {
+            state.rate_limit_client.record(client, BUDGET, rest).await;
+        }
+        self.pending = None;
+    }
+
+    fn rest(&self) -> Option<NonZeroU64> {
+        let cost = cost_units(ch_cost::current().read_compressed_bytes, self.endpoint);
+        NonZeroU64::new(cost.get().saturating_sub(1))
+    }
+}
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        if let Some((state, client)) = self.pending.take()
+            && let Some(rest) = self.rest()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(async move {
+                state.rate_limit_client.record(&client, BUDGET, rest).await;
+            });
+        }
     }
 }
 

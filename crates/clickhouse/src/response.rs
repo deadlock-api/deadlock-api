@@ -250,7 +250,7 @@ impl Chunks {
         }
     }
 
-    /// The summary at the end of the response, once the response is read.
+    /// The summary at the end of the response, once the response is read or failed.
     #[cfg(feature = "tcp")]
     pub(crate) const fn take_final_summary(&mut self) -> Option<Box<QuerySummary>> {
         self.final_summary.take()
@@ -285,8 +285,8 @@ impl Stream for Chunks {
                 } => {
                     let res = receiver.poll_recv(cx);
 
-                    if matches!(res, Poll::Ready(None)) {
-                        // Sent before the end of the data.
+                    if matches!(res, Poll::Ready(None | Some(Err(_)))) {
+                        // Sent before the end of the data or the error.
                         self.final_summary = final_summary.try_recv().ok().map(Box::new);
                     }
 

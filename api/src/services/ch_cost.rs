@@ -7,6 +7,11 @@
 //! `ClickHouse` sends the summary before the body, so without it the summary only covers the
 //! work done until the first output block.
 //!
+//! Queries that fail count too: `ClickHouse` reports what one did until its error. A query that was
+//! dropped before it finished (the client hung up), or that failed without a report, is charged an
+//! estimate from how long it ran ([`UNREPORTED_BYTES_PER_SECOND`]). Otherwise a client whose
+//! queries all time out would use the most and pay nothing.
+//!
 //! Batched lookups (`clickhouse_utils` batchers) run their query in the batcher's task; each
 //! lookup is charged an even share of it through [`record_batch`], counted as one query.
 //!
@@ -15,6 +20,8 @@
 //! goes to the request that ran it.
 
 use core::cell::Cell;
+use core::time::Duration;
+use std::time::Instant;
 
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use clickhouse::query::{BytesCursor, Query};
@@ -25,6 +32,10 @@ use tokio::io::{AsyncBufReadExt as _, Lines};
 tokio::task_local! {
     static COST: Cell<ChCost>;
 }
+
+/// Compressed bytes a query without a summary is assumed to read per second. The `item_stats`
+/// queries that hit the 20 s timeout on 2026-12-27 read 45 MB/s (median) to 66 MB/s (mean).
+const UNREPORTED_BYTES_PER_SECOND: u64 = 50_000_000;
 
 /// The summed cost of the queries recorded in one [`track`] scope.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +73,20 @@ impl ChCost {
                 .peak_memory_bytes
                 .max(summary.memory_usage().unwrap_or(0));
         }
+        self
+    }
+
+    /// Adds a query that ran for `elapsed` and left no summary.
+    fn add_unreported(mut self, elapsed: Duration) -> Self {
+        let elapsed_ns = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
+        let bytes = elapsed
+            .as_millis()
+            .saturating_mul(u128::from(UNREPORTED_BYTES_PER_SECOND / 1_000));
+        self.queries = self.queries.saturating_add(1);
+        self.elapsed_ns = self.elapsed_ns.saturating_add(elapsed_ns);
+        self.read_compressed_bytes = self
+            .read_compressed_bytes
+            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
         self
     }
 
@@ -127,6 +152,45 @@ pub(crate) fn record_batch(share: BatchCost) {
     _ = COST.try_with(|cost| cost.set(cost.get().add_batch(share)));
 }
 
+/// A query in flight. Records its cost once: from the summary, or on drop as an estimate.
+struct Running {
+    started: Instant,
+    recorded: bool,
+}
+
+impl Running {
+    fn start() -> Self {
+        Self {
+            started: Instant::now(),
+            recorded: false,
+        }
+    }
+
+    /// The query ended well, or in an error if there is a `summary`.
+    fn finish(&mut self, summary: Option<&QuerySummary>) {
+        if !self.recorded {
+            self.recorded = true;
+            record(summary);
+        }
+    }
+
+    /// The query failed; without a `summary` the estimate is recorded on drop.
+    fn fail(&mut self, summary: Option<&QuerySummary>) {
+        if summary.is_some() {
+            self.finish(summary);
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if !self.recorded {
+            let elapsed = self.started.elapsed();
+            _ = COST.try_with(|cost| cost.set(cost.get().add_unreported(elapsed)));
+        }
+    }
+}
+
 /// The fetches of [`Query`], recording their cost (see the [module docs](self)).
 pub(crate) trait TrackedQuery {
     async fn fetch_all_tracked<T: RowOwned + RowRead>(self) -> clickhouse::error::Result<Vec<T>>;
@@ -141,11 +205,19 @@ pub(crate) trait TrackedQuery {
 impl TrackedQuery for Query {
     async fn fetch_all_tracked<T: RowOwned + RowRead>(self) -> clickhouse::error::Result<Vec<T>> {
         let mut cursor = wait_end_of_query(self).fetch::<T>()?;
+        let mut running = Running::start();
         let mut rows = Vec::new();
-        while let Some(row) = cursor.next().await? {
-            rows.push(row);
+        loop {
+            match cursor.next().await {
+                Ok(Some(row)) => rows.push(row),
+                Ok(None) => break,
+                Err(e) => {
+                    running.fail(cursor.summary());
+                    return Err(e);
+                }
+            }
         }
-        record(cursor.summary());
+        running.finish(cursor.summary());
         Ok(rows)
     }
 
@@ -159,15 +231,19 @@ impl TrackedQuery for Query {
         self,
     ) -> clickhouse::error::Result<Option<T>> {
         let mut cursor = wait_end_of_query(self).fetch::<T>()?;
-        let row = cursor.next().await?;
-        record(cursor.summary());
-        Ok(row)
+        let mut running = Running::start();
+        let row = cursor.next().await;
+        match &row {
+            Ok(_) => running.finish(cursor.summary()),
+            Err(_) => running.fail(cursor.summary()),
+        }
+        row
     }
 
     fn fetch_lines_tracked(self, format: &str) -> clickhouse::error::Result<TrackedLines> {
         Ok(TrackedLines {
             lines: wait_end_of_query(self).fetch_bytes(format)?.lines(),
-            recorded: false,
+            running: Running::start(),
         })
     }
 }
@@ -175,7 +251,7 @@ impl TrackedQuery for Query {
 /// The lines of a [`TrackedQuery::fetch_lines_tracked`] result.
 pub(crate) struct TrackedLines {
     lines: Lines<BytesCursor>,
-    recorded: bool,
+    running: Running,
 }
 
 impl TrackedLines {
@@ -183,9 +259,10 @@ impl TrackedLines {
     /// headers are in by then, and the query has finished (`wait_end_of_query`).
     pub(crate) async fn next_line(&mut self) -> std::io::Result<Option<String>> {
         let line = self.lines.next_line().await;
-        if !self.recorded {
-            self.recorded = true;
-            record(self.lines.get_ref().summary());
+        let summary = self.lines.get_ref().summary();
+        match &line {
+            Ok(_) => self.running.finish(summary),
+            Err(_) => self.running.fail(summary),
         }
         line
     }
@@ -299,6 +376,63 @@ mod tests {
         assert_eq!(lines, 2);
         assert_eq!(cost.queries, 1);
         assert_eq!(cost.read_rows, 100);
+    }
+
+    #[tokio::test]
+    async fn failed_queries_without_a_summary_cost_an_estimate() {
+        let mock = Mock::new();
+        mock.add(handlers::exception(159));
+        let client = client(&mock);
+
+        let (result, cost) =
+            track(async { client.query("SELECT 1").fetch_all_tracked::<Number>().await }).await;
+
+        result.unwrap_err();
+        assert_eq!(cost.queries, 1);
+        assert!(cost.elapsed_ns > 0);
+    }
+
+    #[tokio::test]
+    async fn a_query_records_its_summary_only_once() {
+        let ((), cost) = track(async {
+            let mut running = Running::start();
+            running.finish(None);
+            running.fail(None);
+        })
+        .await;
+        assert_eq!(cost.queries, 1);
+        assert_eq!(cost.elapsed_ns, 0);
+    }
+
+    #[test]
+    fn unreported_queries_cost_by_their_run_time() {
+        let cost = ChCost::default().add_unreported(Duration::from_secs(20));
+        assert_eq!(cost.queries, 1);
+        assert_eq!(cost.read_compressed_bytes, 1_000_000_000);
+        assert_eq!(cost.elapsed_ns, 20_000_000_000);
+    }
+
+    /// A client that hangs up drops the request's future, with the query in it.
+    #[tokio::test]
+    async fn dropped_queries_are_recorded_before_the_scope_ends() {
+        struct Outer<'a>(&'a Cell<ChCost>);
+        impl Drop for Outer<'_> {
+            fn drop(&mut self) {
+                self.0.set(current());
+            }
+        }
+
+        let seen = Cell::new(ChCost::default());
+        let request = track(async {
+            let _outer = Outer(&seen);
+            let _running = Running::start();
+            core::future::pending::<()>().await;
+        });
+        tokio::time::timeout(Duration::from_millis(20), request)
+            .await
+            .unwrap_err();
+        assert_eq!(seen.get().queries, 1);
+        assert!(seen.get().read_compressed_bytes >= 1_000_000);
     }
 
     #[test]

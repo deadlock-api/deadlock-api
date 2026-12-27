@@ -4,7 +4,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 
 use crate::context::AppState;
-use crate::services::clickhouse_budget;
+use crate::services::clickhouse_budget::{self, Charge, Endpoint};
 use crate::services::rate_limiter::RateLimitHeaders;
 use crate::services::rate_limiter::extractor::RateLimitKey;
 
@@ -25,13 +25,9 @@ pub(crate) async fn clickhouse_cost(
         Ok(status) => status,
         Err(e) => return e.into_response(),
     };
+    let charge = Charge::new(&state, &rate_limit_key, Endpoint::Analytics);
     let response = next.run(request).await;
-    clickhouse_budget::record(
-        &state,
-        &rate_limit_key,
-        clickhouse_budget::Endpoint::Analytics,
-    )
-    .await;
+    charge.record().await;
     // Keep the rejection headers of routes that also enforce a request quota.
     if response.status() == StatusCode::TOO_MANY_REQUESTS {
         return response;
