@@ -167,7 +167,8 @@ pub(crate) struct QueryRoot;
 
 #[Object(rename_fields = "snake_case", rename_args = "snake_case")]
 impl QueryRoot {
-    /// Match-grouped query — one node per `match_id` with players aggregated.
+    /// Match-grouped query — one node per `match_id` with players aggregated. Players who opted
+    /// out of tracking are in `players` with an `account_id` of 0; no filter matches them.
     #[graphql(
         complexity = "cost::matches(where_.as_ref(), order_by, limit, offset, child_complexity)"
     )]
@@ -198,10 +199,15 @@ impl QueryRoot {
             via_player_match_stats,
             excluded_accounts: &excluded_accounts,
         });
-        run_built_query(ctx, "matches", sql).await
+        let mut matches: Vec<Match> = run_built_query(ctx, "matches", sql).await?;
+        for row in &mut matches {
+            row.anonymize_players(&excluded_accounts);
+        }
+        Ok(matches)
     }
 
-    /// Player-row query — one node per (`match_id`, `account_id`).
+    /// Player-row query — one node per (`match_id`, `account_id`). Players who opted out of
+    /// tracking are left out.
     #[graphql(
         complexity = "cost::match_players(where_.as_ref(), order_by, limit, offset, child_complexity)"
     )]
@@ -354,12 +360,9 @@ impl QueryRoot {
 
 /// The protected accounts, sorted, for [`BuildArgs::excluded_accounts`].
 async fn protected_accounts(state: &AppState) -> GqlResult<Vec<u32>> {
-    let protected = protected_accounts::protected_accounts(&state.pg_client)
+    protected_accounts::sorted_protected_accounts(&state.pg_client)
         .await
-        .map_err(|e| async_graphql::Error::new(format!("Protected user lookup failed: {e}")))?;
-    let mut accounts: Vec<u32> = protected.iter().copied().collect();
-    accounts.sort_unstable();
-    Ok(accounts)
+        .map_err(|e| async_graphql::Error::new(format!("Protected user lookup failed: {e}")))
 }
 
 /// Runs the SQL a GraphQL query built, traced and its row count recorded

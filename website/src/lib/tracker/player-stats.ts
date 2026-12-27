@@ -129,8 +129,8 @@ export function sortScoreboardPlayers(
 }
 
 /**
- * How many of a team's players the match data leaves out. The API drops players who opted out of tracking, so a
- * matchmade team that comes up short has that many anonymous players.
+ * How many of a team's players the match data leaves out. Matches are stored without the players who hid their account
+ * from Valve's match data, so a matchmade team that comes up short has that many anonymous players.
  */
 export function anonymousPlayerCount(
   match: Pick<TrackerMatchMetadata, "matchmade" | "players">,

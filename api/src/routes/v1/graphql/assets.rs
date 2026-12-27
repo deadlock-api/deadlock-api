@@ -126,7 +126,8 @@ impl MatchPlayer {
     /// profile.
     #[graphql(complexity = "cost::STEAM_LOOKUP_UNITS + child_complexity")]
     async fn steam(&self, ctx: &Context<'_>) -> GqlResult<Option<SteamProfile>> {
-        let Some(account_id) = self.account_id else {
+        // 0: a protected user, see `Match::anonymize_players`.
+        let Some(account_id) = self.account_id.filter(|id| *id != 0) else {
             return Ok(None);
         };
         load_steam_profile(app_state(ctx)?, account_id).await

@@ -1,4 +1,5 @@
 use core::time::Duration;
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use async_compression::tokio::bufread::{BzDecoder, ZstdDecoder};
@@ -32,6 +33,7 @@ use crate::context::AppState;
 use crate::error::{APIError, APIResult};
 use crate::routes::v1::matches::salts::{self, SteamFallback, fetch_match_salts};
 use crate::services::feature_flags::METADATA_PACKS_READ;
+use crate::services::protected_accounts::protected_accounts;
 use crate::services::rate_limiter::extractor::RateLimitKey;
 use crate::services::rate_limiter::{DOCUMENTED_DEFAULT, Quota, RateLimit, Scope, describe};
 use crate::utils::sql::POINT_LOOKUP_MAX_THREADS;
@@ -97,6 +99,20 @@ struct MatchMetadataResponse {
     pregame_hero_ids: std::collections::HashMap<u32, u32>,
     /// List of hero IDs that were banned in this match.
     banned_hero_ids: Vec<u8>,
+}
+
+/// Sets the `account_id` of every protected player to 0. Their stats stay, so the teams and the
+/// match totals are complete.
+fn anonymize_protected_players(metadata: &mut CMsgMatchMetaDataContents, protected: &HashSet<u32>) {
+    let players = metadata
+        .match_info
+        .iter_mut()
+        .flat_map(|info| &mut info.players);
+    for player in players {
+        if player.account_id.is_some_and(|id| protected.contains(&id)) {
+            player.account_id = Some(0);
+        }
+    }
 }
 
 /// Prefix of the loose metadata files in the main bucket that are not packed yet.
@@ -424,6 +440,8 @@ The response adds three top-level fields from demo analysis (empty when not avai
 
 `banned_hero_ids` lists the hero IDs that were banned in the match.
 
+Players who opted out of tracking have an `account_id` of 0 and are left out of `hero_build_ids` and `pregame_hero_ids`. A match can have several of them: tell them apart by `player_slot`.
+
 ### Reading the data
 
 - `damage_matrix`: each entry of `damage_dealers[].damage_sources[]` has a `source_details_index` into `source_details`, which gives its `stat_type` and `source_name`. Damage (`stat_type` 0) is recorded twice, once under a group name (`Bullet`, `Ability`, `Melee`, `Misc`, `UnknownAbility`) and once under the specific source (the class name of an ability, weapon or item). Use one of the two, and leave out the other stat types, such as healing and crowd control. Slot 0 is not a player: it stands for every unit that is not a hero, as dealer and as target (troopers, neutrals, guardians, walkers, base guardians, the patron, shrines, the mid boss, heroes' summons and props). A player's damage to slot 0 is about their `creep_damage` + `neutral_damage` + `boss_damage` (the mid boss counts as neutral) plus what they dealt to summons and other units. Counting only entries whose `dealer_player_slot` and `target_player_slot` are both players, the `damage` values of a dealer's entries at a sample time add up to that player's `players[].stats[].player_damage` at the same `time_stamp_s`, and the values a target receives add up to its `player_damage_taken`.
@@ -463,21 +481,30 @@ pub(super) async fn metadata(
         steam.or_disabled(disable_steam.unwrap_or_default()),
     )
     .await?;
-    let (metadata, demo_rows) = tokio::join!(parse_match_metadata_raw(&raw_data), async {
-        state
-            .batchers
-            .demo_player
-            .load(match_id)
-            .await
-            .unwrap_or_default()
-    });
+    let (metadata, demo_rows, protected) = tokio::join!(
+        parse_match_metadata_raw(&raw_data),
+        async {
+            state
+                .batchers
+                .demo_player
+                .load(match_id)
+                .await
+                .unwrap_or_default()
+        },
+        protected_accounts(&state.pg_client)
+    );
+    let mut metadata = metadata?;
+    let protected = protected?;
+    anonymize_protected_players(&mut metadata, &protected);
 
     let pregame_hero_ids = demo_rows
         .iter()
+        .filter(|r| !protected.contains(&r.account_id))
         .filter_map(|r| r.pregame_hero_id.map(|h| (r.account_id, h)))
         .collect();
     let hero_build_ids = demo_rows
         .iter()
+        .filter(|r| !protected.contains(&r.account_id))
         .filter_map(|r| r.hero_build_id.map(|b| (r.account_id, b)))
         .collect();
     let banned_hero_ids = demo_rows
@@ -486,9 +513,34 @@ pub(super) async fn metadata(
         .map_or_default(|r| r.banned_hero_ids);
 
     Ok(Json(MatchMetadataResponse {
-        metadata: metadata?,
+        metadata,
         hero_build_ids,
         pregame_hero_ids,
         banned_hero_ids,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use valveprotos::deadlock::c_msg_match_meta_data_contents::{MatchInfo, Players};
+
+    use super::*;
+
+    #[test]
+    fn protected_players_keep_their_stats_without_their_account_id() {
+        let player = |account_id, kills| Players {
+            account_id: Some(account_id),
+            kills: Some(kills),
+            ..Players::default()
+        };
+        let mut metadata = CMsgMatchMetaDataContents {
+            match_info: Some(MatchInfo {
+                players: vec![player(7, 3), player(8, 5)],
+                ..MatchInfo::default()
+            }),
+        };
+        anonymize_protected_players(&mut metadata, &HashSet::from([7]));
+        let players = metadata.match_info.unwrap().players;
+        assert_eq!(players, [player(0, 3), player(8, 5)]);
+    }
 }

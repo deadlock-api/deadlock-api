@@ -24,7 +24,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
 use crate::services::pending_matches::queue_unknown_matches;
-use crate::services::protected_accounts::without_protected;
+use crate::services::protected_accounts::{sorted_protected_accounts, without_protected};
 use crate::services::rate_limiter::describe;
 use crate::services::rate_limiter::extractor::RateLimitKey;
 use crate::utils::json_stream::{ResponseFormat, stream_rows};
@@ -62,6 +62,15 @@ fn quote_extra_column(col: &str) -> String {
         .map(|seg| format!("`{seg}`"))
         .collect::<Vec<_>>()
         .join(".")
+}
+
+/// `account_id`, with 0 in place of the protected accounts: their players stay in the match, so
+/// the teams and the match totals are complete.
+fn anonymized_account_id(protected_accounts: &[u32]) -> String {
+    format!(
+        "if(match_player.account_id IN ({}), 0, match_player.account_id)",
+        id_list(protected_accounts)
+    )
 }
 
 fn is_valid_extra_column(s: &str) -> bool {
@@ -509,6 +518,7 @@ async fn players_tuple_type(
 fn build_query(
     query: BulkMatchMetadataQuery,
     players_tuple_type: Option<&str>,
+    protected_accounts: &[u32],
 ) -> APIResult<String> {
     if (query.include_item_ids.is_some() || query.exclude_item_ids.is_some())
         && query.item_filter_hero_id.is_none()
@@ -603,7 +613,11 @@ fn build_query(
             if !selected_names.insert(alias.clone()) {
                 continue;
             }
-            let quoted = quote_extra_column(col);
+            let quoted = if col == "account_id" && !protected_accounts.is_empty() {
+                anonymized_account_id(protected_accounts)
+            } else {
+                quote_extra_column(col)
+            };
             select_fields.push(format!("any({quoted}) as `{alias}`"));
         }
     }
@@ -622,6 +636,20 @@ fn build_query(
     let player_columns = player_columns(&query)
         .into_iter()
         .map(|(expr, alias)| {
+            if !protected_accounts.is_empty() {
+                match alias.as_str() {
+                    "account_id" => return (anonymized_account_id(protected_accounts), alias),
+                    // Players often play a build they published, which names its author.
+                    "hero_build_id" => {
+                        let expr = format!(
+                            "if(match_player.account_id IN ({}), NULL, match_player.hero_build_id)",
+                            id_list(protected_accounts)
+                        );
+                        return (expr, alias);
+                    }
+                    _ => {}
+                }
+            }
             let root = expr.split('.').next().unwrap_or_default().trim_matches('`');
             if match_aliases.contains(root) {
                 (format!("match_player.{expr}"), alias)
@@ -969,6 +997,8 @@ When player info is included, each player object contains `hero_build_id` and `p
 
 > **Note:** The `pregame_hero_id` is the hero the player had locked before the pre-game swap window (`null` if unknown). A player swapped heroes when it differs from their `hero_id`.
 
+> **Note:** Players who opted out of tracking have an `account_id` of 0 and no `hero_build_id`. A match can have several of them: tell them apart by `player_slot`.
+
     ",
         clickhouse_budget::limits(),
     )
@@ -1052,7 +1082,8 @@ async fn fetch_metadata(
     } else {
         players_tuple_type(&state.ch_client_ro, &player_columns).await
     };
-    let query = build_query(query, players_tuple_type.as_deref())?;
+    let protected_accounts = sorted_protected_accounts(&state.pg_client).await?;
+    let query = build_query(query, players_tuple_type.as_deref(), &protected_accounts)?;
     let key = query_key(&query);
     if let Some((error, retry_after)) = TIMEOUT_COOLDOWN.check(key).await {
         return Err(APIError::ClickhouseTimedOut { error, retry_after });
@@ -1089,7 +1120,7 @@ mod proptests {
         fn bulk_metadata_build_query_is_valid_sql(query: BulkMatchMetadataQuery) {
             // build_query returns Err for invalid param combos (e.g. item filter
             // without hero id); those aren't SQL bugs — only validate the Ok path.
-            if let Ok(sql) = build_query(query, None) {
+            if let Ok(sql) = build_query(query, None, &[]) {
                 assert_valid_sql(&sql);
             }
         }
@@ -1128,6 +1159,7 @@ mod proptests {
                 ..BulkMatchMetadataQuery::default()
             },
             None,
+            &[],
         )
         .expect("query should build");
         assert_valid_sql(&sql);
@@ -1157,6 +1189,7 @@ mod proptests {
                 ..BulkMatchMetadataQuery::default()
             },
             None,
+            &[],
         )
         .expect("query should build");
         assert!(
@@ -1173,6 +1206,7 @@ mod proptests {
                 ..query
             },
             None,
+            &[],
         )
         .expect("query should build")
     }
@@ -1280,7 +1314,7 @@ mod proptests {
                 false,
             ),
         ] {
-            let sql = build_query(query, None).expect("query should build");
+            let sql = build_query(query, None, &[]).expect("query should build");
             assert_valid_sql(&sql);
             assert_eq!(!sql.contains("_pf_match_id"), single_pass, "{sql}");
             if single_pass {
@@ -1314,6 +1348,7 @@ mod proptests {
                     ..BulkMatchMetadataQuery::default()
                 },
                 None,
+                &[],
             )
             .expect("query should build");
             assert!(!sql.contains("min(start_time)"), "{order_by:?}: {sql}");
@@ -1344,7 +1379,7 @@ mod proptests {
             Some("stats_player_damage")
         );
 
-        let sql = build_query(query, None).expect("query should build");
+        let sql = build_query(query, None, &[]).expect("query should build");
         assert_valid_sql(&sql);
         assert_eq!(sql.matches("player_rank_initial_display_rank").count(), 1);
         assert_eq!(sql.matches("`stats`.`player_damage`").count(), 1);
@@ -1372,7 +1407,7 @@ mod proptests {
             Some("`stats`.`creep_damage`")
         );
 
-        let sql = build_query(query, None).expect("query should build");
+        let sql = build_query(query, None, &[]).expect("query should build");
         assert_valid_sql(&sql);
         assert!(!sql.contains("stats.gold_source_lane_creeps_damage"));
     }
@@ -1393,6 +1428,7 @@ mod proptests {
                 ..BulkMatchMetadataQuery::default()
             },
             None,
+            &[],
         )
         .expect("query should build");
         assert_valid_sql(&sql);
@@ -1421,6 +1457,7 @@ mod proptests {
                 ..BulkMatchMetadataQuery::default()
             },
             None,
+            &[],
         )
         .expect("query should build");
         assert_valid_sql(&sql);
@@ -1443,6 +1480,7 @@ mod proptests {
                 ..BulkMatchMetadataQuery::default()
             },
             None,
+            &[],
         )
         .expect("query should build");
         assert_valid_sql(&sql);
@@ -1474,6 +1512,7 @@ mod proptests {
                 ..BulkMatchMetadataQuery::default()
             },
             None,
+            &[],
         )
         .expect("query should build");
         assert!(!sql.contains("match_player.account_id IN"));
@@ -1492,6 +1531,7 @@ mod proptests {
                     ..BulkMatchMetadataQuery::default()
                 },
                 None,
+                &[],
             )
             .expect("query should build");
             assert_valid_sql(&sql);
@@ -1509,6 +1549,7 @@ mod proptests {
                 ..BulkMatchMetadataQuery::default()
             },
             None,
+            &[],
         );
         result.unwrap_err();
     }
@@ -1525,6 +1566,7 @@ mod proptests {
                     ..BulkMatchMetadataQuery::default()
                 },
                 None,
+                &[],
             )
             .expect("query should build")
         };
@@ -1552,6 +1594,7 @@ mod proptests {
                 ..BulkMatchMetadataQuery::default()
             },
             None,
+            &[],
         )
         .expect("query should build");
         assert_valid_sql(&sql);
@@ -1583,11 +1626,38 @@ mod proptests {
                 ..BulkMatchMetadataQuery::default()
             },
             None,
+            &[],
         )
         .expect("query should build");
 
         assert!(sql.contains(
             "SELECT match_id FROM match_player WHERE match_mode IN ('Ranked', 'Unranked') AND game_mode = 1 AND start_time >= 1780256805 AND start_time <= 1780270000 AND average_badge >= 101 AND ifNull(average_badge, 0) >= 101 AND hero_id IN (7) AND hero_id = 7 AND hasAll(items.item_id, [1282141666])"
         ));
+    }
+
+    #[test]
+    fn protected_accounts_are_replaced_by_zero() {
+        for tuple_type in [None, Some("Tuple(account_id UInt32)")] {
+            let sql = build_query(
+                BulkMatchMetadataQuery {
+                    include_player_info: true,
+                    extra_match_columns: Some(vec!["account_id".to_owned()]),
+                    limit: 50,
+                    ..BulkMatchMetadataQuery::default()
+                },
+                tuple_type,
+                &[7, 9],
+            )
+            .expect("query should build");
+            assert_valid_sql(&sql);
+            let masked = "if(match_player.account_id IN (7, 9), 0, match_player.account_id)";
+            assert_eq!(sql.matches(masked).count(), 2, "{sql}");
+            assert!(
+                sql.contains(
+                    "if(match_player.account_id IN (7, 9), NULL, match_player.hero_build_id)"
+                ),
+                "{sql}"
+            );
+        }
     }
 }

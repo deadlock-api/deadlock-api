@@ -23,6 +23,7 @@ import { useSteamProfiles } from "~/hooks/useSteamProfiles";
 import { hasSoulEconomy } from "~/lib/game-mode";
 import type { GameMode } from "~/lib/game-mode";
 import { TONE_TEXT } from "~/lib/tone";
+import { isAnonymousPlayer } from "~/lib/tracker/anonymous-player";
 import {
   brawlRounds,
   entryGameMode,
@@ -281,7 +282,10 @@ export function MatchView({
   });
 
   const unnamedAccountIds = useMemo(
-    () => match?.players.filter((player) => !player.personaname).map((player) => player.account_id) ?? [],
+    () =>
+      match?.players
+        .filter((player) => !player.personaname && !isAnonymousPlayer(player.account_id))
+        .map((player) => player.account_id) ?? [],
     [match],
   );
   const { profiles } = useSteamProfiles(unnamedAccountIds);
@@ -329,7 +333,9 @@ export function MatchView({
   };
 
   const nameOf = (player: TrackerMatchPlayer) =>
-    player.personaname ?? profiles[player.account_id]?.personaname ?? `Player ${player.account_id}`;
+    isAnonymousPlayer(player.account_id)
+      ? "Anonymous player"
+      : (player.personaname ?? profiles[player.account_id]?.personaname ?? `Player ${player.account_id}`);
 
   if (fetchStatus === "paused" && !match) {
     return <TrackerQueryPaused description="Match details will load automatically when you're back online." />;

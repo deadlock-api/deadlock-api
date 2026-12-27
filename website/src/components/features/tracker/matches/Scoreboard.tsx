@@ -41,6 +41,7 @@ import { formatShare } from "~/lib/format";
 import { type GameMode, hasSoulEconomy } from "~/lib/game-mode";
 import { LANES } from "~/lib/team-builder/lanes";
 import { TONE_TEXT } from "~/lib/tone";
+import { isAnonymousPlayer } from "~/lib/tracker/anonymous-player";
 import { type BuildAbility, type BuildItem, playerBuild } from "~/lib/tracker/build";
 import { formatMatchDuration } from "~/lib/tracker/compute";
 import { isDemoAccount } from "~/lib/tracker/demo";
@@ -324,7 +325,7 @@ function PlayerStatsDetails({
   );
 }
 
-/** A player who opted out of tracking: their place in the team, without anything about them. */
+/** A player the match data lacks: their place in the team, without anything about them. */
 function AnonymousPlayerRow({ columnCount }: { columnCount: number }) {
   return (
     <TableBody>
@@ -611,17 +612,20 @@ export function Scoreboard({
                           >
                             <span>{name}</span>
                           </Button>
-                          {!isTracked && IS_DEV && !isDemoAccount(player.account_id) && (
-                            <Link
-                              to="/tracker/players/$accountId"
-                              params={{ accountId: String(player.account_id) }}
-                              onClick={(event) => event.stopPropagation()}
-                              className="inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground hover:text-primary"
-                              title="Open player tracker"
-                            >
-                              <ExternalLink className="size-3" />
-                            </Link>
-                          )}
+                          {!isTracked &&
+                            IS_DEV &&
+                            !isDemoAccount(player.account_id) &&
+                            !isAnonymousPlayer(player.account_id) && (
+                              <Link
+                                to="/tracker/players/$accountId"
+                                params={{ accountId: String(player.account_id) }}
+                                onClick={(event) => event.stopPropagation()}
+                                className="inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground hover:text-primary"
+                                title="Open player tracker"
+                              >
+                                <ExternalLink className="size-3" />
+                              </Link>
+                            )}
                           {player.mvp_rank === 1 && (
                             <Tooltip content="Match MVP">
                               <TooltipTarget className="shrink-0">

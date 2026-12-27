@@ -24,16 +24,20 @@ pub(super) enum OrderKey {
 /// `filters` plus one dropping the rows of `excluded_accounts`.
 fn with_excluded_accounts(filters: &[String], excluded_accounts: &[u32]) -> Vec<String> {
     let mut out = filters.to_vec();
-    out.extend(excluded_accounts_filter("account_id", excluded_accounts));
+    out.extend(excluded_accounts_filter(excluded_accounts));
     out
 }
 
 /// `identity` keeps the filter out of primary key analysis: on `match_player`, whose key is
 /// `(match_id, account_id)`, that ran a generic exclusion search over every granule, 0.45 CPU-s
 /// per query whatever it read. It prunes nothing on any table.
-fn excluded_accounts_filter(column: &str, excluded_accounts: &[u32]) -> Option<String> {
-    (!excluded_accounts.is_empty())
-        .then(|| format!("identity({column}) NOT IN ({})", id_list(excluded_accounts)))
+fn excluded_accounts_filter(excluded_accounts: &[u32]) -> Option<String> {
+    (!excluded_accounts.is_empty()).then(|| {
+        format!(
+            "identity(account_id) NOT IN ({})",
+            id_list(excluded_accounts)
+        )
+    })
 }
 
 /// Emit a `Nested` parent column projection limited to the requested subfields.
@@ -119,8 +123,8 @@ pub(super) struct BuildArgs<'a> {
     /// Select rows on `player_match_stats`. Only valid for filters from
     /// `MatchPlayerWhere::player_match_stats_accounts`.
     pub(super) via_player_match_stats: bool,
-    /// Protected accounts, whose rows every query shape drops: the API's `ClickHouse`
-    /// user is not subject to the GDPR row policies.
+    /// Protected accounts, whose rows no filter matches: the API's `ClickHouse` user is not
+    /// subject to the GDPR row policies.
     pub(super) excluded_accounts: &'a [u32],
 }
 
@@ -182,6 +186,9 @@ fn settings_clause(args: &BuildArgs<'_>, key_ordered: bool) -> String {
 /// Mirrors the CTE-based shape from `bulk_metadata.rs` so we benefit from
 /// the same query plan: filter & order in `t_matches`, then re-fetch the
 /// minimal set of columns from `match_player`.
+///
+/// The excluded accounts select no match, but `players` holds their rows: run the result through
+/// `Match::anonymize_players`.
 pub(super) fn build_matches_query(args: &BuildArgs<'_>) -> Result<String, core::fmt::Error> {
     let where_clause = where_clause(&with_excluded_accounts(
         args.filters,
@@ -241,11 +248,6 @@ pub(super) fn build_matches_query(args: &BuildArgs<'_>) -> Result<String, core::
 
     sql.push_str(" FROM match_player ");
     sql.push_str("WHERE match_player.match_id IN t_matches ");
-    if let Some(excluded) =
-        excluded_accounts_filter("match_player.account_id", args.excluded_accounts)
-    {
-        write!(&mut sql, "AND {excluded} ")?;
-    }
     sql.push_str("GROUP BY match_player.match_id ");
     write!(
         &mut sql,
@@ -902,7 +904,7 @@ mod tests {
     }
 
     #[test]
-    fn excluded_accounts_dropped_from_every_shape() {
+    fn excluded_accounts_match_no_filter() {
         let matches = build_matches_query(&BuildArgs {
             projection: &match_id_only(),
             filters: &["hero_id = 1".into()],
@@ -917,9 +919,7 @@ mod tests {
         assert!(matches.contains(
             "SELECT DISTINCT match_id FROM match_player WHERE hero_id = 1 AND identity(account_id) NOT IN (7, 9)  ORDER BY match_id DESC"
         ));
-        assert!(matches.contains(
-            "WHERE match_player.match_id IN t_matches AND identity(match_player.account_id) NOT IN (7, 9) GROUP BY"
-        ));
+        assert!(matches.contains("WHERE match_player.match_id IN t_matches GROUP BY"));
         crate::utils::proptest_utils::assert_valid_sql(&matches);
 
         let players = build_match_players_query(&BuildArgs {

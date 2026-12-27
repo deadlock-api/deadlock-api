@@ -10,6 +10,7 @@ import { api } from "~/lib/api";
 import type { GameMode, MatchMode } from "~/lib/game-mode";
 import { graphql, isGraphqlRateLimited } from "~/lib/graphql";
 import { ensureCached } from "~/lib/prefetch-safe";
+import { matchAccountId } from "~/lib/tracker/anonymous-player";
 import { combatStats, type CombatStats, latestCustomCount } from "~/lib/tracker/combat-stats";
 import { DEMO_ACCOUNT_ID, isDemoAccount, isDemoMatch } from "~/lib/tracker/demo";
 import { type MatchTeams, teamsByMatch } from "~/lib/tracker/hero-matchups";
@@ -148,6 +149,7 @@ export interface TrackerMatchDeath {
 }
 
 export interface TrackerPlayerDeaths {
+  /** As in `TrackerMatchPlayer`. */
   account_id: number;
   /** 1-12; `TrackerMatchDeath.killer_player_slot` refers to it. */
   player_slot: number;
@@ -155,6 +157,7 @@ export interface TrackerPlayerDeaths {
 }
 
 export interface TrackerMatchPlayer {
+  /** Negative for an anonymous player, see `matchAccountId`. */
   account_id: number;
   team: string;
   hero_id: number;
@@ -702,7 +705,7 @@ export function trackerMatchMetadataQueryOptions(matchId: number, source: MatchM
         mid_boss: claimedMidBosses(match.mid_boss as GraphqlMidBoss[] | null, (boss) => boss.team_claimed ?? ""),
         deaths: match.players.map(playerDeaths),
         players: match.players.map((player) => ({
-          account_id: player.account_id ?? 0,
+          account_id: matchAccountId(player),
           team: player.team ?? "",
           hero_id: player.hero_id ?? 0,
           pregame_hero_id: player.pregame_hero_id || null,

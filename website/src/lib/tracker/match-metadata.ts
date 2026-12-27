@@ -1,4 +1,5 @@
 import { api } from "~/lib/api";
+import { matchAccountId } from "~/lib/tracker/anonymous-player";
 import { combatStats, latestCustomCount, resolveCustomStats } from "~/lib/tracker/combat-stats";
 import { BREAKABLES_BROKEN, permanentBuffs, restSouls, UNSPENT_SOUL_MINUTES } from "~/lib/tracker/match-souls";
 import type {
@@ -113,7 +114,7 @@ export function playerDeaths(player: {
   death_details?: unknown;
 }): TrackerPlayerDeaths {
   return {
-    account_id: player.account_id ?? 0,
+    account_id: matchAccountId(player),
     player_slot: player.player_slot ?? 0,
     death_details: deathDetails(player.death_details as RawDeath[] | null | undefined),
   };
@@ -238,7 +239,7 @@ export function trackerMatchFromRawMetadata(metadata: RawMatchMetadata): Tracker
         custom_user_stats: resolveCustomStats(stat.custom_user_stats, customStatNames),
       }));
       return {
-        account_id: player.account_id ?? 0,
+        account_id: matchAccountId(player),
         team: restTeam(player.team),
         hero_id: player.hero_id ?? 0,
         pregame_hero_id: metadata.pregame_hero_ids?.[String(player.account_id)] || null,

@@ -34,6 +34,19 @@ pub(crate) async fn protected_accounts(
     Ok(Arc::new(protected_users))
 }
 
+/// The protected accounts in ascending order, so SQL that lists them stays the same between calls.
+pub(crate) async fn sorted_protected_accounts(
+    pg_client: &Pool<Postgres>,
+) -> sqlx::Result<Vec<u32>> {
+    let mut accounts: Vec<u32> = protected_accounts(pg_client)
+        .await?
+        .iter()
+        .copied()
+        .collect();
+    accounts.sort_unstable();
+    Ok(accounts)
+}
+
 /// Whether `account_id` is a protected account.
 pub(crate) async fn is_protected(
     pg_client: &Pool<Postgres>,

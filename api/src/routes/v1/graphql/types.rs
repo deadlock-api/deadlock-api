@@ -99,6 +99,25 @@ pub(super) struct Match {
     pub(super) players: Option<Vec<MatchPlayer>>,
 }
 
+impl Match {
+    /// Sets the `account_id` of the players in `protected` (sorted) to 0, drops their build id and
+    /// moves them to the end: the players come in `account_id` order, so their place would narrow it down.
+    pub(super) fn anonymize_players(&mut self, protected: &[u32]) {
+        let players = self.players.as_deref_mut().unwrap_or_default();
+        for player in &mut *players {
+            if player
+                .account_id
+                .is_some_and(|id| protected.binary_search(&id).is_ok())
+            {
+                player.account_id = Some(0);
+                // Players often play a build they published, which names its author.
+                player.hero_build_id = None;
+            }
+        }
+        players.sort_by_key(|player| player.account_id == Some(0));
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, SimpleObject)]
 /// Field weights are row units (see `cost.rs`), measured per row with each row in its own
 /// granule; `items` / `upgrades` / `stats` weigh per selected subfield.
@@ -106,6 +125,8 @@ pub(super) struct Match {
 pub(super) struct MatchPlayer {
     // Identity
     pub(super) match_id: Option<u64>,
+    /// 0 for a player who opted out of tracking. A match can have several: tell them apart by
+    /// `player_slot`.
     pub(super) account_id: Option<u32>,
     pub(super) player_slot: Option<u32>,
     pub(super) team: Option<String>,
@@ -495,4 +516,33 @@ pub(super) struct Stat {
     pub(super) gold_source_item_naughty_list_damage: Option<u32>,
     pub(super) gold_source_item_naughty_list_gold: Option<u32>,
     pub(super) gold_source_item_naughty_list_gold_orbs: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protected_players_lose_their_account_id_and_their_place() {
+        let player = |account_id, kills| MatchPlayer {
+            account_id: Some(account_id),
+            kills: Some(kills),
+            ..MatchPlayer::default()
+        };
+        let mut row = Match {
+            players: Some(vec![player(5, 1), player(7, 2), player(8, 3)]),
+            ..Match::default()
+        };
+        row.anonymize_players(&[7, 9]);
+        let players: Vec<_> = row
+            .players
+            .unwrap()
+            .iter()
+            .map(|p| (p.account_id, p.kills))
+            .collect();
+        assert_eq!(
+            players,
+            [(Some(5), Some(1)), (Some(8), Some(3)), (Some(0), Some(2))]
+        );
+    }
 }
