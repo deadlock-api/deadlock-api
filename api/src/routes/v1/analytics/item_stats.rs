@@ -14,9 +14,9 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::ROLLUP_STATE_SETTINGS;
 use super::common_filters::{
-    CORRUPTED_ITEMS_MIN_MATCH_ID, CORRUPTED_ITEMS_MIN_UNIX_TIMESTAMP, ENHANCED_ITEMS_MIN_MATCH_ID,
-    ENHANCED_ITEMS_MIN_UNIX_TIMESTAMP, MatchInfoFilters, MatchScope, PlayerFilters,
-    account_match_prefilter, corrupted_sql, default_min_matches_u32, enhanced_sql,
+    BucketQuery as CommonBucket, CORRUPTED_ITEMS_MIN_MATCH_ID, CORRUPTED_ITEMS_MIN_UNIX_TIMESTAMP,
+    ENHANCED_ITEMS_MIN_MATCH_ID, ENHANCED_ITEMS_MIN_UNIX_TIMESTAMP, MatchInfoFilters, MatchScope,
+    PlayerFilters, account_match_prefilter, corrupted_sql, default_min_matches_u32, enhanced_sql,
     filter_protected_accounts, is_non_empty, item_first_buy_sql, item_owned_sql, join_filters,
     not_corrupted_sql, not_enhanced_sql, range_filters, round_timestamps, with_legacy_id,
 };
@@ -61,6 +61,12 @@ pub enum BucketQuery {
     /// `account_ids`, unless the only filters are `game_mode`, `match_mode`, the badge range and
     /// the time range.
     EnemyHero,
+    /// Bucket Item Stats By Max Average Badge Level (tier = first digits, subtier = last digit) of
+    /// both teams involved: one row per item and badge, the same as one request per badge with
+    /// `min_average_badge` and `max_average_badge` set to it. Matches without a badge are in bucket
+    /// `0`. `min_matches`/`max_matches` apply to each row, and `players` can't be added up over
+    /// badges. See more: <https://api.deadlock-api.com/v1/assets/ranks>
+    AvgBadge,
     /// Bucket Item Stats By Start Time (Hour)
     StartTimeHour,
     /// Bucket Item Stats By Start Time (Day)
@@ -148,6 +154,7 @@ impl BucketQuery {
             Self::Hero => "toUInt32(hero_id)".to_owned(),
             Self::Team => "toUInt32(if(team = 'Team0', 0, 1))".to_owned(),
             Self::EnemyHero => "toUInt32(enemy_hero_id)".to_owned(),
+            Self::AvgBadge => CommonBucket::AvgBadge.base_expr().to_owned(),
             Self::StartTimeHour => "toStartOfHour(start_time)".to_owned(),
             Self::StartTimeDay => "toStartOfDay(start_time)".to_owned(),
             Self::StartTimeWeek => "toDateTime(toStartOfWeek(start_time))".to_owned(),
@@ -183,7 +190,8 @@ impl BucketQuery {
         )
     }
 
-    /// Bucket expression against the pre-aggregated `item_stats_agg_v3` rollup, or
+    /// Bucket expression against the pre-aggregated `item_stats_agg_v3` rollup (or
+    /// `item_enemy_stats_agg_v2`, which has its badge and day columns), or
     /// `None` for buckets the view cannot serve. Net-worth and game-time buckets
     /// need per-purchase data (hero-less ones read the [`ItemBucketAgg`] rollups), and
     /// `StartTimeHour` needs sub-day resolution the day-grained view does not keep; those run
@@ -193,6 +201,7 @@ impl BucketQuery {
             Self::NoBucket => Some("toUInt32(0)"),
             Self::Hero => Some("toUInt32(hero_id)"),
             Self::Team => Some("toUInt32(if(team = 'Team0', 0, 1))"),
+            Self::AvgBadge => CommonBucket::AvgBadge.mv_bucket_expr(),
             Self::StartTimeDay => Some("toStartOfDay(toDateTime(day))"),
             Self::StartTimeWeek => Some("toDateTime(toStartOfWeek(day))"),
             Self::StartTimeMonth => Some("toDateTime(toStartOfMonth(day))"),
@@ -752,6 +761,7 @@ fn build_bucket_mv_query(query: &ItemStatsQuery) -> Option<String> {
         | BucketQuery::Hero
         | BucketQuery::Team
         | BucketQuery::EnemyHero
+        | BucketQuery::AvgBadge
         | BucketQuery::StartTimeHour
         | BucketQuery::StartTimeDay
         | BucketQuery::StartTimeWeek
@@ -982,12 +992,13 @@ fn cohort_mv_bucket(bucket: BucketQuery) -> Option<(&'static Rollup<'static>, St
         BucketQuery::NetWorthBy10000 => {
             Some((&COHORT_NW_AGG, net_worth_bucket("bucket_net_worth", 10000)))
         }
-        // Hero/team/imbued ability need dimensions the cohort grain dropped; the normalized
+        // Hero/team/badge/imbued ability need dimensions the cohort grain dropped; the normalized
         // game-time bucket needs per-match duration; sub-day windows need
         // sub-day resolution.
         BucketQuery::Hero
         | BucketQuery::Team
         | BucketQuery::EnemyHero
+        | BucketQuery::AvgBadge
         | BucketQuery::StartTimeHour
         | BucketQuery::GameTimeNormalizedPercentage
         | BucketQuery::FinalNetWorthBy1000
@@ -2518,6 +2529,69 @@ mod tests {
             })
             .is_none()
         );
+    }
+
+    #[test]
+    fn avg_badge_bucket_reads_the_rollups_that_keep_the_badge() {
+        assert_eq!(
+            serde_json::from_str::<BucketQuery>("\"avg_badge\"").unwrap(),
+            BucketQuery::AvgBadge
+        );
+        assert_eq!(BucketQuery::AvgBadge.to_string(), "avg_badge");
+
+        let (min, max) = mid_day_window();
+        let query = ItemStatsQuery {
+            bucket: BucketQuery::AvgBadge,
+            min_unix_timestamp: Some(min),
+            max_unix_timestamp: Some(max),
+            ..Default::default()
+        };
+        let hero = ItemStatsQuery {
+            hero_ids: Some(vec![7]),
+            ..query.clone()
+        };
+        let enemy = ItemStatsQuery {
+            enemy_hero_ids: Some(vec![6]),
+            ..query.clone()
+        };
+        for (sql, table) in [
+            (build_mv_query(&query), "default.item_stats_agg_v3"),
+            (build_mv_query(&hero), "default.item_stats_agg_v3"),
+            (
+                build_enemy_mv_query(&enemy),
+                "default.item_enemy_stats_agg_v2",
+            ),
+        ] {
+            let sql = sql.expect("routes to a rollup");
+            assert_valid_sql(&sql);
+            assert!(sql.contains(&format!("FROM {table} WHERE")), "{sql}");
+            // Unknown badges are stored as 65535 and come out as 0, like the base query's.
+            assert!(
+                sql.contains(
+                    "toUInt32(if(greatest_badge = 65535, 0, greatest_badge))    AS bucket"
+                )
+            );
+            // The rows read from `match_player` carry the bucket's column too.
+            assert!(sql.contains("ifNull(average_badge, 65535) AS greatest_badge"));
+        }
+
+        // The cohort and buy-time/net-worth rollups have no badge.
+        let cohort = ItemStatsQuery {
+            include_item_ids: Some(vec![1_548_066_885]),
+            ..query.clone()
+        };
+        assert!(build_mv_query(&cohort).is_none());
+        assert!(build_cohort_mv_query(&cohort).is_none());
+        assert_eq!(cohort_mv_skip_reason(&cohort), "bucket");
+        assert!(build_bucket_mv_query(&query).is_none());
+
+        for query in [&query, &hero, &enemy, &cohort] {
+            let sql = build_query(query);
+            assert_valid_sql(&sql);
+            assert!(
+                sql.contains("toUInt32(assumeNotNull(coalesce(average_badge, 0)))    AS bucket")
+            );
+        }
     }
 
     #[test]
