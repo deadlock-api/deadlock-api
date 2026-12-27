@@ -179,7 +179,7 @@ pub(super) struct HeroBuildStatsQuery {
     min_matches: Option<u64>,
     /// Filter for matches with a specific player account ID.
     #[serde(default, deserialize_with = "steam_id::de::account_id_option")]
-    #[deprecated]
+    #[deprecated(since = "0.1.0")]
     account_id: Option<u32>,
     /// Comma separated list of account ids to include
     #[param(inline, min_items = 1, max_items = 1_000)]
@@ -541,7 +541,10 @@ Results are cached for **1 hour** based on the combination of query parameters p
 
     ")
 )]
-#[deprecated(note = "Use /v1/analytics/hero-build-stats?hero_ids={hero_id} instead")]
+#[deprecated(
+    since = "0.1.0",
+    note = "Use /v1/analytics/hero-build-stats?hero_ids={hero_id} instead"
+)]
 pub(super) async fn hero_build_stats(
     Path(HeroBuildStatsPath { hero_id }): Path<HeroBuildStatsPath>,
     Query(query): Query<HeroBuildStatsQuery>,

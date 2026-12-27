@@ -196,51 +196,6 @@ pub(crate) fn calculate_slot_limit(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_slot_limit_with_override_ignores_pledge() {
-        assert_eq!(calculate_slot_limit(Some(5), Some(0), true), 5);
-        assert_eq!(calculate_slot_limit(Some(5), None, true), 5);
-        assert_eq!(calculate_slot_limit(Some(3), Some(10000), true), 3);
-    }
-
-    #[test]
-    fn test_slot_limit_without_override_uses_pledge() {
-        assert_eq!(calculate_slot_limit(None, Some(500), true), 3);
-        assert_eq!(calculate_slot_limit(None, Some(250), true), 2);
-        assert_eq!(calculate_slot_limit(None, Some(150), true), 1);
-        assert_eq!(calculate_slot_limit(None, Some(1500), true), 10);
-        assert_eq!(calculate_slot_limit(None, Some(3000), true), 20);
-        assert_eq!(calculate_slot_limit(None, Some(7500), true), 50);
-        assert_eq!(calculate_slot_limit(None, Some(10000), true), 67);
-
-        // Capped at 100
-        assert_eq!(calculate_slot_limit(None, Some(15000), true), 100);
-        assert_eq!(calculate_slot_limit(None, Some(20000), true), 100);
-    }
-
-    #[test]
-    fn test_slot_limit_inactive_needs_override() {
-        assert_eq!(calculate_slot_limit(None, Some(1500), false), 0);
-        assert_eq!(calculate_slot_limit(Some(5), Some(1500), false), 5);
-    }
-
-    #[test]
-    fn test_slot_limit_no_override_no_pledge() {
-        assert_eq!(calculate_slot_limit(None, None, true), 0);
-        assert_eq!(calculate_slot_limit(None, Some(0), true), 0);
-    }
-
-    #[test]
-    fn test_slot_limit_override_zero() {
-        // slot_override of 0 means explicitly set to 0 slots
-        assert_eq!(calculate_slot_limit(Some(0), Some(500), true), 0);
-    }
-}
-
 /// Error type for token encryption/decryption
 #[derive(Debug, Error)]
 pub(crate) enum TokenCryptoError {
@@ -302,4 +257,49 @@ pub(crate) fn decrypt_token(encrypted: &str, key_hex: &str) -> Result<String, To
         .map_err(|_opaque| TokenCryptoError::DecryptionFailed)?;
 
     String::from_utf8(plaintext).map_err(|_not_utf8| TokenCryptoError::DecryptionFailed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_slot_limit_with_override_ignores_pledge() {
+        assert_eq!(calculate_slot_limit(Some(5), Some(0), true), 5);
+        assert_eq!(calculate_slot_limit(Some(5), None, true), 5);
+        assert_eq!(calculate_slot_limit(Some(3), Some(10000), true), 3);
+    }
+
+    #[test]
+    fn test_slot_limit_without_override_uses_pledge() {
+        assert_eq!(calculate_slot_limit(None, Some(500), true), 3);
+        assert_eq!(calculate_slot_limit(None, Some(250), true), 2);
+        assert_eq!(calculate_slot_limit(None, Some(150), true), 1);
+        assert_eq!(calculate_slot_limit(None, Some(1500), true), 10);
+        assert_eq!(calculate_slot_limit(None, Some(3000), true), 20);
+        assert_eq!(calculate_slot_limit(None, Some(7500), true), 50);
+        assert_eq!(calculate_slot_limit(None, Some(10000), true), 67);
+
+        // Capped at 100
+        assert_eq!(calculate_slot_limit(None, Some(15000), true), 100);
+        assert_eq!(calculate_slot_limit(None, Some(20000), true), 100);
+    }
+
+    #[test]
+    fn test_slot_limit_inactive_needs_override() {
+        assert_eq!(calculate_slot_limit(None, Some(1500), false), 0);
+        assert_eq!(calculate_slot_limit(Some(5), Some(1500), false), 5);
+    }
+
+    #[test]
+    fn test_slot_limit_no_override_no_pledge() {
+        assert_eq!(calculate_slot_limit(None, None, true), 0);
+        assert_eq!(calculate_slot_limit(None, Some(0), true), 0);
+    }
+
+    #[test]
+    fn test_slot_limit_override_zero() {
+        // slot_override of 0 means explicitly set to 0 slots
+        assert_eq!(calculate_slot_limit(Some(0), Some(500), true), 0);
+    }
 }

@@ -169,16 +169,24 @@ pub async fn router(port: u16) -> Result<NormalizePath<Router>, StartupError> {
         // Serve favicon
         .route("/favicon.ico", get(favicon))
         // Prometheus metrics route
-        .route("/metrics", get(|rk: RateLimitKey, State(state): State<AppState>| async move {
-            let internal_key = parse_api_key_str(&state.config.internal_api_key);
-            if rk.api_key.is_none() || rk.api_key != internal_key {
-                return Err(APIError::status_msg(
-                    StatusCode::FORBIDDEN,
-                    "API key is required for this endpoint",
-                ));
-            }
-            Ok(([(header::CACHE_CONTROL, "no-cache")], metric_handle.render()))
-        }))
+        .route(
+            "/metrics",
+            get(
+                |rk: RateLimitKey, State(state): State<AppState>| async move {
+                    let internal_key = parse_api_key_str(&state.config.internal_api_key);
+                    if rk.api_key.is_none() || rk.api_key != internal_key {
+                        return Err(APIError::status_msg(
+                            StatusCode::FORBIDDEN,
+                            "API key is required for this endpoint",
+                        ));
+                    }
+                    Ok((
+                        [(header::CACHE_CONTROL, "no-cache")],
+                        metric_handle.render(),
+                    ))
+                },
+            ),
+        )
         // robots.txt
         .route("/robots.txt", get(async || ROBOTS_TXT))
         .layer(cors::public());
@@ -216,7 +224,9 @@ pub async fn router(port: u16) -> Result<NormalizePath<Router>, StartupError> {
         .layer(
             CompressionLayer::new()
                 .quality(CompressionLevel::Precise(1))
-                .compress_when(DefaultPredicate::new().and(NotForContentType::new("text/event-stream"))),
+                .compress_when(
+                    DefaultPredicate::new().and(NotForContentType::new("text/event-stream")),
+                ),
         )
         // Both limits: `RequestBodyLimitLayer` caps streamed bodies, while the `Json`/`Bytes`
         // extractors apply their own 2 MiB default unless `DefaultBodyLimit` raises it.

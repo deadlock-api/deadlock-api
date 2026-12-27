@@ -74,7 +74,7 @@ pub(super) struct ItemPermutationStatsQuery {
     )]
     hero_ids: Option<Vec<u32>>,
     /// Filter matches based on the hero ID. See more: <https://api.deadlock-api.com/v1/assets/heroes>
-    #[deprecated(note = "Use hero_ids instead")]
+    #[deprecated(since = "0.1.0", note = "Use hero_ids instead")]
     hero_id: Option<u32>,
     /// Filter matches based on their start time (Unix timestamp). **Default:** 30 days ago.
     #[serde(default = "default_last_month_timestamp")]
@@ -104,7 +104,7 @@ pub(super) struct ItemPermutationStatsQuery {
     max_match_id: Option<u64>,
     /// Filter for matches with a specific player account ID.
     #[serde(default, deserialize_with = "steam_id::de::account_id_option")]
-    #[deprecated]
+    #[deprecated(since = "0.1.0")]
     account_id: Option<u32>,
     /// Comma separated list of account ids to include
     #[param(inline, min_items = 1, max_items = 1_000)]

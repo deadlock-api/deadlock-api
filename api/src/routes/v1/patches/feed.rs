@@ -28,7 +28,7 @@ RSS-Feed: https://forums.playdeadlock.com/forums/changelog.10/index.rss
         DOCUMENTED_DEFAULT,
     )
 )]
-#[deprecated(note = "Use /v2/patches instead")]
+#[deprecated(since = "0.1.0", note = "Use /v2/patches instead")]
 pub(super) async fn feed(State(state): State<AppState>) -> APIResult<impl IntoResponse> {
     state.steam_client.fetch_patch_notes().await.map(Json)
 }

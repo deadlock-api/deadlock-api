@@ -32,7 +32,7 @@ use crate::services::steam::types::{SteamProxyErrorResponse as _, SteamProxyResu
 pub(super) struct ActiveMatchesQuery {
     /// The account ID to filter active matches by (`SteamID3`)
     #[serde(default, deserialize_with = "steam_id::de::account_id_option")]
-    #[deprecated]
+    #[deprecated(since = "0.1.0")]
     account_id: Option<u32>,
     /// Comma separated list of account ids to include
     #[param(inline, min_items = 1, max_items = 1_000)]

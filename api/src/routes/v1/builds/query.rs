@@ -97,7 +97,7 @@ pub(crate) struct BuildsSearchQuery {
     /// whose latest version fails them is left out.
     pub(crate) only_latest: Option<bool>,
     /// Filter builds by language.
-    #[deprecated]
+    #[deprecated(since = "0.1.0")]
     pub(crate) language: Option<u32>,
     /// Filter builds by language.
     #[serde(default)]

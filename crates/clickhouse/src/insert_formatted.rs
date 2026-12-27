@@ -1000,7 +1000,7 @@ mod compression {
         /// If the data cannot be compressed (e.g. it is too large for a frame),
         /// [`InsertFormatted::send_compressed()`] returns the error.
         #[cfg(feature = "lz4")]
-        #[deprecated(note = "use `CompressedData::new()` instead")]
+        #[deprecated(since = "0.15.0", note = "use `CompressedData::new()` instead")]
         #[must_use]
         pub fn from_slice(slice: &[u8]) -> Self {
             let original_size = to_u64_saturating(slice.len());

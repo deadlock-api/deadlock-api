@@ -289,7 +289,7 @@ pub(crate) struct ItemStatsQuery {
     )]
     hero_ids: Option<Vec<u32>>,
     /// Filter matches based on the hero ID. See more: <https://api.deadlock-api.com/v1/assets/heroes>
-    #[deprecated(note = "Use hero_ids instead")]
+    #[deprecated(since = "0.1.0", note = "Use hero_ids instead")]
     hero_id: Option<u32>,
     /// Filter to matches where one or more of these heroes were on the opposing team. Comma separated. When set, returns "what items beat hero(es) X?" stats. See more: <https://api.deadlock-api.com/v1/assets/heroes>
     #[param(value_type = Option<String>)]
@@ -377,7 +377,7 @@ pub(crate) struct ItemStatsQuery {
     max_matches: Option<u32>,
     /// Filter for matches with a specific player account ID.
     #[serde(default, deserialize_with = "steam_id::de::account_id_option")]
-    #[deprecated]
+    #[deprecated(since = "0.1.0")]
     account_id: Option<u32>,
     /// Comma separated list of account ids to include
     #[param(inline, min_items = 1, max_items = 1_000)]
@@ -414,7 +414,7 @@ pub(crate) struct ItemStatsQuery {
     /// Deprecated alias of `corrupted_items=include`. `corrupted_items` takes precedence when both are set.
     #[serde(default)]
     #[param(default = false)]
-    #[deprecated(note = "Use corrupted_items=include instead")]
+    #[deprecated(since = "0.1.0", note = "Use corrupted_items=include instead")]
     include_corrupted_items: Option<bool>,
     /// How to count enhanced items (Street Brawl only: a draft pick that is the enhanced version of an upgrade, with the same item id). `include`: enhanced purchases count as the normal item. `exclude`: only normal purchases. `only`: only enhanced purchases, so each row describes the enhanced variant of `item_id`. Compare it with the same request using `exclude`. Matches before 2026-04-08 do not record which purchases were enhanced, so `exclude` and `only` ignore earlier time and match-id bounds. `exclude` and `only` require `game_mode=street_brawl` and skip the pre-aggregated rollups, so those requests are slower. **Default:** `include`.
     #[serde(default)]

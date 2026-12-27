@@ -105,10 +105,6 @@ impl StringTable {
     //
     // some pieces are ported from csgo, some are stolen from butterfly, some
     // comments are stolen from manta.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "line by line port of valve's ParseUpdate"
-    )]
     pub fn parse_update(
         &mut self,
         br: &mut BitReader,
@@ -219,11 +215,7 @@ impl StringTable {
                     br.read_bits(user_data_buf, size_bits)?;
                     Some(user_data_buf.get(..size).ok_or(BitError::BufferTooSmall)?)
                 } else {
-                    let is_compressed = if (self.flags & 0x1) != 0 {
-                        br.read_bool()?
-                    } else {
-                        false
-                    };
+                    let is_compressed = (self.flags & 0x1) != 0 && br.read_bool()?;
 
                     // NOTE: using_varint_bitcounts bool was introduced in the
                     // new frontiers update on smaypril twemmieth of 2023,

@@ -444,11 +444,13 @@ impl<'client, C: HttpClient + 'client> BroadcastHttp<'client, C> {
             Ok(packet) => {
                 match self.stream_buffer {
                     StreamBuffer::Last(ref mut value) => {
-                        *value = Some(packet
+                        *value = Some(
+                            packet
                                 // NOTE: clone is not cloning underlying bytes, but just increases
                                 // ref count.
                                 .clone()
-                                .reader());
+                                .reader(),
+                        );
                     }
                     StreamBuffer::Seekable(ref mut cursor) => {
                         cursor

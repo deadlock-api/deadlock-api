@@ -32,17 +32,26 @@ pub(super) fn router(state: &AppState) -> OpenApiRouter<AppState> {
         )
         .merge(
             OpenApiRouter::new()
-                .route("/v1/analytics/hero-win-loss-stats", get(hero_stats::hero_stats))
+                .route(
+                    "/v1/analytics/hero-win-loss-stats",
+                    get(hero_stats::hero_stats),
+                )
                 .route(
                     "/v1/analytics/hero-comb-win-loss-stats",
                     get(hero_comb_stats::hero_comb_stats),
                 )
-                .route("/v1/analytics/item-win-loss-stats", get(item_stats::item_stats))
+                .route(
+                    "/v1/analytics/item-win-loss-stats",
+                    get(item_stats::item_stats),
+                )
                 .route(
                     "/v1/matches/badge-distribution",
                     get(badge_distribution::badge_distribution),
                 )
-                .route("/v1/players/scoreboard", get(player_scoreboard::player_scoreboard))
+                .route(
+                    "/v1/players/scoreboard",
+                    get(player_scoreboard::player_scoreboard),
+                )
                 .layer(from_fn_with_state(state.clone(), clickhouse_cost))
                 .layer(analytics::CACHE_CONTROL),
         )

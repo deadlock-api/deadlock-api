@@ -92,7 +92,7 @@ pub struct APIInfo {
     /// The sizes of all tables in the database.
     pub table_sizes: Option<HashMap<String, TableSize>>,
     /// The number of matches ingested in the last 24 hours.
-    #[deprecated(note = "Use `fetched_matches_per_day` instead.")]
+    #[deprecated(since = "0.1.0", note = "Use `fetched_matches_per_day` instead.")]
     user_ingested_matches_last24h: Option<u64>,
 }
 

@@ -22,7 +22,7 @@ pub enum Compression {
     ///
     /// [lz4_flex#165]: https://github.com/PSeitz/lz4_flex/issues/165
     #[cfg(feature = "lz4")]
-    #[deprecated(note = "use `Compression::Lz4` instead")]
+    #[deprecated(since = "0.12.2", note = "use `Compression::Lz4` instead")]
     Lz4Hc(i32),
     /// Uses `ZSTD` codec to (de)compress.
     /// Used by default if the `zstd` feature is enabled and `lz4` is not.

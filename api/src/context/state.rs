@@ -390,7 +390,8 @@ impl ClickhouseClients {
         // sensitive background/work-queue reads, which must never serve stale results.
         let ch_client = clickhouse::Client::default()
             .with_tcp_pool(
-                clickhouse::TcpPoolOptions::default().with_max_idle_connections(CH_MAX_IDLE_CONNECTIONS),
+                clickhouse::TcpPoolOptions::default()
+                    .with_max_idle_connections(CH_MAX_IDLE_CONNECTIONS),
             )
             .with_url(config.clickhouse.url())
             .with_user(&config.clickhouse.username)

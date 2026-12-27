@@ -41,12 +41,14 @@ struct ClickhouseMatchInfo {
     /// See more: <https://api.deadlock-api.com/v1/assets/ranks>
     #[serde(default)]
     #[deprecated(
+        since = "0.1.0",
         note = "Valve stopped sending per-team averages on 2026-07-30; use `average_badge` instead."
     )]
     average_badge_team0: Option<u32>,
     /// See more: <https://api.deadlock-api.com/v1/assets/ranks>
     #[serde(default)]
     #[deprecated(
+        since = "0.1.0",
         note = "Valve stopped sending per-team averages on 2026-07-30; use `average_badge` instead."
     )]
     average_badge_team1: Option<u32>,

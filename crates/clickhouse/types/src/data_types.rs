@@ -1019,7 +1019,7 @@ fn parse_tuple_element(input: &str) -> Result<DataTypeNode, TypesError> {
     name_len
         .and_then(|len| input.get(len..))
         .and_then(|rest| rest.strip_prefix(' '))
-        .map_or_else(|| Err(error), DataTypeNode::new)
+        .map_or(Err(error), DataTypeNode::new)
 }
 
 fn parse_inner_types_with(

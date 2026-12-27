@@ -91,6 +91,7 @@ rows are returned (`X-Truncated: true` when cut off), and queries time out after
     )
 )]
 #[deprecated(
+    since = "0.1.0",
     note = "use the public data lake at https://data.deadlock-api.com (DuckDB, MCP at /v1/mcp) instead"
 )]
 pub(super) async fn sql(
@@ -189,6 +190,7 @@ Lists all tables of the public data lake.
     )
 )]
 #[deprecated(
+    since = "0.1.0",
     note = "use the public data lake at https://data.deadlock-api.com (DuckDB, MCP at /v1/mcp) instead"
 )]
 pub(super) async fn list_tables(
@@ -228,6 +230,7 @@ original `ClickHouse` type.
     )
 )]
 #[deprecated(
+    since = "0.1.0",
     note = "use the public data lake at https://data.deadlock-api.com (DuckDB, MCP at /v1/mcp) instead"
 )]
 pub(super) async fn table_schema(
