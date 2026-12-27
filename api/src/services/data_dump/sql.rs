@@ -34,7 +34,7 @@ const VORTEX_SETTINGS: &str =
 /// (2026-12-11, `DuckDB` 2.0.1, one thread) these decode ≥1.25x faster with it while their size
 /// grows ≤20%. Together +3.1 MB (+0.8%) per 369 MB file; queries filtering on
 /// `items.item_id` run 3.2x faster, on `account_id` 1.7x, hero aggregates 1.5x. The columns
-/// compact shrinks most (e.g. `stats.*` 1.3–5x, `custom_user_stats_deltas` 2.5x) stay compact
+/// compact shrinks most (e.g. `stats.*` 1.3–5x, `custom_user_stats` 2.5x) stay compact
 /// although they decode ~2x slower. Names of columns the table no longer has are skipped.
 const VORTEX_DEFAULT_PRESET_COLUMNS: &[(&str, &[&str])] = &[(
     "match_player",
@@ -168,6 +168,10 @@ fn vortex_element(arg: &str) -> String {
     if split_type(arg).is_some() {
         return vortex_type(arg);
     }
+    // A quoted name can hold spaces: `Bullet Stats##HitRate` Array(Int32).
+    if let Some((name, ty)) = arg.strip_prefix('`').and_then(|rest| rest.split_once("` ")) {
+        return format!("`{name}` {}", vortex_type(ty));
+    }
     match arg.split_once(' ') {
         Some((name, ty)) => format!("{name} {}", vortex_type(ty)),
         None => arg.to_owned(),
@@ -242,11 +246,12 @@ fn target(named_collection: &str, format: FileFormat, key: &str) -> String {
     }
 }
 
-/// Columns of the `dump` view with the comment of the same-named base table column (views
-/// do not carry column comments).
+/// Columns of the `dump` view with their comments: the view's own (columns only the view has,
+/// like `match_player.custom_user_stats`), else the same-named base table column's.
 pub(crate) fn columns(table: &str) -> String {
     format!(
-        "SELECT v.name AS name, v.type AS type, b.comment AS comment \
+        "SELECT v.name AS name, v.type AS type, \
+         if(v.comment != '', v.comment, b.comment) AS comment \
          FROM system.columns AS v \
          LEFT JOIN system.columns AS b ON b.database = 'default' AND b.table = v.table AND b.name = v.name \
          WHERE v.database = 'dump' AND v.table = {} ORDER BY v.position",
@@ -655,6 +660,10 @@ mod tests {
             (
                 "Tuple(a UInt8, b Enum8('x' = 1))",
                 "Tuple(a UInt8, b String)",
+            ),
+            (
+                "Tuple(`A - B##C D` Array(Int32), `E F` DateTime, slot_1 Nullable(Float32))",
+                "Tuple(`A - B##C D` Array(Int32), `E F` DateTime64(6, 'UTC'), slot_1 Nullable(Float32))",
             ),
             (
                 "Array(LowCardinality(UInt32))",
