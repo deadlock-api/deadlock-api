@@ -24,6 +24,7 @@ use crate::error::{APIError, APIResult};
 use crate::services::ch_cost::TrackedQuery as _;
 use crate::services::leaderboard::fetch_leaderboard_raw;
 use crate::services::leaderboard::types::{Leaderboard, LeaderboardRegion};
+use crate::services::protected_accounts::protected_accounts;
 use crate::services::rate_limiter::{DOCUMENTED_DEFAULT, describe};
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -129,6 +130,7 @@ async fn fetch_leaderboard(
         fetch_leaderboard_raw(state, region, hero_id, leaderboard_id),
         fetch_all_steam_names(&state.ch_client_ro),
     );
+    let protected = protected_accounts(&state.pg_client).await?;
     let proto_leaderboard: SteamProxyReply<CMsgClientToGcGetLeaderboardResponse> =
         raw_leaderboard?.try_into()?;
     let mut leaderboard: Leaderboard = proto_leaderboard.msg.try_into()?;
@@ -136,8 +138,13 @@ async fn fetch_leaderboard(
         Ok(steam_names) => {
             for entry in &mut leaderboard.entries {
                 if let Some(ref account_name) = entry.account_name {
-                    entry.possible_account_ids =
-                        steam_names.get(account_name).cloned().unwrap_or_default();
+                    entry.possible_account_ids = steam_names
+                        .get(account_name)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .filter(|id| !protected.contains(id))
+                        .collect();
                 }
             }
         }

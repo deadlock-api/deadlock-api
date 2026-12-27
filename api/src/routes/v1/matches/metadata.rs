@@ -2,9 +2,8 @@ use core::time::Duration;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use async_compression::tokio::bufread::{BzDecoder, ZstdDecoder};
+use async_compression::tokio::bufread::{BzDecoder, BzEncoder, ZstdDecoder, ZstdEncoder};
 use axum::Json;
-use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -13,13 +12,12 @@ use bytes::Bytes;
 use clickhouse::Row;
 use clickhouse_utils::{BatchQueryMulti, ClickhouseBatcherMulti, in_clause};
 use futures::future::join;
-use futures::stream::BoxStream;
 use metrics::counter;
 use moka::future::Cache;
 use object_store::aws::AmazonS3;
 use object_store::local::LocalFileSystem;
 use object_store::path::Path as S3Path;
-use object_store::{GetResult, ObjectStore, ObjectStoreExt as _};
+use object_store::{ObjectStore, ObjectStoreExt as _};
 use prost::Message as _;
 use serde::Deserialize;
 use tokio::io::AsyncReadExt as _;
@@ -36,6 +34,7 @@ use crate::services::feature_flags::METADATA_PACKS_READ;
 use crate::services::protected_accounts::protected_accounts;
 use crate::services::rate_limiter::extractor::RateLimitKey;
 use crate::services::rate_limiter::{DOCUMENTED_DEFAULT, Quota, RateLimit, Scope, describe};
+use crate::utils::protobuf_mask::zero_ids;
 use crate::utils::sql::POINT_LOOKUP_MAX_THREADS;
 use crate::utils::types::MatchIdQuery;
 use crate::utils::valve_replay::is_zstd;
@@ -327,6 +326,41 @@ async fn decompress_metadata(raw_data: &[u8]) -> APIResult<Vec<u8>> {
     Ok(buf)
 }
 
+/// Where a metadata file holds the players' account ids: `match_details`, `match_info`, `players`,
+/// `account_id`.
+const ACCOUNT_ID_PATH: &[u64] = &[2, 2, 4, 1];
+/// The same in a file that holds the contents without the `CMsgMatchMetaData` around them.
+const BARE_ACCOUNT_ID_PATH: &[u64] = &[2, 4, 1];
+
+/// The metadata file with 0 in place of the protected players' account ids, in the compression it
+/// came in. A file without protected players is passed on as it is.
+async fn anonymize_metadata_file(raw_data: Bytes, protected: &HashSet<u32>) -> APIResult<Bytes> {
+    let mut buf = decompress_metadata(&raw_data).await?;
+    let wrapped = zero_ids(&mut buf, ACCOUNT_ID_PATH, protected);
+    let bare = zero_ids(&mut buf, BARE_ACCOUNT_ID_PATH, protected);
+    // Passing on a file that could not be read to its end could give a protected player away.
+    let is_bare = || {
+        CMsgMatchMetaDataContentsPatched::decode(buf.as_slice())
+            .is_ok_and(|contents| contents.match_info.is_some_and(|i| !i.players.is_empty()))
+    };
+    if wrapped.is_none() && (bare.is_none() || !is_bare()) {
+        return Err(APIError::internal("Failed to parse match metadata"));
+    }
+    let masked = wrapped.unwrap_or(0).saturating_add(bare.unwrap_or(0));
+    if masked == 0 {
+        return Ok(raw_data);
+    }
+    let mut out = Vec::with_capacity(raw_data.len());
+    if is_zstd(&raw_data) {
+        ZstdEncoder::new(buf.as_slice())
+            .read_to_end(&mut out)
+            .await?;
+    } else {
+        BzEncoder::new(buf.as_slice()).read_to_end(&mut out).await?;
+    }
+    Ok(out.into())
+}
+
 async fn parse_match_metadata_raw(raw_data: &[u8]) -> APIResult<CMsgMatchMetaDataContents> {
     let buf = decompress_metadata(raw_data).await?;
     let match_data = CMsgMatchMetaData::decode(buf.as_slice())?
@@ -361,6 +395,8 @@ async fn parse_match_metadata_raw(raw_data: &[u8]) -> APIResult<CMsgMatchMetaDat
         "
 This endpoints returns the raw .meta.bz2 file for the given `match_id`.
 
+Players who opted out of tracking have an `account_id` of 0. A match can have several of them: tell them apart by `player_slot`.
+
 You have to decompress it and decode the protobuf message. Despite the name, newer files are
 zstd-compressed: tell them apart by their magic bytes (`BZh` for bzip2, `28 b5 2f fd` for zstd).
 
@@ -385,32 +421,17 @@ pub(super) async fn metadata_raw(
     steam: SteamFallback,
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
-    async fn fetch_from_s3_stream<T: Into<S3Path>>(
-        s3: &impl ObjectStore,
-        key: T,
-    ) -> object_store::Result<BoxStream<'static, object_store::Result<Bytes>>> {
-        s3.get(&key.into()).await.map(GetResult::into_stream)
-    }
-
-    if let Some(file_cache) = &state.file_cache
-        && let Some(data) = fetch_salt_or_hltv(match_id, "", "s3-cache", |key| {
-            fetch_from_s3_stream(file_cache, key)
-        })
-        .await
-    {
-        return Ok(Body::from_stream(data));
-    }
-
-    fetch_match_metadata_raw(
+    let raw_data = fetch_match_metadata_raw(
         &state,
         &rate_limit_key,
         &state.s3_client,
-        None, // Skip cache
+        state.file_cache.as_ref(),
         match_id,
         steam.or_disabled(disable_steam.unwrap_or_default()),
     )
-    .await
-    .map(Body::from)
+    .await?;
+    let protected = protected_accounts(&state.pg_client).await?;
+    anonymize_metadata_file(raw_data, &protected).await
 }
 
 #[utoipa::path(
@@ -542,5 +563,69 @@ mod tests {
         anonymize_protected_players(&mut metadata, &HashSet::from([7]));
         let players = metadata.match_info.unwrap().players;
         assert_eq!(players, [player(0, 3), player(8, 5)]);
+    }
+
+    #[tokio::test]
+    async fn metadata_files_lose_protected_ids_and_keep_their_compression() {
+        let contents = CMsgMatchMetaDataContents {
+            match_info: Some(MatchInfo {
+                players: [415_263_606, 8]
+                    .map(|id| Players {
+                        account_id: Some(id),
+                        kills: Some(3),
+                        ..Players::default()
+                    })
+                    .to_vec(),
+                ..MatchInfo::default()
+            }),
+        };
+        let message = CMsgMatchMetaData {
+            match_details: Some(contents.encode_to_vec()),
+            ..CMsgMatchMetaData::default()
+        }
+        .encode_to_vec();
+        let (mut zstd, mut bz) = (Vec::new(), Vec::new());
+        ZstdEncoder::new(message.as_slice())
+            .read_to_end(&mut zstd)
+            .await
+            .unwrap();
+        BzEncoder::new(message.as_slice())
+            .read_to_end(&mut bz)
+            .await
+            .unwrap();
+        for file in [Bytes::from(zstd), Bytes::from(bz)] {
+            let untouched = anonymize_metadata_file(file.clone(), &HashSet::from([9]))
+                .await
+                .unwrap();
+            assert_eq!(untouched, file);
+            let masked = anonymize_metadata_file(file.clone(), &HashSet::from([415_263_606]))
+                .await
+                .unwrap();
+            assert_eq!(is_zstd(&masked), is_zstd(&file));
+            let players = parse_match_metadata_raw(&masked)
+                .await
+                .unwrap()
+                .match_info
+                .unwrap()
+                .players;
+            let ids: Vec<_> = players.iter().map(|p| (p.account_id, p.kills)).collect();
+            assert_eq!(ids, [(Some(0), Some(3)), (Some(8), Some(3))]);
+        }
+        // The outer message is whole, but its contents are cut off.
+        let mut cut_off = contents.encode_to_vec();
+        cut_off.truncate(cut_off.len() - 3);
+        let message = CMsgMatchMetaData {
+            match_details: Some(cut_off),
+            ..CMsgMatchMetaData::default()
+        }
+        .encode_to_vec();
+        let mut file = Vec::new();
+        ZstdEncoder::new(message.as_slice())
+            .read_to_end(&mut file)
+            .await
+            .unwrap();
+        anonymize_metadata_file(file.into(), &HashSet::from([415_263_606]))
+            .await
+            .unwrap_err();
     }
 }

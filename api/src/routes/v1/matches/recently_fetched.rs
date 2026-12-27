@@ -11,6 +11,7 @@ use utoipa::ToSchema;
 use crate::context::AppState;
 use crate::error::APIResult;
 use crate::services::ch_cost::TrackedQuery as _;
+use crate::services::protected_accounts::protected_accounts;
 use crate::services::rate_limiter::{DOCUMENTED_DEFAULT, describe};
 
 #[derive(Debug, Clone, Row, Deserialize)]
@@ -122,6 +123,8 @@ async fn get_recently_fetched_matches(
         "
 This endpoint returns the matches (match info with player account ids) that have been fetched within the last 10 minutes.
 
+Players who opted out of tracking have an `account_id` of 0.
+
     ",
         DOCUMENTED_DEFAULT,
     )
@@ -129,7 +132,14 @@ This endpoint returns the matches (match info with player account ids) that have
 pub(super) async fn recently_fetched(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
-    Ok(Json(
-        get_recently_fetched_matches(&state.ch_client_ro).await?,
-    ))
+    let matches = get_recently_fetched_matches(&state.ch_client_ro).await?;
+    // Masked after the cached query so the cache entry stays independent of the protected list.
+    let protected = protected_accounts(&state.pg_client).await?;
+    let mut matches = matches.as_ref().clone();
+    for player in matches.iter_mut().flat_map(|m| &mut m.players) {
+        if protected.contains(&player.account_id) {
+            player.account_id = 0;
+        }
+    }
+    Ok(Json(matches))
 }
