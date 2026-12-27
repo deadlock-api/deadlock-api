@@ -164,7 +164,6 @@ async fn may_be_staged(state: &AppState, match_id: u64) -> bool {
 
 #[derive(Deserialize, IntoParams)]
 pub(super) struct MetadataQuery {
-    is_custom: Option<bool>,
     /// If `true`, skip the Steam fallback when the metadata is not available in S3
     /// and return an error instead.
     disable_steam: Option<bool>,
@@ -215,7 +214,6 @@ async fn fetch_match_metadata_raw(
     s3: &AmazonS3,
     file_cache: Option<&LocalFileSystem>,
     match_id: u64,
-    is_custom: bool,
     steam: SteamFallback,
 ) -> APIResult<Bytes> {
     if is_cached(&METADATA_FETCH_FAILURES, match_id) {
@@ -262,7 +260,7 @@ async fn fetch_match_metadata_raw(
     }
 
     // If not in S3, fetch from Steam
-    let salts = fetch_match_salts(state, rate_limit_key, match_id, is_custom, steam)
+    let salts = fetch_match_salts(state, rate_limit_key, match_id, steam)
         .await?
         .salts;
     match state
@@ -366,10 +364,7 @@ Relevant Protobuf Messages:
 )]
 pub(super) async fn metadata_raw(
     Path(MatchIdQuery { match_id }): Path<MatchIdQuery>,
-    Query(MetadataQuery {
-        is_custom,
-        disable_steam,
-    }): Query<MetadataQuery>,
+    Query(MetadataQuery { disable_steam }): Query<MetadataQuery>,
     rate_limit_key: RateLimitKey,
     steam: SteamFallback,
     State(state): State<AppState>,
@@ -396,7 +391,6 @@ pub(super) async fn metadata_raw(
         &state.s3_client,
         None, // Skip cache
         match_id,
-        is_custom.unwrap_or_default(),
         steam.or_disabled(disable_steam.unwrap_or_default()),
     )
     .await
@@ -455,10 +449,7 @@ Relevant Protobuf Messages:
 )]
 pub(super) async fn metadata(
     Path(MatchIdQuery { match_id }): Path<MatchIdQuery>,
-    Query(MetadataQuery {
-        is_custom,
-        disable_steam,
-    }): Query<MetadataQuery>,
+    Query(MetadataQuery { disable_steam }): Query<MetadataQuery>,
     rate_limit_key: RateLimitKey,
     steam: SteamFallback,
     State(state): State<AppState>,
@@ -469,7 +460,6 @@ pub(super) async fn metadata(
         &state.s3_client,
         state.file_cache.as_ref(),
         match_id,
-        is_custom.unwrap_or_default(),
         steam.or_disabled(disable_steam.unwrap_or_default()),
     )
     .await?;

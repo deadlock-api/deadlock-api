@@ -354,7 +354,6 @@ pub(super) async fn fetch_match_salts(
     state: &AppState,
     rate_limit_key: &RateLimitKey,
     match_id: u64,
-    is_custom: bool,
     steam: SteamFallback,
 ) -> Result<MatchSalts, APIError> {
     match steam {
@@ -363,7 +362,6 @@ pub(super) async fn fetch_match_salts(
                 state,
                 rate_limit_key,
                 match_id,
-                is_custom,
                 steam == SteamFallback::Disabled,
             )
             .await
@@ -399,7 +397,6 @@ async fn fetch_match_salts_cached(
     state: &AppState,
     rate_limit_key: &RateLimitKey,
     match_id: u64,
-    is_custom: bool,
     disable_steam: bool,
 ) -> Result<MatchSalts, APIError> {
     // Try fetch from Clickhouse via batcher
@@ -443,7 +440,7 @@ async fn fetch_match_salts_cached(
         .await
         .inspect_err(|_| queue_requested_match(state, match_id))?;
 
-    match fetch_steam_salts(state, match_id, is_custom).await {
+    match fetch_steam_salts(state, match_id).await {
         Ok(salts) => Ok(salts),
         Err(SteamLookupError::InvalidMatch) => {
             // Steam doesn't know the match: stop handing it out to the to-fetch workers.
@@ -477,7 +474,6 @@ impl<E: Into<APIError>> From<E> for SteamLookupError {
 async fn fetch_steam_salts(
     state: &AppState,
     match_id: u64,
-    is_custom: bool,
 ) -> Result<MatchSalts, SteamLookupError> {
     let msg = CMsgClientToGcGetMatchMetaData {
         match_id: Some(match_id),
@@ -495,14 +491,9 @@ async fn fetch_steam_salts(
                 cooldown: SALTS_JOB_COOLDOWN,
                 // The salt scraper claims a full soft cooldown for prioritized matches, so an
                 // on-demand lookup takes none and 503s rather than borrowing a bot that is still
-                // cooling down. Custom matches keep half a window, as their salts have no other
-                // source. `None` is not the strict choice here: the client substitutes
+                // cooling down. `None` is not the strict choice here: the client substitutes
                 // `cooldown / 2`.
-                soft_cooldown: Some(if is_custom {
-                    Duration::from_secs(SALTS_JOB_COOLDOWN.as_secs() / 2)
-                } else {
-                    Duration::ZERO
-                }),
+                soft_cooldown: Some(Duration::ZERO),
                 request_timeout: Duration::from_secs(2),
                 username: None,
             },
@@ -578,7 +569,6 @@ pub(super) async fn salts(
         &state,
         &rate_limit_key,
         match_id,
-        false,
         steam.or_disabled(disable_steam.unwrap_or_default()),
     )
     .await

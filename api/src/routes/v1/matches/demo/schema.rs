@@ -116,7 +116,7 @@ pub(super) async fn schema(
     State(state): State<AppState>,
 ) -> APIResult<impl IntoResponse> {
     let (match_id, cluster_id, replay_salt) = if let Some(match_id) = match_id {
-        let salts = fetch_match_salts(&state, &rate_limit_key, match_id, false, steam)
+        let salts = fetch_match_salts(&state, &rate_limit_key, match_id, steam)
             .await?
             .salts;
         (match_id, salts.replay_group_id, salts.replay_salt)
