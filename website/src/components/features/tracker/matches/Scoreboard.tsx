@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { Rank } from "deadlock_api_client";
-import { ArrowDown, ArrowUp, Crown, ExternalLink, LogOut, ShieldCheck } from "lucide-react";
+import { ArrowDown, ArrowUp, Crown, ExternalLink, LogOut, ShieldCheck, UserRound } from "lucide-react";
 import { useMemo } from "react";
 
 import { AbilityImage } from "~/components/domain/assets/AbilityImage";
@@ -34,6 +34,7 @@ import {
   TableRow,
   TableRowHeader,
 } from "~/components/ui/table";
+import { Text } from "~/components/ui/text";
 import { Tooltip, TooltipHeader, TooltipStat, TooltipStats, TooltipTarget } from "~/components/ui/tooltip";
 import { IS_DEV } from "~/lib/constants";
 import { formatShare } from "~/lib/format";
@@ -44,6 +45,7 @@ import { type BuildAbility, type BuildItem, playerBuild } from "~/lib/tracker/bu
 import { formatMatchDuration } from "~/lib/tracker/compute";
 import { isDemoAccount } from "~/lib/tracker/demo";
 import {
+  anonymousPlayerCount,
   type PlayerContext,
   playerContext,
   type PlayerStatColumn,
@@ -319,6 +321,27 @@ function PlayerStatsDetails({
         {context.deadForS != null && <TooltipStat label="Time dead" value={formatMatchDuration(context.deadForS)} />}
       </TooltipStats>
     </>
+  );
+}
+
+/** A player who opted out of tracking: their place in the team, without anything about them. */
+function AnonymousPlayerRow({ columnCount }: { columnCount: number }) {
+  return (
+    <TableBody>
+      <TableRow data-plain="">
+        <TableCell className="w-8 py-1 ps-2 pe-0">
+          <UserRound className="size-6 text-muted-foreground" aria-hidden="true" />
+        </TableCell>
+        <TableRowHeader colSpan={columnCount - 1} className="py-1 whitespace-normal">
+          <Stack gap={0}>
+            <Text tone="muted">Anonymous player</Text>
+            <Text variant="caption" tone="muted">
+              Their stats are private and not part of the team totals.
+            </Text>
+          </Stack>
+        </TableRowHeader>
+      </TableRow>
+    </TableBody>
   );
 }
 
@@ -681,6 +704,9 @@ export function Scoreboard({
                   </TableBody>
                 );
               })}
+              {Array.from({ length: anonymousPlayerCount(match, team.key, gameMode) }, (_, index) => (
+                <AnonymousPlayerRow key={`anonymous-${index}`} columnCount={columnCount} />
+              ))}
             </Table>
           </Stack>
         );

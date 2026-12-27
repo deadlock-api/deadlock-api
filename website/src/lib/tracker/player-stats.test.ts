@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { TrackerMatchPlayer } from "~/queries/tracker-queries";
 
-import { PLAYER_STAT_COLUMNS, playerStatColumnsFor, sortScoreboardPlayers } from "./player-stats";
+import { anonymousPlayerCount, PLAYER_STAT_COLUMNS, playerStatColumnsFor, sortScoreboardPlayers } from "./player-stats";
 
 function player(accountId: number, value: number, overrides: Partial<TrackerMatchPlayer> = {}): TrackerMatchPlayer {
   return {
@@ -70,4 +70,13 @@ test("a Street Brawl scoreboard has no souls column", () => {
   assert.deepEqual(playerStatColumnsFor("normal"), PLAYER_STAT_COLUMNS);
   assert.ok(!playerStatColumnsFor("street_brawl").some((column) => column.key === "souls"));
   assert.equal(playerStatColumnsFor("street_brawl").length, PLAYER_STAT_COLUMNS.length - 1);
+});
+
+test("a short matchmade team has anonymous players, a short lobby team does not", () => {
+  const team = (key: string, size: number) => Array.from({ length: size }, (_, i) => player(i + 1, 0, { team: key }));
+  const players = [...team("Team0", 5), ...team("Team1", 6)];
+  assert.equal(anonymousPlayerCount({ matchmade: true, players }, "Team0", "normal"), 1);
+  assert.equal(anonymousPlayerCount({ matchmade: true, players }, "Team1", "normal"), 0);
+  assert.equal(anonymousPlayerCount({ matchmade: true, players: team("Team0", 3) }, "Team0", "street_brawl"), 1);
+  assert.equal(anonymousPlayerCount({ matchmade: false, players }, "Team0", "normal"), 0);
 });

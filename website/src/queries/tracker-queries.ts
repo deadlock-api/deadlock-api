@@ -217,6 +217,8 @@ export interface TrackerMidBoss {
 
 export interface TrackerMatchMetadata {
   winning_team: string | null | undefined;
+  /** Ranked or unranked matchmaking, which always fills both teams; lobbies and bot games may not. */
+  matchmade: boolean;
   players: TrackerMatchPlayer[];
   /** Destroyed objectives only. */
   objectives: TrackerObjective[];
@@ -629,6 +631,7 @@ export function trackerMatchMetadataQueryOptions(matchId: number, source: MatchM
         matches: {
           __args: { where: { match_id: { eq: matchId } }, limit: 1 },
           winning_team: true,
+          match_mode: true,
           objectives: true,
           mid_boss: true,
           players: {
@@ -691,6 +694,7 @@ export function trackerMatchMetadataQueryOptions(matchId: number, source: MatchM
       }
       return {
         winning_team: match.winning_team,
+        matchmade: match.match_mode === "Ranked" || match.match_mode === "Unranked",
         objectives: destroyedObjectives(match.objectives as GraphqlObjective[] | null, (objective) => ({
           team: objective.team ?? "",
           kind: graphqlObjectiveKind(objective.team_objective ?? ""),

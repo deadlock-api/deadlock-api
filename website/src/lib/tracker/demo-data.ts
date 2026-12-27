@@ -866,6 +866,7 @@ export function demoMatchMetadata(
   const midBossClaims = laned && durationS > 1500 ? intBetween(rng, 0, 2) : 0;
   return {
     winning_team: winningTeam,
+    matchmade: true,
     players,
     objectives: laned ? demoObjectives(rng, winningTeam, durationS) : [],
     mid_boss: Array.from({ length: midBossClaims }, (_, n) => ({

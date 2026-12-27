@@ -1,4 +1,5 @@
 import { type GameMode, hasSoulEconomy } from "~/lib/game-mode";
+import { TEAM_SIZE } from "~/lib/team-builder/lanes";
 import type { TrackerMatchMetadata, TrackerMatchPlayer } from "~/queries/tracker-queries";
 import type { Color } from "~/types/general";
 
@@ -125,6 +126,19 @@ export function sortScoreboardPlayers(
   if (!value) return [...players];
   const sign = direction === "asc" ? 1 : -1;
   return [...players].sort((a, b) => sign * (value(a) - value(b)) || a.account_id - b.account_id);
+}
+
+/**
+ * How many of a team's players the match data leaves out. The API drops players who opted out of tracking, so a
+ * matchmade team that comes up short has that many anonymous players.
+ */
+export function anonymousPlayerCount(
+  match: Pick<TrackerMatchMetadata, "matchmade" | "players">,
+  team: string,
+  gameMode: GameMode,
+): number {
+  if (!match.matchmade) return 0;
+  return Math.max(0, TEAM_SIZE[gameMode] - match.players.filter((player) => player.team === team).length);
 }
 
 /** The lobby's best in each column, which the row bars are drawn against. */
