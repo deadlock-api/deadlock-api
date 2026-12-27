@@ -3,10 +3,10 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use async_compression::tokio::bufread::{BzDecoder, BzEncoder, ZstdDecoder, ZstdEncoder};
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
+use axum::{Extension, Json};
 use axum_extra::extract::Query;
 use bytes::Bytes;
 use clickhouse::Row;
@@ -27,6 +27,7 @@ use valveprotos::deadlock::{
     CMsgMatchMetaData, CMsgMatchMetaDataContents, CMsgMatchMetaDataContentsPatched,
 };
 
+use crate::Precompressed;
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
 use crate::routes::v1::matches::salts::{self, SteamFallback, fetch_match_salts};
@@ -431,7 +432,8 @@ pub(super) async fn metadata_raw(
     )
     .await?;
     let protected = protected_accounts(&state.pg_client).await?;
-    anonymize_metadata_file(raw_data, &protected).await
+    let file = anonymize_metadata_file(raw_data, &protected).await?;
+    Ok((Extension(Precompressed), file))
 }
 
 #[utoipa::path(

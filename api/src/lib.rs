@@ -35,7 +35,7 @@ pub mod utils;
 use core::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode, Version, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
@@ -149,6 +149,15 @@ async fn favicon() -> impl IntoResponse {
     )
 }
 
+/// Marks a response (as an extension) whose body is a compressed file already, so compressing it
+/// again would only cost CPU.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Precompressed;
+
+fn not_precompressed(_: StatusCode, _: Version, _: &HeaderMap, extensions: &Extensions) -> bool {
+    extensions.get::<Precompressed>().is_none()
+}
+
 pub async fn router(port: u16) -> Result<NormalizePath<Router>, StartupError> {
     debug!("Loading application state");
     let state = AppState::from_env().await?;
@@ -225,7 +234,9 @@ pub async fn router(port: u16) -> Result<NormalizePath<Router>, StartupError> {
             CompressionLayer::new()
                 .quality(CompressionLevel::Precise(1))
                 .compress_when(
-                    DefaultPredicate::new().and(NotForContentType::new("text/event-stream")),
+                    DefaultPredicate::new()
+                        .and(NotForContentType::new("text/event-stream"))
+                        .and(not_precompressed),
                 ),
         )
         // Both limits: `RequestBodyLimitLayer` caps streamed bodies, while the `Json`/`Bytes`
@@ -270,10 +281,34 @@ pub async fn router(port: u16) -> Result<NormalizePath<Router>, StartupError> {
 
 #[cfg(test)]
 mod tests {
+    use axum::Extension;
     use axum::body::Body;
     use tower::ServiceExt as _;
 
     use super::*;
+
+    #[tokio::test]
+    async fn precompressed_bodies_are_not_compressed_again() {
+        let body = "a".repeat(1000);
+        let (plain, file) = (body.clone(), body);
+        let app = Router::new()
+            .route("/plain", get(|| async { plain }))
+            .route("/file", get(|| async { (Extension(Precompressed), file) }))
+            .layer(
+                CompressionLayer::new()
+                    .compress_when(DefaultPredicate::new().and(not_precompressed)),
+            );
+        for (uri, encoding) in [("/plain", Some("br")), ("/file", None)] {
+            let request = Request::builder()
+                .uri(uri)
+                .header(header::ACCEPT_ENCODING, "gzip, br")
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let actual = response.headers().get(header::CONTENT_ENCODING);
+            assert_eq!(actual.map(|v| v.to_str().unwrap()), encoding, "{uri}");
+        }
+    }
 
     /// Nested routers inherit the fallback, and layers added before it don't wrap it.
     #[tokio::test]
