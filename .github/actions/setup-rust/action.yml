@@ -19,7 +19,7 @@ runs:
     # protoc for the valveprotos build script; mold because .cargo/config.toml links with it (clang
     # ships with the runner image). Prebuilt binaries install in seconds, apt-get update takes ~20 s.
     - name: Install protoc and mold
-      uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+      uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
       with:
         tool: protoc,mold
     # .cargo/config.toml passes mold by its absolute path.
