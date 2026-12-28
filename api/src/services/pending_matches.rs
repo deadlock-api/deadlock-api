@@ -13,8 +13,9 @@ use crate::context::AppState;
 use crate::utils::sql::id_list;
 
 /// Matches from `active_matches` are pending while still being played; their salts only exist
-/// once the match ended.
-pub(crate) const MIN_AGE_SECS: u32 = 2 * 60 * 60;
+/// once the match ended. On 2026-12-28 ~0.5% of ranked and unranked matches ran longer than this;
+/// Steam has the replay salt as soon as a match ended, so waiting longer gains no demos.
+pub(crate) const MIN_AGE_SECS: u32 = 60 * 60;
 
 /// A `pending_matches` row written by the API rather than by a materialized view.
 ///
