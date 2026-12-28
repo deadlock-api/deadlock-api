@@ -117,7 +117,8 @@ impl Bounds {
 
 /// The `SELECT` of a Vortex table's view over `files` (served under `public_url`):
 /// `read_vortex` needs every file of a list to have the first one's columns, so files are
-/// grouped by their column count, the widest group first (its column order wins), joined
+/// grouped by their schema (column count, and generation for files from before an incompatible
+/// change), the widest group first (its column order wins), joined
 /// `UNION ALL BY NAME` (older files get `NULL` for columns added after them). Newest file
 /// first in each group. `None` without files.
 ///
@@ -128,18 +129,22 @@ impl Bounds {
 fn vortex_select(files: &[&FileEntry], public_url: &str) -> Option<String> {
     /// A group of files: the widest column count first, then the unbounded files (`None`),
     /// then each bounded partition.
-    type GroupKey = (core::cmp::Reverse<Option<u32>>, Option<u64>);
+    type GroupKey = (core::cmp::Reverse<Option<u32>>, Option<u32>, Option<u64>);
     let mut groups: BTreeMap<GroupKey, Vec<&FileEntry>> = BTreeMap::new();
     for file in files {
         let partition = Bounds::of(file).and(file.partition);
         groups
-            .entry((core::cmp::Reverse(file.columns), partition))
+            .entry((
+                core::cmp::Reverse(file.columns),
+                file.old_generation,
+                partition,
+            ))
             .or_default()
             .push(file);
     }
     let selects: Vec<String> = groups
         .into_iter()
-        .map(|((_, partition), mut group)| {
+        .map(|((_, _, partition), mut group)| {
             group.sort_by(|a, b| b.built_at.cmp(&a.built_at).then_with(|| a.key.cmp(&b.key)));
             let urls: Vec<String> = group
                 .iter()
@@ -430,6 +435,7 @@ mod tests {
             min_start_time: None,
             max_start_time: None,
             columns,
+            old_generation: None,
         }
     }
 

@@ -115,6 +115,8 @@ pub(crate) struct Params {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reason {
     Missing,
+    /// Its base has the schema from before an incompatible change.
+    OldSchema,
     Pending,
     Drift,
     Rolling,
@@ -158,6 +160,20 @@ pub(crate) fn plan_rebuilds(
         if table.base(generation, p).is_none() {
             push(p, Reason::Missing);
         }
+    }
+    // Oldest first, so the refresh deadline (`max_base_age_secs`) slips as little as possible.
+    let mut old_schema: Vec<(Option<i64>, u64)> = actual
+        .keys()
+        .filter(|&&p| {
+            table
+                .base_files(generation, p)
+                .any(|f| f.old_generation.is_some())
+        })
+        .map(|&p| (table.base(generation, p).and_then(|b| b.hi), p))
+        .collect();
+    old_schema.sort_unstable();
+    for (_, p) in old_schema {
+        push(p, Reason::OldSchema);
     }
     let mut by_age: Vec<(i64, u64)> = actual
         .keys()
@@ -449,6 +465,7 @@ mod tests {
             min_start_time: None,
             max_start_time: None,
             columns: None,
+            old_generation: None,
         }
     }
 
@@ -534,6 +551,72 @@ mod tests {
             t.base(1, 1).map(|b| (b.rows, b.bytes)),
             Some((2_000, 4_000))
         );
+    }
+
+    #[test]
+    fn an_in_place_migration_replaces_the_oldest_bases_first() {
+        let mut t = table(vec![
+            file(FileKind::Base, Some(1), 0, 90, 1_000_000),
+            file(FileKind::Base, Some(2), 0, 80, 1_000_000),
+            file(FileKind::Delta, Some(1), 90, 200, 500_000),
+        ]);
+        t.migrate_in_place(2, |_| true);
+        assert_eq!((t.generation, t.published_files().len()), (2, 3));
+        t.files.push(FileEntry {
+            generation: 2,
+            ..file(FileKind::Base, Some(3), 0, 100, 1_000_000)
+        });
+        let actual = BTreeMap::from([(1, 1_500_000), (2, 1_000_000), (3, 1_000_000)]);
+        let plan: Vec<_> = plan_rebuilds(&t, 2, &actual, 200, &params())
+            .iter()
+            .map(|r| (r.partition, r.reason))
+            .collect();
+        assert_eq!(plan, [(2, Reason::OldSchema), (1, Reason::OldSchema)]);
+    }
+
+    #[test]
+    fn a_generation_built_next_to_the_current_one_merges_into_it() {
+        let new = |f: FileEntry| FileEntry {
+            generation: 2,
+            key: format!("g2-{}", f.key),
+            columns: Some(0),
+            ..f
+        };
+        let files = vec![
+            file(FileKind::Base, Some(1), 0, 100, 10),
+            file(FileKind::Base, Some(2), 0, 100, 10),
+            file(FileKind::Delta, Some(1), 100, 200, 5),
+            FileEntry {
+                columns: Some(0),
+                ..file(FileKind::Delta, Some(2), 200, 300, 5)
+            },
+            new(file(FileKind::Base, Some(1), 0, 200, 15)),
+            new(file(FileKind::Delta, Some(2), 200, 300, 5)),
+        ];
+        let mut t = table(files);
+        t.building = Some(2);
+        let mut side_by_side = t.clone();
+        side_by_side.side_by_side = true;
+        side_by_side.merge_building();
+        assert_eq!((side_by_side.generation, side_by_side.files.len()), (1, 6));
+
+        t.merge_building();
+        assert_eq!((t.generation, t.building), (2, None));
+        let files: Vec<_> = t
+            .published_files()
+            .iter()
+            .map(|f| (f.key.clone(), f.old_generation))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("Base-Some(2)-0-100".to_owned(), Some(1)),
+                ("Delta-Some(1)-100-200".to_owned(), Some(1)),
+                ("Delta-Some(2)-200-300".to_owned(), None),
+                ("g2-Base-Some(1)-0-200".to_owned(), None),
+            ]
+        );
+        assert_eq!(covered_files(&t, 2), ["Delta-Some(1)-100-200"]);
     }
 
     #[test]

@@ -170,6 +170,7 @@ impl Exporter {
             min_start_time: None,
             max_start_time: None,
             columns: Some(increment.columns),
+            old_generation: None,
         })
     }
 }

@@ -144,7 +144,9 @@ struct ResidualExport<'a> {
 }
 
 /// Takes the `dump` view's current `columns` into `state`, starting a new generation when
-/// they changed incompatibly (or when the table has none yet).
+/// they changed incompatibly (or when the table has none yet). It replaces the old one file by
+/// file, unless a column changed its type: a view cannot read both types, so that builds a
+/// second copy first.
 fn adopt_columns(name: &str, state: &mut TableState, columns: Vec<Column>) {
     if state.generation == 0 && state.building.is_none() {
         state.building = Some(1);
@@ -160,8 +162,21 @@ fn adopt_columns(name: &str, state: &mut TableState, columns: Vec<Column>) {
             );
         } else if state.building.is_none() {
             let next = state.generation.saturating_add(1);
-            warn!("data dump: {name} schema changed incompatibly; building generation {next}");
-            state.building = Some(next);
+            let retyped = old_shape
+                .iter()
+                .any(|(name, ty)| new_shape.iter().any(|(n, t)| n == name && t != ty));
+            if retyped {
+                warn!(
+                    "data dump: {name} columns changed type; building generation {next} next to the current one"
+                );
+                state.building = Some(next);
+                state.side_by_side = true;
+            } else {
+                warn!(
+                    "data dump: {name} schema changed incompatibly; replacing its files with generation {next}"
+                );
+                state.migrate_in_place(next, |_| true);
+            }
         } else {
             warn!(
                 "data dump: {name} schema changed again while generation {:?} is building",
@@ -596,6 +611,7 @@ impl DataDump {
                 min_start_time: None,
                 max_start_time: None,
                 columns: Some(column_count(columns)),
+                old_generation: None,
             });
         }
         Ok(files)
@@ -640,6 +656,7 @@ impl DataDump {
             .remove(name)
             .unwrap_or_else(|| TableState::new(PolicyKind::Incremental, columns.clone()));
         adopt_columns(name, &mut state, columns);
+        state.merge_building();
         let result = self
             .export_incremental_state(exporter, manifest, &mut state, table, now_hi, fold_due)
             .await;
@@ -818,6 +835,7 @@ impl DataDump {
             info!("data dump: {name} generation {building} is complete");
             state.generation = building;
             state.building = None;
+            state.side_by_side = false;
             state.status = TableStatus::Ready;
             state.files.retain(|f| f.generation == building);
         }
@@ -1214,6 +1232,7 @@ impl DataDump {
                 min_start_time: None,
                 max_start_time: None,
                 columns: Some(columns),
+                old_generation: None,
             };
             if bounds {
                 entry.set_bounds(
@@ -1338,5 +1357,42 @@ impl DataDump {
             warn!("data dump: failed to remove {dir:?}: {e}");
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_retyped_column_builds_a_second_copy() {
+        let column = |name: &str, ch_type: &str| Column {
+            name: name.to_owned(),
+            ch_type: ch_type.to_owned(),
+            comment: None,
+        };
+        let state = || {
+            let mut state = TableState::new(
+                PolicyKind::Incremental,
+                vec![column("a", "UInt8"), column("b", "UInt8")],
+            );
+            state.generation = 1;
+            state
+        };
+        let mut replaced = state();
+        adopt_columns(
+            "t",
+            &mut replaced,
+            vec![column("a", "UInt8"), column("c", "String")],
+        );
+        assert_eq!((replaced.generation, replaced.building), (2, None));
+        let mut retyped = state();
+        adopt_columns(
+            "t",
+            &mut retyped,
+            vec![column("a", "UInt8"), column("b", "String")],
+        );
+        assert_eq!((retyped.generation, retyped.building), (1, Some(2)));
+        assert!(retyped.side_by_side);
     }
 }

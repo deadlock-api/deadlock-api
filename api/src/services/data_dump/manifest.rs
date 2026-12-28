@@ -4,7 +4,7 @@
 //! `If-Match` precondition on the `ETag` it was read with, so two API replicas can never
 //! publish on top of each other even if the redis lease is lost.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -150,6 +150,10 @@ pub(crate) struct TableState {
     /// Generation whose bases are still being built (initial load or schema change).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) building: Option<u32>,
+    /// `building` changes the type of a column the current generation has too, so no view can
+    /// read files of both: the current one stays complete until the new one is.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub(crate) side_by_side: bool,
     /// `hi` of the last exported delta window (unix seconds). Rows with
     /// `watermark <= watermark_hi` are covered by the published files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,10 +187,51 @@ impl TableState {
             partition_expr: None,
             generation: 0,
             building: None,
+            side_by_side: false,
             watermark_hi: None,
             files: Vec::new(),
             sample: None,
         }
+    }
+
+    /// Starts `next` as the current generation without a second copy of the table: files that
+    /// `is_old` says have the previous schema stay published until they are replaced one by one.
+    pub(crate) fn migrate_in_place(&mut self, next: u32, is_old: impl Fn(&FileEntry) -> bool) {
+        for f in &mut self.files {
+            if is_old(f) {
+                f.old_generation.get_or_insert(f.generation);
+            }
+            f.generation = next;
+        }
+        self.generation = next;
+        self.building = None;
+    }
+
+    /// Turns a generation being built next to the current one into an in-place migration:
+    /// partitions it has a base of lose their old one. The current generation's increments
+    /// reach back to its older bases, so they cover the new bases too, and the building
+    /// generation's own increments are duplicates.
+    pub(crate) fn merge_building(&mut self) {
+        let Some(building) = self.building else {
+            return;
+        };
+        if self.generation == 0 || self.side_by_side {
+            return;
+        }
+        let built: BTreeSet<u64> = self
+            .files_of(building, FileKind::Base)
+            .filter_map(|f| f.partition)
+            .collect();
+        self.files.retain(|f| {
+            let is_base = f.kind == FileKind::Base;
+            if f.generation == building {
+                is_base
+            } else {
+                !(is_base && f.partition.is_some_and(|p| built.contains(&p)))
+            }
+        });
+        let columns = Some(column_count(&self.columns));
+        self.migrate_in_place(building, |f| f.columns != columns);
     }
 
     /// The files a partition's base is split into; one rebuild writes and replaces them
@@ -305,6 +350,10 @@ pub(crate) struct FileEntry {
     /// schema; the Vortex catalog reads each such group with its own `read_vortex`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) columns: Option<u32>,
+    /// The generation it was written for, when the schema has changed since. The file stays
+    /// published until a rebuild (bases, before any other work) or compaction replaces it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) old_generation: Option<u32>,
 }
 
 /// The column count [`FileEntry::columns`] records.
@@ -458,6 +507,7 @@ mod tests {
             min_start_time: None,
             max_start_time: None,
             columns: Some(1),
+            old_generation: None,
         });
         table.files.push(FileEntry {
             key: "v2/tables/match_player/g1/base/part-5/b.vortex".to_owned(),
@@ -475,6 +525,7 @@ mod tests {
             min_start_time: None,
             max_start_time: None,
             columns: Some(1),
+            old_generation: None,
         });
         if let Some(base) = table.files.get_mut(1) {
             base.set_bounds(FileBounds {
