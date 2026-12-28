@@ -350,6 +350,7 @@ CREATE TABLE default.match_player
     INDEX idx_avg_badge_team1 average_badge_team1 TYPE minmax GRANULARITY 1,
     INDEX idx_created_at created_at TYPE minmax GRANULARITY 1,
     INDEX idx_demo_processed demo_processed TYPE set(2) GRANULARITY 4,
+    INDEX idx_match_id match_id TYPE bloom_filter(0.001) GRANULARITY 4,
     PROJECTION player_performance_curve_by_hero_v3
     (
         SELECT
