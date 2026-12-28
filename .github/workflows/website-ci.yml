@@ -49,6 +49,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
+      # Fails while a dependency waits for approval to run a build script. Decide with `pnpm approve`.
+      - name: Check dependency permissions
+        run: pnpm permissions check
+
       - name: Check formatting
         run: pnpm fmt && git diff --exit-code
 

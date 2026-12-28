@@ -11,9 +11,17 @@
 //!     malloc uses as per-thread arenas. C and C++ libraries (`DuckDB`, zstd, `BoringSSL`, ...)
 //!     allocate there instead of through the Rust global allocator.
 //!   - `other`: the rest (thread stacks, blocks malloc maps on their own, ...).
+//! - `mimalloc_memory_bytes{kind}`: what mimalloc itself counts, over all threads:
+//!   - `allocated`: the live blocks of the Rust code.
+//!   - `committed`: memory mimalloc holds for blocks. Above `allocated` it is freed memory not yet
+//!     returned to the OS and fragmentation.
+//!   - `reserved`: address space of the arenas.
+//!
+//! Zeros in `mimalloc_memory_bytes` mean that mimalloc is not the process's global allocator.
 
 use core::time::Duration;
 
+use serde::Deserialize;
 use tracing::{debug, warn};
 
 const INTERVAL: Duration = Duration::from_mins(1);
@@ -73,6 +81,33 @@ fn export() {
         }
         Err(e) => debug!("Cannot read /proc/self/smaps: {e}"),
     }
+    match mimalloc::stats_json().map(|json| serde_json::from_str::<MimallocStats>(&json)) {
+        Some(Ok(stats)) => {
+            for (kind, stat) in [
+                ("allocated", stats.allocated),
+                ("committed", stats.committed),
+                ("reserved", stats.reserved),
+            ] {
+                metrics::gauge!("mimalloc_memory_bytes", "kind" => kind).set(stat.current as f64);
+            }
+        }
+        Some(Err(e)) => debug!("Cannot parse mimalloc's statistics: {e}"),
+        None => debug!("mimalloc returned no statistics"),
+    }
+}
+
+/// The fields read from `mimalloc::stats_json`, in bytes.
+#[derive(Debug, Deserialize)]
+struct MimallocStats {
+    allocated: MimallocStat,
+    committed: MimallocStat,
+    reserved: MimallocStat,
+}
+
+/// `current` is signed: mimalloc sums counters of threads that keep changing them.
+#[derive(Debug, Deserialize)]
+struct MimallocStat {
+    current: i64,
 }
 
 /// The value in KiB of a `/proc/self/status` line such as `VmRSS:\t 6025412 kB`.
@@ -202,6 +237,23 @@ Rss:                  50 kB
                 other: 300,
             }
         );
+    }
+
+    #[test]
+    fn mimalloc_stats_count_live_blocks() {
+        const BYTES: usize = 32 << 20;
+        let allocated = || {
+            let json = mimalloc::stats_json().unwrap();
+            let stats: MimallocStats = serde_json::from_str(&json).unwrap();
+            assert!(stats.reserved.current >= 0 && stats.committed.current >= 0);
+            stats.allocated.current
+        };
+        let before = allocated();
+        let heap = mimalloc::Heap::new();
+        let block = Vec::<u8, _>::with_capacity_in(BYTES, &heap);
+        assert!(allocated() - before >= i64::try_from(BYTES).unwrap());
+        drop(block);
+        assert!(allocated() - before < i64::try_from(BYTES).unwrap());
     }
 
     #[test]

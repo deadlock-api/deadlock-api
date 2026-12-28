@@ -185,7 +185,7 @@ overrides:
   '@tailwindcss/typography>postcss-selector-parser': ^6.1.6
 
 patchedDependencies:
-  react-remove-scroll-bar@2.3.9: b0b65873e2fd06358217e34d0901c9662ff19d43bfd0d6e0f43f71286dae8899
+  react-remove-scroll-bar@^2.3.9: b0b65873e2fd06358217e34d0901c9662ff19d43bfd0d6e0f43f71286dae8899
 
 importers:
 

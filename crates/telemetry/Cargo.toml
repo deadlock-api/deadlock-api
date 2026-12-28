@@ -7,17 +7,20 @@ description = "Console logging, OTLP trace and log export, the Prometheus endpoi
 [features]
 # Prometheus scrape endpoint for the `metrics` facade.
 prometheus = ["dep:metrics-exporter-prometheus", "dep:thiserror"]
-# `process_memory`: gauges of the process's memory by owner, from /proc/self.
-process-memory = ["dep:metrics", "dep:tokio"]
+# `process_memory`: gauges of the process's memory by owner, from /proc/self and mimalloc's statistics.
+process-memory = ["dep:metrics", "dep:mimalloc", "dep:serde", "dep:serde_json", "dep:tokio"]
 
 [dependencies]
 metrics = { workspace = true, optional = true }
 metrics-exporter-prometheus = { version = "0.19.0", optional = true, default-features = false, features = ["http-listener"] }
+mimalloc = { workspace = true, optional = true }
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 opentelemetry-appender-tracing = { workspace = true, features = ["experimental_span_attributes"] }
 # Only for its `prefer-post-quantum` feature, see the workspace Cargo.toml.
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["time"] }
 tracing = { workspace = true }

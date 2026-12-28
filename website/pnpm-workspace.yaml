@@ -5,7 +5,11 @@ allowBuilds:
   workerd: true
 
 patchedDependencies:
-  react-remove-scroll-bar@2.3.9: patches/react-remove-scroll-bar@2.3.9.patch
+  # A range keeps the patch across minor updates. When it matches no installed version, pnpm warns instead of failing:
+  # check then whether the fix is still needed (`prune` would delete the patch file).
+  unused: warn
+  rules:
+    "react-remove-scroll-bar@^2.3.9": patches/react-remove-scroll-bar@2.3.9.patch
 
 overrides:
   # @tailwindcss/typography 0.5.20 pins 6.0.10 (GHSA-rj75-hqrm-r3gf); 6.1.x is API-compatible.
@@ -13,3 +17,7 @@ overrides:
 
 # Skip releases younger than a day (pnpm 12 reads this here, not from .npmrc).
 minimumReleaseAge: 1440
+
+# Packages may ship skills for coding agents. None are installed: they are third-party instructions.
+skills:
+  dirs: []
