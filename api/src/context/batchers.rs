@@ -16,7 +16,9 @@ use crate::routes::v1::players::match_history::{
 use crate::routes::v1::players::rank::PlayerRankBatcher;
 use crate::routes::v1::players::region::PlayerRegionBatcher;
 use crate::routes::v1::players::steam::route::{SteamProfileBatcher, SteamProfileGraphQlBatcher};
-use crate::services::pending_matches::{EstimatedStartTimeBatcher, PendingMatchInsertBatcher};
+use crate::services::pending_matches::{
+    EstimatedStartTimeBatcher, PendingMatchInsertBatcher, UnknownMatchBatcher,
+};
 
 #[derive(Clone)]
 pub(crate) struct Batchers {
@@ -28,6 +30,7 @@ pub(crate) struct Batchers {
     pub(crate) match_info_exists: MatchInfoExistsBatcher,
     pub(crate) pending_match_insert: Arc<PendingMatchInsertBatcher>,
     pub(crate) estimated_start_time: EstimatedStartTimeBatcher,
+    pub(crate) unknown_match: UnknownMatchBatcher,
     pub(crate) player_hero_stats: PlayerHeroStatsBatcher,
     pub(crate) demo_player: DemoPlayerBatcher,
     pub(crate) steam_profile: SteamProfileBatcher,
@@ -48,6 +51,7 @@ impl Batchers {
             match_info_exists: MatchInfoExistsBatcher::new(ch_client_ro.clone()),
             pending_match_insert: insert_batcher(ch_client, "pending_matches"),
             estimated_start_time: EstimatedStartTimeBatcher::new(ch_client_ro.clone()),
+            unknown_match: UnknownMatchBatcher::new(ch_client_ro.clone()),
             player_hero_stats: PlayerHeroStatsBatcher::new(ch_client_ro.clone()),
             demo_player: DemoPlayerBatcher::new(ch_client_ro.clone()),
             steam_profile: SteamProfileBatcher::new(ch_client_ro.clone()),

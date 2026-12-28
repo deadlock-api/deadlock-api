@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use cached::macros::cached;
 use clickhouse::Row;
-use clickhouse_utils::{BatchInserter, BatchQuery, ClickhouseBatcher};
+use clickhouse_utils::{BatchError, BatchInserter, BatchQuery, ClickhouseBatcher};
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
@@ -149,6 +149,38 @@ impl BatchQuery for EstimatedStartTimeQuery {
 
 pub(crate) type EstimatedStartTimeBatcher = ClickhouseBatcher<EstimatedStartTimeQuery>;
 
+/// The ids that have neither metadata nor a `pending_matches` row; known ids are missing from
+/// the result.
+pub(crate) struct UnknownMatchQuery;
+
+impl BatchQuery for UnknownMatchQuery {
+    type Key = u64;
+    type Value = u64;
+
+    fn build_query(keys: &[u64]) -> String {
+        let ids = id_list(keys);
+        // A literal array of today's match ids is Array(UInt32), which doesn't decode as u64.
+        format!(
+            "SELECT match_id FROM (SELECT arrayJoin(CAST([{ids}], 'Array(UInt64)')) AS match_id) \
+             WHERE match_id NOT IN (SELECT match_id FROM match_player WHERE match_id IN ({ids})) \
+               AND match_id NOT IN (SELECT match_id FROM pending_matches WHERE match_id IN ({ids})) \
+             SETTINGS log_comment = 'queue_unknown_matches'"
+        )
+    }
+
+    fn key_of(value: &u64) -> u64 {
+        *value
+    }
+
+    /// Nobody waits for the result, and a query costs nearly the same for one id as for many
+    /// (28 ms of CPU for one, 87 ms for more than 100).
+    fn linger_ms() -> u64 {
+        5_000
+    }
+}
+
+pub(crate) type UnknownMatchBatcher = ClickhouseBatcher<UnknownMatchQuery>;
+
 /// Queues matches the API was asked for but could not fetch. Ids `pending_matches` doesn't
 /// track are dropped, so a made-up id never enters the to-fetch pool.
 pub(crate) async fn queue_requested_matches(state: &AppState, match_ids: &[u64]) {
@@ -225,24 +257,16 @@ pub(crate) fn abandon_requested_matches(state: &AppState, match_ids: &[u64]) {
 }
 
 /// Queues the requested matches that have no metadata and that `pending_matches` doesn't know
-/// yet.
+/// yet. Takes seconds (see [`UnknownMatchQuery::linger_ms`]), so call it off the request path.
 pub(crate) async fn queue_unknown_matches(
     state: &AppState,
     match_ids: &[u64],
-) -> clickhouse::error::Result<()> {
-    if match_ids.is_empty() {
-        return Ok(());
-    }
-    let ids = id_list(match_ids);
-    // A literal array of today's match ids is Array(UInt32), which doesn't decode as u64.
-    let query = format!(
-        "SELECT match_id FROM (SELECT arrayJoin(CAST([{ids}], 'Array(UInt64)')) AS match_id) \
-         WHERE match_id NOT IN (SELECT match_id FROM match_player WHERE match_id IN ({ids})) \
-           AND match_id NOT IN (SELECT match_id FROM pending_matches WHERE match_id IN ({ids})) \
-         SETTINGS log_comment = 'queue_unknown_matches'"
-    );
-    let unknown: Vec<u64> = state.ch_client_ro.query(&query).fetch_all().await?;
+) -> Result<(), BatchError> {
+    let mut unknown = state.batchers.unknown_match.load_many(match_ids).await?;
     if !unknown.is_empty() {
+        // A request may repeat an id.
+        unknown.sort_unstable();
+        unknown.dedup();
         debug!(?unknown, "queueing requested matches");
         queue_requested_matches(state, &unknown).await;
     }
@@ -260,5 +284,10 @@ mod tests {
         assert_valid_sql(&sql);
         // An id literal that fits UInt32 is typed UInt32, which the u64 row type rejects.
         assert!(sql.starts_with("SELECT toUInt64(requested) AS requested_id,"));
+    }
+
+    #[test]
+    fn unknown_match_query_is_valid_sql() {
+        assert_valid_sql(&UnknownMatchQuery::build_query(&[31_307_609, 70_156_416]));
     }
 }
