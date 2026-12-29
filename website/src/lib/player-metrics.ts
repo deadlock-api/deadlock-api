@@ -63,6 +63,15 @@ export const PLAYER_BUFF_METRICS: PlayerMetricDefinition[] = [
   { key: "first_permanent_buff_time_s", label: "First Buff Pickup", format: "duration", category: "Permanent Buffs" },
 ];
 
+/**
+ * Objective damage dealt before the first enemy base structure fell. The API returns it only with
+ * `include_prebase_metrics`, which costs about twice as much on a hero filter, so it is fetched only where it is shown.
+ * Street Brawl has no base, so there it has no values.
+ */
+export const PLAYER_PREBASE_METRICS: PlayerMetricDefinition[] = [
+  { key: "prebase_boss_damage", label: "Pre-Base Objective Damage", format: "integer", category: "Damage" },
+];
+
 /** The metrics worth showing in a game mode: Street Brawl has no soul economy, so it leaves out the Economy ones. */
 export function playerMetricsFor<T extends { category: PlayerMetricCategory }>(
   metrics: readonly T[],

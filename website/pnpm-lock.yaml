@@ -253,7 +253,7 @@ importers:
         version: 1.11.23
       deadlock_api_client:
         specifier: github:deadlock-api/openapi-clients#path:/typescript
-        version: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/448bc66e4582e5a0aef6bba39a0553dd135ecd2f#path:/typescript(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
+        version: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/d1335fc6e2ffe934f3b8a6320f692e6f7ee0764f#path:/typescript(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       deadlock_api_graphql_client:
         specifier: github:deadlock-api/openapi-clients#path:/typescript-graphql
         version: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/448bc66e4582e5a0aef6bba39a0553dd135ecd2f#path:/typescript-graphql
@@ -3308,8 +3308,8 @@ packages:
   dayjs@1.11.23:
     resolution: {integrity: sha512-QDTCU0M0MxR3hQfnlDJfwekQiaanm1ubOD231u73WBckQ/fsamwRLiE2GBz6D3a/xF1NgfiDLJjXBa1hYOYTtQ==}
 
-  deadlock_api_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/448bc66e4582e5a0aef6bba39a0553dd135ecd2f#path:/typescript:
-    resolution: {gitHosted: true, integrity: sha512-/m3lbcbakOhu8mK1XLurlGOb6tOb42YR4HohXMs+EwK/m6/QYDKsIE7hmLYChW2Zx7oEXmbvNehXqi5/IleBBg==, path: /typescript, tarball: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/448bc66e4582e5a0aef6bba39a0553dd135ecd2f}
+  deadlock_api_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/d1335fc6e2ffe934f3b8a6320f692e6f7ee0764f#path:/typescript:
+    resolution: {gitHosted: true, integrity: sha512-3tJlQAyt17PouvqtPwdPGiAotqmx2Rv0GR45Ir106buDh+OuOlGAFCB3P4Ax1vNB6MS3PMLi2/j77VqYOVRuLw==, path: /typescript, tarball: https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/d1335fc6e2ffe934f3b8a6320f692e6f7ee0764f}
     version: 0.1.0
 
   deadlock_api_graphql_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/448bc66e4582e5a0aef6bba39a0553dd135ecd2f#path:/typescript-graphql:
@@ -7619,7 +7619,7 @@ snapshots:
 
   dayjs@1.11.23: {}
 
-  deadlock_api_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/448bc66e4582e5a0aef6bba39a0553dd135ecd2f#path:/typescript(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2):
+  deadlock_api_client@https://codeload.github.com/deadlock-api/openapi-clients/tar.gz/d1335fc6e2ffe934f3b8a6320f692e6f7ee0764f#path:/typescript(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2):
     dependencies:
       axios: 1.23.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
     transitivePeerDependencies:
