@@ -14,9 +14,10 @@
 //! The sites' [`History`] (addresses per hour, and the addresses of quiet hours) lives in Redis
 //! too, so a deploy doesn't reset the baselines that tell a surge: `api-watcher:v1:hours` (one
 //! field `<site>\t<hour>` = `<addresses>,<surged 0|1>` per site and hour, merged over both
-//! replicas), `api-watcher:v1:known:<site>` (address = last quiet hour) and
-//! `api-watcher:v1:since` (the first hour recorded). Fields expire after
-//! [`HISTORY_TTL_SECS`].
+//! replicas), `api-watcher:v1:known:<site>` (address = last quiet hour), the set
+//! `api-watcher:v1:known-sites` of the sites with such a hash (read instead of scanning the
+//! keyspace, which has millions of keys), and `api-watcher:v1:since` (the first hour recorded).
+//! Fields expire after [`HISTORY_TTL_SECS`].
 
 use core::net::IpAddr;
 use core::time::Duration;
@@ -43,6 +44,7 @@ const BANS_KEY: &str = "api-watcher:v1:bans";
 const ALLOW_KEY: &str = "api-watcher:v1:allow";
 const HOURS_KEY: &str = "api-watcher:v1:hours";
 const KNOWN_PREFIX: &str = "api-watcher:v1:known:";
+const KNOWN_SITES_KEY: &str = "api-watcher:v1:known-sites";
 const SINCE_KEY: &str = "api-watcher:v1:since";
 /// History fields outlive the baseline's week by a day.
 const HISTORY_TTL_SECS: u64 = 8 * 24 * 60 * 60;
@@ -433,6 +435,7 @@ async fn store_close(
         return Ok(());
     }
     let key = format!("{KNOWN_PREFIX}{}", close.site);
+    let () = redis.sadd(KNOWN_SITES_KEY, &*close.site).await?;
     for chunk in ips.chunks(KNOWN_CHUNK) {
         let fields: Vec<(String, u64)> = chunk.iter().map(|ip| (ip.to_string(), *hour)).collect();
         let names: Vec<&str> = fields.iter().map(|(ip, _)| ip.as_str()).collect();
@@ -477,22 +480,17 @@ async fn load_history(redis: &mut ConnectionManager) -> Result<History, redis::R
             history.record_hour(&site, hour, value);
         }
     }
-    let mut keys: Vec<String> = Vec::new();
-    {
-        let mut iter = redis
-            .scan_match::<_, String>(format!("{KNOWN_PREFIX}*"))
-            .await?;
-        while let Some(key) = iter.next_item().await {
-            keys.push(key?);
-        }
-    }
+    let sites: Vec<String> = redis.smembers(KNOWN_SITES_KEY).await?;
     let max = config().max_known_ips;
-    for key in keys {
-        let Some(site) = key.strip_prefix(KNOWN_PREFIX) else {
+    let mut gone = Vec::new();
+    for site in sites {
+        let entries: Vec<(String, u64)> = redis.hgetall(format!("{KNOWN_PREFIX}{site}")).await?;
+        if entries.is_empty() {
+            // Every field expired, and with them the hash.
+            gone.push(site);
             continue;
-        };
+        }
         let site: Arc<str> = site.into();
-        let entries: Vec<(String, u64)> = redis.hgetall(&key).await?;
         let mut by_hour: std::collections::HashMap<u64, Vec<IpAddr>> =
             std::collections::HashMap::new();
         for (ip, hour) in entries {
@@ -503,6 +501,9 @@ async fn load_history(redis: &mut ConnectionManager) -> Result<History, redis::R
         for (hour, ips) in by_hour {
             history.add_known(&site, hour, &ips, max);
         }
+    }
+    if !gone.is_empty() {
+        let () = redis.srem(KNOWN_SITES_KEY, gone).await?;
     }
     history.prune(now_hour, config().baseline.hours.saturating_add(24));
     Ok(history)
