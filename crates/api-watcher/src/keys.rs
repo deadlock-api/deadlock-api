@@ -14,6 +14,10 @@ pub struct Keys {
     pub user_agent: Arc<str>,
     /// The call: method, route template and the sorted names of its query parameters.
     pub shape: u64,
+    /// The route template alone.
+    pub route: Arc<str>,
+    /// The zone of the Cloudflare Worker that sent it: all workers share one address.
+    pub worker: Option<Arc<str>>,
 }
 
 /// The host of a `Referer` (absolute URL) or, without one, an `Origin` (`scheme://host[:port]`):

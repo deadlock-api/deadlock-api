@@ -229,6 +229,7 @@ pub(crate) fn run(
                 headers: r.headers,
                 user_agent: Arc::clone(ua),
                 shape,
+                ..Keys::default()
             };
             let key = watcher.key(&keys);
             let blocked = watcher.banned(r.ts_ms, ip, false, &key).is_some();
@@ -273,6 +274,7 @@ pub(crate) fn run(
                     keyed: false,
                     keys,
                     charges,
+                    ch_ms: 0,
                 }),
             );
         } else {
@@ -284,6 +286,7 @@ pub(crate) fn run(
                 headers: s.headers,
                 user_agent: Arc::clone(&s.ua),
                 shape: s.shape,
+                ..Keys::default()
             };
             let key = watcher.key(&keys);
             let blocked = watcher.banned(s.at_ms, s.ip, false, &key).is_some();
@@ -315,6 +318,7 @@ pub(crate) fn run(
                     keyed: false,
                     keys,
                     charges,
+                    ch_ms: 0,
                 }),
             );
         }

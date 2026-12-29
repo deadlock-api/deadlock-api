@@ -11,6 +11,10 @@
 //! `middleware::api_watch` turns banned requests away while the `api_watcher_bans` feature flag
 //! is on; off (the default), bans are only logged and stored.
 //!
+//! It also runs [`Bursts`], which bans single clients that overload `ClickHouse` within their
+//! budgets (`services::api_watcher_bursts`). They need no sum over the replicas: Caddy sends all
+//! traffic to one.
+//!
 //! The sites' [`History`] (addresses per hour, and the addresses of quiet hours) lives in Redis
 //! too, so a deploy doesn't reset the baselines that tell a surge: `api-watcher:v1:hours` (one
 //! field `<site>\t<hour>` = `<addresses>,<surged 0|1>` per site and hour, merged over both
@@ -26,8 +30,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use api_watcher::{
-    Alert, Ban, BanReason, BanScope, Charge, Config, Event, HOUR_MS, History, HourClose, IpQuota,
-    KeyMode, Keys, Net, SiteHour, SwarmKey, SwarmStats, Watcher, fnv1a, site_of,
+    Alert, Ban, BanReason, BanScope, BurstBan, BurstConfig, Bursts, Charge, Config, Event, HOUR_MS,
+    History, HourClose, IpQuota, KeyMode, Keys, Net, SiteHour, SwarmKey, SwarmStats, Watcher,
+    fnv1a, site_of,
 };
 use arc_swap::ArcSwap;
 use axum::http::{HeaderMap, Method};
@@ -38,6 +43,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
 use crate::services::rate_limiter::{Quota, Scope};
+use crate::services::{api_watcher_bursts, ch_admission};
 use crate::utils::request::header_str;
 
 const BANS_KEY: &str = "api-watcher:v1:bans";
@@ -202,6 +208,10 @@ pub(crate) fn request_keys(
             route.as_bytes(),
             params.as_bytes(),
         ]),
+        route: route.into(),
+        worker: header_str(headers, "cf-worker")
+            .filter(|zone| !zone.is_empty())
+            .map(Into::into),
     }
 }
 
@@ -211,6 +221,7 @@ pub(crate) struct ApiWatcher {
     tx: mpsc::Sender<Event>,
     /// The bans in force, swapped in by the background task.
     bans: Arc<ArcSwap<Vec<Ban>>>,
+    burst_bans: Arc<ArcSwap<Vec<BurstBan>>>,
 }
 
 impl ApiWatcher {
@@ -218,8 +229,13 @@ impl ApiWatcher {
     pub(crate) fn start(redis: ConnectionManager) -> Self {
         let (tx, rx) = mpsc::channel(QUEUE);
         let bans = Arc::new(ArcSwap::from_pointee(Vec::new()));
-        tokio::spawn(run(rx, redis, Arc::clone(&bans)));
-        Self { tx, bans }
+        let burst_bans = Arc::new(ArcSwap::from_pointee(Vec::new()));
+        tokio::spawn(run(rx, redis, Arc::clone(&bans), Arc::clone(&burst_bans)));
+        Self {
+            tx,
+            bans,
+            burst_bans,
+        }
     }
 
     /// The ban in force that turns away a request without an API key from `ip` with `key`.
@@ -228,6 +244,15 @@ impl ApiWatcher {
             .load()
             .iter()
             .find(|ban| ban.from_ms <= at_ms && at_ms < ban.until_ms && ban.matches(ip, key))
+            .cloned()
+    }
+
+    /// The burst ban in force that turns away a request without an API key.
+    pub(crate) fn burst_banned(&self, at_ms: u64, ip: IpAddr, keys: &Keys) -> Option<BurstBan> {
+        self.burst_bans
+            .load()
+            .iter()
+            .find(|ban| ban.in_force(at_ms) && ban.scope.matches(ip, keys))
             .cloned()
     }
 
@@ -243,8 +268,10 @@ async fn run(
     mut rx: mpsc::Receiver<Event>,
     mut redis: ConnectionManager,
     shared: Arc<ArcSwap<Vec<Ban>>>,
+    shared_bursts: Arc<ArcSwap<Vec<BurstBan>>>,
 ) {
     let mut watcher = Watcher::new(config());
+    let mut bursts = Bursts::new(BurstConfig::default());
     let mut known: HashSet<(SwarmKey, u64)> = HashSet::new();
     let mut tick = tokio::time::interval(SYNC_EVERY);
     let mut history_tick = tokio::time::interval(HISTORY_EVERY);
@@ -252,6 +279,13 @@ async fn run(
         tokio::select! {
             event = rx.recv() => {
                 let Some(event) = event else { break };
+                if let Some(ban) = bursts.observe(&event) {
+                    publish_bursts(&bursts, &shared_bursts);
+                    api_watcher_bursts::report(&ban);
+                    if let Err(e) = api_watcher_bursts::store(&mut redis, &ban).await {
+                        warn!("Failed to store the API watcher's burst ban: {e}");
+                    }
+                }
                 let bans = watcher.observe(&event);
                 for ban in &bans {
                     if known.insert((ban.key.clone(), ban.from_ms)) {
@@ -283,7 +317,15 @@ async fn run(
                 }
             }
             _ = tick.tick() => {
-                if let Err(e) = sync(&mut redis, &mut watcher).await {
+                let now = now_ms();
+                bursts.set_pressure(now, ch_admission::pressure());
+                let window = bursts.config().repeat_window_ms;
+                match api_watcher_bursts::load(&mut redis, now, window).await {
+                    Ok(bans) => bursts.set_bans(bans),
+                    Err(e) => warn!("Failed to read the API watcher's burst bans: {e}"),
+                }
+                publish_bursts(&bursts, &shared_bursts);
+                if let Err(e) = sync(&mut redis, &mut watcher, &mut bursts).await {
                     warn!("Failed to read the API watcher's bans: {e}");
                 }
                 for ban in watcher.bans() {
@@ -308,6 +350,19 @@ fn publish(watcher: &Watcher, shared: &ArcSwap<Vec<Ban>>) {
         .collect();
     #[expect(clippy::cast_precision_loss, reason = "gauges take f64")]
     metrics::gauge!("api_watcher_active_bans").set(active.len() as f64);
+    shared.store(Arc::new(active));
+}
+
+fn publish_bursts(bursts: &Bursts, shared: &ArcSwap<Vec<BurstBan>>) {
+    let now = now_ms();
+    let active: Vec<BurstBan> = bursts
+        .bans()
+        .iter()
+        .filter(|b| b.in_force(now))
+        .cloned()
+        .collect();
+    #[expect(clippy::cast_precision_loss, reason = "gauges take f64")]
+    metrics::gauge!("api_watcher_active_burst_bans").set(active.len() as f64);
     shared.store(Arc::new(active));
 }
 
@@ -624,10 +679,11 @@ async fn store(
 }
 
 /// Reads the shared bans (dropping those older than the repeat window) and the allow list into
-/// `watcher`.
+/// `watcher`, and the allow list into `bursts`.
 async fn sync(
     redis: &mut ConnectionManager,
     watcher: &mut Watcher,
+    bursts: &mut Bursts,
 ) -> Result<(), redis::RedisError> {
     let entries: Vec<(String, String)> = redis.hgetall(BANS_KEY).await?;
     let now = now_ms();
@@ -654,7 +710,9 @@ async fn sync(
     }
     watcher.set_bans(bans);
     let allowed: Vec<String> = redis.smembers(ALLOW_KEY).await?;
-    watcher.set_allowed(allowed.iter().filter_map(|k| k.parse().ok()).collect());
+    let allowed: Vec<SwarmKey> = allowed.iter().filter_map(|k| k.parse().ok()).collect();
+    bursts.set_allowed(allowed.clone());
+    watcher.set_allowed(allowed);
     Ok(())
 }
 

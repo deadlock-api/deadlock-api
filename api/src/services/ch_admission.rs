@@ -29,6 +29,11 @@ pub(crate) fn spawn_controller(ch_client: clickhouse::Client) {
     LazyLock::force(&CH_ADMISSION).spawn_controller(ch_client, ControllerConfig::default());
 }
 
+/// `ClickHouse`'s CPU pressure (0 to 1), averaged over the last seconds.
+pub(crate) fn pressure() -> f64 {
+    CH_ADMISSION.pressure()
+}
+
 /// Queries running and queued right now, and the current slot limit.
 pub(crate) fn load() -> (clickhouse_utils::admission::Load, usize) {
     (CH_ADMISSION.load(), CH_ADMISSION.limit())

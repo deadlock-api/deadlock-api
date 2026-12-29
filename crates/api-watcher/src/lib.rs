@@ -21,6 +21,9 @@
 //! short bursts, gets its requests from every address without a history on it banned
 //! ([`BanScope::FreshIps`]). Other surging sites over the limit raise an [`Alert`].
 //!
+//! Single clients that overload `ClickHouse` within their per-IP budgets are found by
+//! [`Bursts`], apart from the swarms (see its module docs).
+//!
 //! The watcher is pure: [`Watcher::observe`] takes events with their timestamps and returns new
 //! bans, so the API runs it on live requests and `watcher-sim` replays logs through it.
 #![cfg_attr(
@@ -43,12 +46,14 @@
     )
 )]
 
+mod burst;
 mod history;
 mod keys;
 mod net;
 mod watcher;
 mod window;
 
+pub use burst::{BurstBan, BurstConfig, BurstScope, Bursts, Client};
 pub use history::{BaselineRule, HOUR_MS, History, Known, SiteHour};
 pub use keys::{Keys, fnv1a, site_of};
 pub use net::{Cidr, Net};

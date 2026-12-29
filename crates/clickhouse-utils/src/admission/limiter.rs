@@ -124,6 +124,8 @@ pub struct Admission {
     saturated: AtomicBool,
     /// Queries that hit a timeout or memory limit since the controller last looked.
     congestion_events: AtomicU64,
+    /// The controller's latest mean CPU pressure, as `f64` bits.
+    pressure: AtomicU64,
 }
 
 impl Default for Admission {
@@ -145,6 +147,7 @@ impl Admission {
             notify: Notify::new(),
             saturated: AtomicBool::new(false),
             congestion_events: AtomicU64::new(0),
+            pressure: AtomicU64::new(0),
         }
     }
 
@@ -173,6 +176,16 @@ impl Admission {
 
     pub fn load(&self) -> Load {
         self.state().load
+    }
+
+    /// The server's mean CPU pressure (0 to 1) over the controller's window; 0 before its first
+    /// poll and without a controller.
+    pub fn pressure(&self) -> f64 {
+        f64::from_bits(self.pressure.load(Ordering::Relaxed))
+    }
+
+    pub(super) fn set_pressure(&self, pressure: f64) {
+        self.pressure.store(pressure.to_bits(), Ordering::Relaxed);
     }
 
     /// Whether some query had to wait or was rejected since the last call.

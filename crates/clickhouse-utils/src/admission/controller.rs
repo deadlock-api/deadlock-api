@@ -99,6 +99,7 @@ impl Admission {
                 window.push_back(reading.unwrap_or(1.0));
                 #[expect(clippy::cast_precision_loss, reason = "window length is tiny")]
                 let pressure = window.iter().sum::<f64>() / window.len() as f64;
+                self.set_pressure(pressure);
 
                 let limit = self.limit();
                 let congested = self.take_congestion_events() > 0;

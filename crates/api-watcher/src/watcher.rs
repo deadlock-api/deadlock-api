@@ -32,6 +32,8 @@ pub struct Event {
     pub keyed: bool,
     pub keys: Keys,
     pub charges: Vec<Charge>,
+    /// How long its `ClickHouse` queries ran, summed. Only [`crate::Bursts`] reads it.
+    pub ch_ms: u64,
 }
 
 /// Which [`Keys`] make up the [`SwarmKey`] of a request without a site.
@@ -351,7 +353,7 @@ pub struct HourClose {
 /// - AI assistant sandboxes, exempt like the MCP server (user decision, 2026-12-15): Anthropic
 ///   (`Claude-User`, curl and scripts run by Claude) and an agent platform's IPv6 egress (curl,
 ///   Bun, custom connectors from ~8k addresses a day).
-const SHARED_EGRESS: &[&str] = &[
+pub(crate) const SHARED_EGRESS: &[&str] = &[
     "2a09:bac0::/29",
     "104.28.0.0/16",
     "160.79.0.0/16",
@@ -1399,12 +1401,14 @@ mod tests {
                 headers: 7,
                 user_agent: ua.into(),
                 shape: 1,
+                ..Keys::default()
             },
             charges: vec![Charge {
                 bucket: "b".into(),
                 cost,
                 ip_quotas: Arc::new([QUOTA]),
             }],
+            ch_ms: 0,
         }
     }
 
