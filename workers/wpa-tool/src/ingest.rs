@@ -5,6 +5,8 @@
 //!   and not counted yet. It deletes nothing and leaves every later insert to the view, so it can run
 //!   next to the live ingest and be re-run after an interruption.
 //! - `repair` deletes a day and counts it again (after a `WPACountsMismatch` alert).
+//! - `backfill-draft` recounts the draft counters (`wpa_draft_daily`) of whole days from `wpa_states`,
+//!   without touching the other counters: after the draft counters were added.
 
 use clickhouse::Row;
 use serde::Deserialize;
@@ -83,7 +85,12 @@ pub(crate) async fn repair(
     only: Option<u32>,
 ) -> Result<(), Error> {
     for attempt in 1..=REPAIR_ATTEMPTS {
-        for table in ["wpa_counts", "wpa_wp_daily", "wpa_matches"] {
+        for table in [
+            "wpa_counts",
+            "wpa_wp_daily",
+            "wpa_draft_daily",
+            "wpa_matches",
+        ] {
             exec(ch, &format!("DELETE FROM {table} WHERE day = '{day}'")).await?;
         }
         let filter =
@@ -136,6 +143,52 @@ pub(crate) async fn backfill(
             )));
         }
         info!("{day}: {} matches, {} purchases", t.matches, t.purchases);
+    }
+    Ok(())
+}
+
+/// Recounts the draft counters of every day from `to` back to `from` (newest first): deletes the
+/// day's rows of `wpa_draft_daily` and inserts `wpa_draft_rows` of all its matches. Safe to re-run;
+/// a match the live view counts while its day is recounted is counted twice (rare, and only in the
+/// draft statistics).
+pub(crate) async fn backfill_draft(
+    ch: &clickhouse::Client,
+    from: &Day,
+    to: &Day,
+    parts: u32,
+) -> Result<(), Error> {
+    if from > to {
+        return Err(Error::Invalid(format!("--from {from} is after --to {to}")));
+    }
+    let n: u32 = ch
+        .query_raw(&format!(
+            "SELECT toUInt32(dateDiff('day', toDate('{from}'), toDate('{to}')) + 1)"
+        ))
+        .fetch_one()
+        .await?;
+    for day in Day::range(ch, to, n).await?.iter().rev() {
+        exec(
+            ch,
+            &format!("DELETE FROM wpa_draft_daily WHERE day = '{day}'"),
+        )
+        .await?;
+        for part in parts_to_run(parts, None)? {
+            exec(
+                ch,
+                &format!(
+                    "INSERT INTO wpa_draft_daily
+                     SELECT * FROM wpa_draft_rows(d_from = '{day}', d_to = '{day}', parts = {parts}, part = {part})"
+                ),
+            )
+            .await?;
+        }
+        let matches: u64 = ch
+            .query_raw(&format!(
+                "SELECT toUInt64(intDiv(ifNull(sum(n), 0), 12)) FROM wpa_draft_daily WHERE day = '{day}' AND kind = 0"
+            ))
+            .fetch_one()
+            .await?;
+        info!("{day}: draft counters of {matches} matches");
     }
     Ok(())
 }

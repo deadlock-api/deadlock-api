@@ -116,7 +116,8 @@ pub enum WpaBucket {
     StartTimeMonth,
     /// By game time of the purchase in 10-minute steps (`bucket` = first minute: 0, 10, 20, …).
     GameTimeMin,
-    /// By the win probability of the buyer's team when it bought the item, in deciles (`bucket` = 0, 10, …, 90 %):
+    /// By the win probability of the buyer's team when it bought the item (match state and draft), in deciles
+    /// (`bucket` = 0, 10, …, 90 %):
     /// does the item help more when ahead or when behind?
     WinProbability,
 }
@@ -456,8 +457,9 @@ async fn get_item_wpa_stats(
 How much each item helps its buyer's team win: **win probability added (WPA)**, in percentage points.
 
 A purchase is compared with the other items bought in the same situation: the same item tier, hero, game time (10
-minutes) and win probability of the buyer's team when it was bought (estimated from the match state: minute, net-worth
-lead, item-value lead, objectives, dead players). Raw win rates mix up the item with when and by whom it is bought; WPA
+minutes) and win probability of the buyer's team when it was bought. That win probability is estimated from the match
+state (minute, net-worth lead, item-value lead, objectives, dead players) and the draft: both teams' hero strength,
+ally synergies and counters against the enemy heroes, from the last 30 days. Raw win rates mix up the item with when and by whom it is bought; WPA
 compares like with like. Unlike win rates it says nothing about the buyer's skill beyond that situation.
 
 **How to read a row:** `wpa = 1.5` means the buyer's team won 1.5 percentage points more often than with the other

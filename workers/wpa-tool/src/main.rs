@@ -9,6 +9,7 @@
 //!   half-life from the live counters, and the hero × item shrinkage k from the same player playing
 //!   the same hero.
 //! - `repair` / `backfill`: (re-)ingest whole days through `wpa_states`.
+//! - `backfill-draft`: recount the draft counters of whole days.
 //! - `run`: recalibrates the constants once a day.
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -39,6 +40,7 @@ use tracing::{error, info};
 mod buckets;
 mod constants;
 mod day;
+mod draft_w;
 mod hero_k;
 mod ingest;
 mod sql;
@@ -96,6 +98,16 @@ enum Command {
         #[arg(long)]
         part: Option<u32>,
     },
+    /// Recount the draft counters (`wpa_draft_daily`) of every day from --to back to --from (newest
+    /// first), from all of the day's matches. Safe to re-run.
+    BackfillDraft {
+        #[arg(long, value_parser = Day::parse)]
+        from: Day,
+        #[arg(long, value_parser = Day::parse)]
+        to: Day,
+        #[arg(long, default_value_t = 8)]
+        parts: u32,
+    },
     /// Recalibrate the constants once a day (calibrate-constants --apply with its defaults).
     Run,
 }
@@ -130,6 +142,9 @@ async fn run(cli: Cli) -> Result<(), Error> {
             parts,
             part,
         } => ingest::backfill(&ch, &from, &to, parts, part).await,
+        Command::BackfillDraft { from, to, parts } => {
+            ingest::backfill_draft(&ch, &from, &to, parts).await
+        }
         Command::Run => run_daily(&ch).await,
     }
 }

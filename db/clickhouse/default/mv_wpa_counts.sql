@@ -75,8 +75,28 @@ FROM
                 toInt8(sign(ps * held0) * arrayCount(e -> (abs(ps * held0) > e), dictGet('default.wpa_edges_dict', 'hd', toUInt64(tb)))) AS hd_b,
                 toInt8(greatest(-6, least(6, ps * obj0))) AS obj_b,
                 toInt8(greatest(-4, least(4, ps * dead0))) AS dead_b,
-                arrayFold((acc, v) -> if((v.3) > 0, (((v.3) * ((v.2) / (v.1))) + (wpk * acc)) / ((v.3) + wpk), acc), [dictGetOrDefault('default.wpa_wp_dict', ('pts', 'wins', 'm'), tuple(toUInt8(0), if(0 >= 1, tb, -1), if(0 >= 2, nw_b, -128), if(0 >= 3, hd_b, -128), if(0 >= 4, obj_b, -128), if(0 >= 5, dead_b, -128)), (0., 0., 0.)), dictGetOrDefault('default.wpa_wp_dict', ('pts', 'wins', 'm'), tuple(toUInt8(1), if(1 >= 1, tb, -1), if(1 >= 2, nw_b, -128), if(1 >= 3, hd_b, -128), if(1 >= 4, obj_b, -128), if(1 >= 5, dead_b, -128)), (0., 0., 0.)), dictGetOrDefault('default.wpa_wp_dict', ('pts', 'wins', 'm'), tuple(toUInt8(2), if(2 >= 1, tb, -1), if(2 >= 2, nw_b, -128), if(2 >= 3, hd_b, -128), if(2 >= 4, obj_b, -128), if(2 >= 5, dead_b, -128)), (0., 0., 0.)), dictGetOrDefault('default.wpa_wp_dict', ('pts', 'wins', 'm'), tuple(toUInt8(3), if(3 >= 1, tb, -1), if(3 >= 2, nw_b, -128), if(3 >= 3, hd_b, -128), if(3 >= 4, obj_b, -128), if(3 >= 5, dead_b, -128)), (0., 0., 0.)), dictGetOrDefault('default.wpa_wp_dict', ('pts', 'wins', 'm'), tuple(toUInt8(4), if(4 >= 1, tb, -1), if(4 >= 2, nw_b, -128), if(4 >= 3, hd_b, -128), if(4 >= 4, obj_b, -128), if(4 >= 5, dead_b, -128)), (0., 0., 0.)), dictGetOrDefault('default.wpa_wp_dict', ('pts', 'wins', 'm'), tuple(toUInt8(5), if(5 >= 1, tb, -1), if(5 >= 2, nw_b, -128), if(5 >= 3, hd_b, -128), if(5 >= 4, obj_b, -128), if(5 >= 5, dead_b, -128)), (0., 0., 0.))], toFloat64(0.5)) AS wp
-            FROM default.wpa_match_batch
+                arrayFold((acc, v) -> if((v.3) > 0, (((v.3) * ((v.2) / (v.1))) + (wpk * acc)) / ((v.3) + wpk), acc), [dictGetOrDefault('default.wpa_wp_dict', ('pts', 'wins', 'm'), tuple(toUInt8(0), if(0 >= 1, tb, -1), if(0 >= 2, nw_b, -128), if(0 >= 3, hd_b, -128), if(0 >= 4, obj_b, -128), if(0 >= 5, dead_b, -128)), (0., 0., 0.)), dictGetOrDefault('default.wpa_wp_dict', ('pts', 'wins', 'm'), tuple(toUInt8(1), if(1 >= 1, tb, -1), if(1 >= 2, nw_b, -128), if(1 >= 3, hd_b, -128), if(1 >= 4, obj_b, -128), if(1 >= 5, dead_b, -128)), (0., 0., 0.)), dictGetOrDefault('default.wpa_wp_dict', ('pts', 'wins', 'm'), tuple(toUInt8(2), if(2 >= 1, tb, -1), if(2 >= 2, nw_b, -128), if(2 >= 3, hd_b, -128), if(2 >= 4, obj_b, -128), if(2 >= 5, dead_b, -128)), (0., 0., 0.)), dictGetOrDefault('default.wpa_wp_dict', ('pts', 'wins', 'm'), tuple(toUInt8(3), if(3 >= 1, tb, -1), if(3 >= 2, nw_b, -128), if(3 >= 3, hd_b, -128), if(3 >= 4, obj_b, -128), if(3 >= 5, dead_b, -128)), (0., 0., 0.)), dictGetOrDefault('default.wpa_wp_dict', ('pts', 'wins', 'm'), tuple(toUInt8(4), if(4 >= 1, tb, -1), if(4 >= 2, nw_b, -128), if(4 >= 3, hd_b, -128), if(4 >= 4, obj_b, -128), if(4 >= 5, dead_b, -128)), (0., 0., 0.)), dictGetOrDefault('default.wpa_wp_dict', ('pts', 'wins', 'm'), tuple(toUInt8(5), if(5 >= 1, tb, -1), if(5 >= 2, nw_b, -128), if(5 >= 3, hd_b, -128), if(5 >= 4, obj_b, -128), if(5 >= 5, dead_b, -128)), (0., 0., 0.))], toFloat64(0.5)) AS wp_table,
+                if(dok, if(team = 0, dhero0 - dhero1, dhero1 - dhero0), 0.) AS dr_hero,
+                if(dok, if(team = 0, dsyn0 - dsyn1, dsyn1 - dsyn0), 0.) AS dr_syn,
+                if(dok, if(team = 0, dcnt0, dcnt1), 0.) AS dr_cnt,
+                greatest(0.000001, least(1 - 0.000001, wp_table)) AS wpt,
+                1 / (1 + exp(-(((log(wpt / (1 - wpt)) + (dictGetOrDefault('default.wpa_params_dict', 'value', 'draft_w_hero', toFloat64(1.)) * dr_hero)) + (dictGetOrDefault('default.wpa_params_dict', 'value', 'draft_w_syn', toFloat64(1.)) * dr_syn)) + (dictGetOrDefault('default.wpa_params_dict', 'value', 'draft_w_cnt', toFloat64(1.)) * dr_cnt)))) AS wp
+            FROM
+            (
+                SELECT
+                    *,
+                    arrayDistinct(arrayZip(p_account, p_hero, p_team)) AS dlu,
+                    arrayMap(x -> (x.2), arrayFilter(x -> ((x.3) = 0), dlu)) AS dh0,
+                    arrayMap(x -> (x.2), arrayFilter(x -> ((x.3) = 1), dlu)) AS dh1,
+                    (length(dh0) = 6) AND (length(dh1) = 6) AS dok,
+                    arraySum(arrayMap(h -> dictGetOrDefault('default.wpa_draft_dict', 'v', tuple(toUInt8(0), h, toUInt8(0)), toFloat64(0)), dh0)) AS dhero0,
+                    arraySum(arrayMap(h -> dictGetOrDefault('default.wpa_draft_dict', 'v', tuple(toUInt8(0), h, toUInt8(0)), toFloat64(0)), dh1)) AS dhero1,
+                    arraySum(arrayFlatten(arrayMap(i -> arrayMap(j -> dictGetOrDefault('default.wpa_draft_dict', 'v', tuple(toUInt8(1), least(dh0[i], dh0[j]), greatest(dh0[i], dh0[j])), toFloat64(0)), range(i + 1, length(dh0) + 1)), range(1, length(dh0) + 1)))) AS dsyn0,
+                    arraySum(arrayFlatten(arrayMap(i -> arrayMap(j -> dictGetOrDefault('default.wpa_draft_dict', 'v', tuple(toUInt8(1), least(dh1[i], dh1[j]), greatest(dh1[i], dh1[j])), toFloat64(0)), range(i + 1, length(dh1) + 1)), range(1, length(dh1) + 1)))) AS dsyn1,
+                    arraySum(arrayFlatten(arrayMap(a -> arrayMap(b -> dictGetOrDefault('default.wpa_draft_dict', 'v', tuple(toUInt8(2), a, b), toFloat64(0)), dh1), dh0))) AS dcnt0,
+                    arraySum(arrayFlatten(arrayMap(a -> arrayMap(b -> dictGetOrDefault('default.wpa_draft_dict', 'v', tuple(toUInt8(2), a, b), toFloat64(0)), dh0), dh1))) AS dcnt1
+                FROM default.wpa_match_batch
+            )
             ARRAY JOIN
                 p_hero AS hero_id,
                 p_team AS team,

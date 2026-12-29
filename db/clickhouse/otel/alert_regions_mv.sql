@@ -329,7 +329,7 @@ AS WITH
             900 AS mind,
             toDateTime(toStartOfFifteenMinutes(now())) AS t
         FROM system.dictionaries
-        WHERE (database = 'default') AND (((name IN ('wpa_wp_dict', 'wpa_edges_dict', 'wpa_params_dict')) AND (last_exception != '')) OR ((name IN ('wpa_wp_dict', 'wpa_edges_dict')) AND (status = 'LOADED') AND (element_count = 0)))
+        WHERE (database = 'default') AND (((name IN ('wpa_wp_dict', 'wpa_edges_dict', 'wpa_params_dict', 'wpa_draft_dict')) AND (last_exception != '')) OR ((name IN ('wpa_wp_dict', 'wpa_edges_dict', 'wpa_draft_dict')) AND (status = 'LOADED') AND (element_count = 0)))
     ),
     numbered AS
     (

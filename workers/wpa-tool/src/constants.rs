@@ -6,6 +6,7 @@
 //!   E[(C1 - C2)²] = σ² (1/n1 + 1/n2) + δ² (d2 - d1): a no-intercept regression over item × day
 //!   pairs (weighted by the inverse squared expectation). Match clustering is in the day-to-day
 //!   noise, so it is in σ.
+//! - The weights of the draft terms on the win-probability logit (`draft_w`).
 //! - `k_hero`, the shrinkage of hero × item C toward the item's C: calibrated on the same player
 //!   playing the same hero (`hero_k`), not on the spread of hero × item C, which is mostly who buys.
 //! - The half-life that minimises the error of an exponentially decayed mean for a C that drifts
@@ -114,7 +115,17 @@ async fn run(ch: &clickhouse::Client, args: &Args) -> Result<(), Error> {
     info!(
         "sigma {sigma:.4}, drift {drift_pp:.4} pp per day ({pairs} item x day pairs, {first}..{last})"
     );
-    // A failed k_hero calibration keeps the last value; the other constants are still written.
+    // A failed draft or k_hero calibration keeps the last values; the other constants are still written.
+    let draft = match crate::draft_w::calibrate(ch, &days).await {
+        Ok(w) => Some(w),
+        Err(e) => {
+            warn!(
+                "Draft weights not recalibrated: {}",
+                service_utils::ErrorChain(&e)
+            );
+            None
+        }
+    };
     let k_hero = match crate::hero_k::calibrate(ch, &days).await {
         Ok(k) => Some(k),
         Err(e) => {
@@ -130,6 +141,13 @@ async fn run(ch: &clickhouse::Client, args: &Args) -> Result<(), Error> {
     let mut values = vec![("sigma", sigma), ("drift_pp_per_day", drift_pp)];
     if let Some(k) = k_hero {
         values.push(("k_hero", k));
+    }
+    if let Some([hero, syn, cnt]) = draft {
+        values.extend([
+            ("draft_w_hero", hero),
+            ("draft_w_syn", syn),
+            ("draft_w_cnt", cnt),
+        ]);
     }
     if let Some(h) = half_life {
         values.push(("half_life_days", h));
