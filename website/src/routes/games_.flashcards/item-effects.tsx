@@ -3,12 +3,14 @@ import { createFileRoute } from "@tanstack/react-router";
 import type { Upgrade } from "deadlock_api_client";
 import { useMemo, useState } from "react";
 
+import { ExcludeEventItemsToggle } from "~/components/features/flashcards/FlashcardChrome";
 import {
   FlashcardGame,
   FlashcardOptions,
   FlashcardPrompt,
   useFlashcardEntry,
 } from "~/components/features/flashcards/FlashcardGame";
+import { useEventItemFilter } from "~/components/features/flashcards/use-event-item-filter";
 import { ItemEffectCard } from "~/components/features/items/ItemEffectCard";
 import { CheckboxField } from "~/components/ui/checkbox-field";
 import { Segmented, SegmentedItem } from "~/components/ui/segmented";
@@ -71,11 +73,12 @@ function ItemEffectFlashcards() {
     () => (items ? filterShopableItems(items).filter((item) => (item.tooltip_sections?.length ?? 0) > 0) : []),
     [items],
   );
-  // From every described item, not the pool: excluding legendaries must not change what a card hides.
+  // From every described item, not the pool: excluding legendaries or event items must not change what a card hides.
   const hiddenWords = useMemo(() => giveawayNameWords(described), [described]);
+  const { filtered, hasEventItems, excludeEventItems, setExcludeEventItems } = useEventItemFilter(described);
   const pool = useMemo(
-    () => (excludeLegendary ? described.filter((item) => item.item_tier !== LEGENDARY_TIER) : described),
-    [described, excludeLegendary],
+    () => (excludeLegendary ? filtered.filter((item) => item.item_tier !== LEGENDARY_TIER) : filtered),
+    [filtered, excludeLegendary],
   );
 
   const effectsToName = direction === "effects-to-name";
@@ -86,7 +89,7 @@ function ItemEffectFlashcards() {
       // One line for both directions: a subtitle that changed with the switch moved the switch under the tap.
       subtitle="Match shop items to their stats and effects."
       pool={pool}
-      reshuffleKey={`${direction}:${excludeLegendary}`}
+      reshuffleKey={`${direction}:${excludeLegendary}:${excludeEventItems}`}
       controls={
         <div className="flex flex-wrap items-center gap-4">
           <CheckboxField
@@ -97,6 +100,9 @@ function ItemEffectFlashcards() {
             size="sm"
             className="items-center"
           />
+          {hasEventItems && (
+            <ExcludeEventItemsToggle checked={excludeEventItems} onCheckedChange={setExcludeEventItems} />
+          )}
           <Segmented aria-label="Card direction" value={direction} onValueChange={setDirection} width="hug">
             <SegmentedItem value="effects-to-name">Effects → Name</SegmentedItem>
             <SegmentedItem value="name-to-effects">Name → Effects</SegmentedItem>

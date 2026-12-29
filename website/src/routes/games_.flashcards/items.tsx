@@ -2,12 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo } from "react";
 
+import { ExcludeEventItemsToggle } from "~/components/features/flashcards/FlashcardChrome";
 import {
   FlashcardGame,
   FlashcardOptions,
   FlashcardPrompt,
   useFlashcardEntry,
 } from "~/components/features/flashcards/FlashcardGame";
+import { useEventItemFilter } from "~/components/features/flashcards/use-event-item-filter";
 import { pageTitle, seo } from "~/lib/seo";
 import { filterShopableItems, itemUpgradesQueryOptions, type SlimUpgrade } from "~/queries/asset-queries";
 
@@ -33,16 +35,18 @@ function PromptIcon() {
 function ItemFlashcards() {
   const { data: items, isLoading, isError, isFetching, refetch } = useQuery(itemUpgradesQueryOptions);
 
-  const pool = useMemo(() => {
-    if (!items) return [];
-    return filterShopableItems(items);
-  }, [items]);
+  const shopable = useMemo(() => (items ? filterShopableItems(items) : []), [items]);
+  const { filtered: pool, hasEventItems, excludeEventItems, setExcludeEventItems } = useEventItemFilter(shopable);
 
   return (
     <FlashcardGame
       title="Item Flashcards"
       subtitle="Identify the shop item from its icon. Pick the correct name."
       pool={pool}
+      reshuffleKey={String(excludeEventItems)}
+      controls={
+        hasEventItems && <ExcludeEventItemsToggle checked={excludeEventItems} onCheckedChange={setExcludeEventItems} />
+      }
       isLoading={isLoading}
       isError={isError}
       onRetry={() => void refetch()}

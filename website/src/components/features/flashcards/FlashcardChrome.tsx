@@ -1,4 +1,5 @@
 import { Check, RotateCcw, X } from "lucide-react";
+import { useId } from "react";
 
 import { GamePage } from "~/components/domain/minigames/GamePage";
 import {
@@ -112,6 +113,26 @@ export function NoRepeatsToggle({
           )}
         </>
       }
+    />
+  );
+}
+
+export function ExcludeEventItemsToggle({
+  checked,
+  onCheckedChange,
+}: {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <CheckboxField
+      id={id}
+      size="sm"
+      label="Exclude event items"
+      checked={checked}
+      onCheckedChange={(value) => onCheckedChange(value === true)}
+      className="items-center"
     />
   );
 }
