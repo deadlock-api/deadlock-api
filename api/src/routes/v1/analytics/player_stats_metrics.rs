@@ -159,6 +159,15 @@ pub(crate) struct PlayerStatsMetricsQuery {
     #[serde(default)]
     #[param(default = false)]
     include_buff_metrics: bool,
+    /// Also return `prebase_boss_damage`: the objective damage a player dealt before the first
+    /// enemy base structure (base guardian, shrine or patron) fell. Off by default because its
+    /// column is not in the per-hero projection, like the buff metrics' columns.
+    /// It is an estimate: matches record objective damage only every 3 to 5 minutes, so the
+    /// interval in which the base fell is split in proportion to time. Its values are `null` when
+    /// the filter matches no `normal` game mode match.
+    #[serde(default)]
+    #[param(default = false)]
+    include_prebase_metrics: bool,
 }
 
 impl_match_info!(PlayerStatsMetricsQuery);
@@ -258,6 +267,8 @@ pub(super) enum Metric {
     PermanentBuffsPerMin,
     // Only rows with pickup timings (matches since build 6712) contribute.
     FirstPermanentBuffTimeS,
+    // Only computed with `include_prebase_metrics=true`.
+    PrebaseBossDamage,
 }
 
 impl Metric {
@@ -294,6 +305,7 @@ impl Metric {
             Self::PermanentBuffs => "permanent_buffs",
             Self::PermanentBuffsPerMin => "permanent_buffs / duration_m",
             Self::FirstPermanentBuffTimeS => "first_permanent_buff_time_s",
+            Self::PrebaseBossDamage => "prebase_boss_damage",
         }
     }
 
@@ -315,11 +327,28 @@ impl Metric {
             Self::PermanentBuffs | Self::PermanentBuffsPerMin | Self::FirstPermanentBuffTimeS
         )
     }
+
+    /// Whether the query asks for this metric; the opt-in ones are left out by default.
+    const fn is_included(self, query: &PlayerStatsMetricsQuery) -> bool {
+        match self {
+            Self::PrebaseBossDamage => query.include_prebase_metrics,
+            _ => query.include_buff_metrics || !self.is_buff(),
+        }
+    }
+
+    /// Whether the metric's column is `NULL` for matches that do not have it.
+    const fn is_nullable(self) -> bool {
+        matches!(
+            self,
+            Self::FirstPermanentBuffTimeS | Self::PrebaseBossDamage
+        )
+    }
 }
 
 /// The metrics object: per metric, its distribution over single matches. The buff metrics
 /// (`permanent_buffs`, `permanent_buffs_per_min`, `first_permanent_buff_time_s`) are only present
-/// with `include_buff_metrics=true`.
+/// with `include_buff_metrics=true`, `prebase_boss_damage` only with
+/// `include_prebase_metrics=true`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(transparent)]
 pub(super) struct PlayerStatsMetrics(HashMap<Metric, MetricValues>);
@@ -447,26 +476,27 @@ metrics_row! {
     PermanentBuffs => avg_permanent_buffs, std_permanent_buffs, quantiles_permanent_buffs;
     PermanentBuffsPerMin => avg_permanent_buffs_per_min, std_permanent_buffs_per_min, quantiles_permanent_buffs_per_min;
     FirstPermanentBuffTimeS => avg_first_permanent_buff_time_s, std_first_permanent_buff_time_s, quantiles_first_permanent_buff_time_s;
+    PrebaseBossDamage => avg_prebase_boss_damage, std_prebase_boss_damage, quantiles_prebase_boss_damage;
 }
 
-/// SELECT list entry for one metric. Buff metrics that were not requested get typed
+/// SELECT list entry for one metric. Opt-in metrics that were not requested get typed
 /// placeholders (their columns must still exist for the row struct) and are dropped from the
-/// response. `avg`/`std` of the nullable first-pickup time are `NULL` when no row has
-/// timings, so they fall back to `nan` (serialized as `null`).
+/// response. `avg`/`std` of a nullable metric are `NULL` when no row has it, so they fall back
+/// to `nan` (serialized as `null`).
 ///
 /// Quantiles use bfloat16 histograms rather than `quantilesDD`, which took over half of the CPU
 /// (a `log` per value and metric). On production queries `quantilesBFloat16` cut CPU 22–39% and
 /// was closer to the exact quantiles (≤ 0.7% vs ≤ 3% off on a day of matches).
-fn metric_select(metric: Metric, include_buff_metrics: bool) -> String {
+fn metric_select(metric: Metric, query: &PlayerStatsMetricsQuery) -> String {
     const QUANTILES: &str = "quantilesBFloat16(0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99)";
-    if metric.is_buff() && !include_buff_metrics {
+    if !metric.is_included(query) {
         return format!(
             "toFloat64(0) AS avg_{metric}, toFloat64(0) AS std_{metric}, \
              emptyArrayFloat64() AS quantiles_{metric}"
         );
     }
     let expr = metric.get_select_clause();
-    if metric == Metric::FirstPermanentBuffTimeS {
+    if metric.is_nullable() {
         return format!(
             "ifNull(avg({expr}), nan) AS avg_{metric}, ifNull(std({expr}), nan) AS std_{metric}, \
              {QUANTILES}({expr}) AS quantiles_{metric}"
@@ -529,7 +559,7 @@ fn build_query(query: &PlayerStatsMetricsQuery) -> String {
     let selects = Metric::VARIANTS
         .iter()
         .filter(|metric| metric.alias_of().is_none())
-        .map(|metric| metric_select(*metric, query.include_buff_metrics))
+        .map(|metric| metric_select(*metric, query))
         .join(",\n");
     let game_mode_filter = GameMode::sql_filter(query.game_mode.as_deref());
     let match_mode_filter = MatchMode::sql_filter(query.match_mode.as_deref());
@@ -541,6 +571,12 @@ fn build_query(query: &PlayerStatsMetricsQuery) -> String {
     let buff_columns = if query.include_buff_metrics {
         ",
                 permanent_buffs, first_permanent_buff_time_s"
+    } else {
+        ""
+    };
+    let prebase_columns = if query.include_prebase_metrics {
+        ",
+                prebase_boss_damage"
     } else {
         ""
     };
@@ -563,7 +599,7 @@ fn build_query(query: &PlayerStatsMetricsQuery) -> String {
                 max_self_healing, max_player_healing,
                 max_teammate_healing, max_teammate_barriering,
                 max_heal_prevented,
-                greatest(1, duration_s) / 60 AS duration_m{buff_columns}"
+                greatest(1, duration_s) / 60 AS duration_m{buff_columns}{prebase_columns}"
     );
     // When `max_matches` is set we must restrict to the most recent N matches
     // first. That selection is hero-agnostic (it mirrors the old `t_matches`
@@ -645,7 +681,7 @@ async fn get_player_stats_metrics(
         PlayerStatsMetrics(
             Metric::VARIANTS
                 .iter()
-                .filter(|m| query.include_buff_metrics || !m.is_buff())
+                .filter(|m| m.is_included(&query))
                 .map(|m| (*m, m.extract_values(row)))
                 .collect(),
         )
@@ -799,6 +835,26 @@ mod tests {
         assert!(sql.contains("avg(permanent_buffs / duration_m) AS avg_permanent_buffs_per_min"));
         assert!(sql.contains("ifNull(avg(first_permanent_buff_time_s), nan)"));
         assert!(sql.contains("AS quantiles_permanent_buffs_per_min"));
+    }
+
+    #[test]
+    fn prebase_damage_is_opt_in() {
+        let sql = build_query(&PlayerStatsMetricsQuery::default());
+        // Without it the hero-filtered read can stay on the per-hero projection.
+        assert!(!sql.contains("(prebase_boss_damage)"));
+        assert!(sql.contains("emptyArrayFloat64() AS quantiles_prebase_boss_damage"));
+
+        let query = PlayerStatsMetricsQuery {
+            include_prebase_metrics: true,
+            ..Default::default()
+        };
+        let sql = build_query(&query);
+        assert_valid_sql(&sql);
+        assert!(sql.contains("ifNull(avg(prebase_boss_damage), nan)"));
+        // The buff metrics stay behind their own flag.
+        assert!(!sql.contains("avg(permanent_buffs"));
+        assert!(!Metric::PermanentBuffs.is_included(&query));
+        assert!(Metric::PrebaseBossDamage.is_included(&query));
     }
 
     #[test]
