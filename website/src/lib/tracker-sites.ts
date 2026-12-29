@@ -110,4 +110,6 @@ export const TRACKER_SITES: readonly TrackerSite[] = [
   { name: "Deadlove", icon: "/tracker-sites/deadlove.webp" },
   { name: "Deeplock", icon: "/tracker-sites/deeplock.webp" },
   { name: "Nocturne Swim Series", icon: "/tracker-sites/nocturne-swim.webp" },
+  { name: "DateLock", icon: "/tracker-sites/datelock.webp" },
+  { name: "Deadfish", icon: "/tracker-sites/deadfish.svg" },
 ];
