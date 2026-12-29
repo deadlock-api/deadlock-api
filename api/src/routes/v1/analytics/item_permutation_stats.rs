@@ -340,7 +340,8 @@ fn intersect_query(
 
 /// `u_ids`: the sorted upgrade ids, whose 1-based positions [`upgrade_positions_sql`] maps a
 /// player's items to. Fails loudly past 255 upgrades, which `UInt8` positions can't hold.
-const UPGRADE_IDS_SQL: &str = "(SELECT arraySort(groupArray(id)) FROM items WHERE type = 'upgrade'
+pub(super) const UPGRADE_IDS_SQL: &str =
+    "(SELECT arraySort(groupArray(id)) FROM items WHERE type = 'upgrade'
                 HAVING throwIf(count() > 255, 'too many upgrades for UInt8 positions') = 0)";
 
 /// A player's distinct upgrades, as their sorted 1-based `UInt8` positions in `u_ids`

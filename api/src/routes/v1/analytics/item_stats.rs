@@ -20,6 +20,7 @@ use super::common_filters::{
     filter_protected_accounts, is_non_empty, item_first_buy_sql, item_owned_sql, join_filters,
     not_corrupted_sql, not_enhanced_sql, range_filters, round_timestamps, with_legacy_id,
 };
+use super::item_permutation_stats::UPGRADE_IDS_SQL;
 use super::rollup_window::{Coverage, DaySplit, EdgeRows, Reach, Rollup, RollupFilters};
 use crate::context::AppState;
 use crate::error::{APIError, APIResult};
@@ -1475,6 +1476,12 @@ fn build_query(query: &ItemStatsQuery) -> String {
      * -41% CPU, -54% memory.
      */
     let enemy_bucket = query.bucket == BucketQuery::EnemyHero;
+    // The fan-out makes the GROUP BY the main cost, so it runs on one `UInt16`: the item's 1-based
+    // position in `u_ids` and the `UInt8` enemy hero id, decoded after the aggregation. Measured on
+    // prod (2026-12-29, one hero, 12 days, 10 interleaved pairs): -16% CPU, same rows. Only for
+    // `items.*` scans, whose `t_upgrades` filter guarantees that every item has a position. Without
+    // the fan-out the packed key gained nothing.
+    let packed_enemy_key = enemy_bucket && use_items_arrays;
 
     /* ---------- final query ----------
      *
@@ -1632,6 +1639,9 @@ fn build_query(query: &ItemStatsQuery) -> String {
         (String::new(), "")
     };
     let mut ctes = vec![];
+    if packed_enemy_key {
+        ctes.push(format!("{UPGRADE_IDS_SQL} AS u_ids"));
+    }
     if use_items_arrays {
         ctes.push("t_upgrades AS (SELECT id FROM items WHERE type = 'upgrade')".to_owned());
     }
@@ -1653,15 +1663,29 @@ ARRAY JOIN
     // The enemy hero bucket fans the buyer rows out over their enemy heroes. Its bucket only
     // reads `enemy_hero_id`, so the scan keeps just the measures' columns.
     let from_clause = if enemy_bucket {
+        let item_key = if packed_enemy_key {
+            "transform(item_id, u_ids, arrayMap(i -> toUInt8(i), arrayEnumerate(u_ids)), toUInt8(0)) AS item_pos"
+        } else {
+            "item_id"
+        };
         format!(
             "(
-    SELECT won, account_id, duration_s, item_id, buy_time, sold_time, enemy_hero_ids
+    SELECT won, account_id, duration_s, {item_key}, buy_time, sold_time, enemy_hero_ids
     FROM {scan}
 ) AS buys
 ARRAY JOIN enemy_hero_ids AS enemy_hero_id"
         )
     } else {
         scan
+    };
+    let (item_expr, bucket_expr, group_by) = if packed_enemy_key {
+        (
+            "u_ids[intDiv(item_enemy, 256)] AS item_id",
+            "toUInt32(item_enemy % 256)".to_owned(),
+            "toUInt16(item_pos * 256 + enemy_hero_id) AS item_enemy",
+        )
+    } else {
+        ("item_id", bucket_expr, "item_id, bucket")
     };
     // `avgIf` over zero rows is NaN, not NULL, so `coalesce` did not catch it. Groups with no
     // sale (common for `corrupted_items=only`) then came out as JSON `null`. `ifNotFinite`
@@ -1673,7 +1697,7 @@ ARRAY JOIN enemy_hero_ids AS enemy_hero_id"
         "
 {with_clause}
 SELECT
-    item_id,
+    {item_expr},
     {bucket_expr}    AS bucket,
     countIf(won)         AS wins,
     countIf(not won)     AS losses,
@@ -1685,7 +1709,7 @@ SELECT
     ifNotFinite(avgIf((sold_time / duration_s) * 100, sold_time > 0), 0) AS avg_sell_time_relative,
     countIf(sold_time > 0) AS sold
 FROM {from_clause}
-GROUP BY item_id, bucket
+GROUP BY {group_by}
 {having_clause}
 ORDER BY item_id, bucket
 SETTINGS {settings_clause}
@@ -2470,11 +2494,14 @@ mod tests {
         assert!(!sql.contains("t_enemy_rosters"));
         assert!(!sql.contains("JOIN t_"));
         assert!(sql.contains(
-            "SELECT won, account_id, duration_s, item_id, buy_time, sold_time, enemy_hero_ids\n"
+            "arrayEnumerate(u_ids)), toUInt8(0)) AS item_pos, buy_time, sold_time, enemy_hero_ids\n"
         ));
         assert!(sql.contains(") AS buys\nARRAY JOIN enemy_hero_ids AS enemy_hero_id"));
         assert!(sql.contains("AND hero_id IN (6)"));
-        assert!(sql.contains("toUInt32(enemy_hero_id)    AS bucket"));
+        // One `UInt16` key per (item position, enemy hero), decoded after the aggregation.
+        assert!(sql.contains("u_ids[intDiv(item_enemy, 256)] AS item_id"));
+        assert!(sql.contains("toUInt32(item_enemy % 256)    AS bucket"));
+        assert!(sql.contains("GROUP BY toUInt16(item_pos * 256 + enemy_hero_id) AS item_enemy"));
         // The hero-led projection serves the buyer scan.
         assert!(!sql.contains("optimize_use_projections = 0"));
 
@@ -2496,6 +2523,9 @@ mod tests {
         assert_valid_sql(&by_account);
         assert!(by_account.contains("account_id IN (12)"));
         assert!(by_account.contains("ARRAY JOIN enemy_hero_ids AS enemy_hero_id"));
+        // No `t_upgrades` filter here, so an item may lack a position: the plain key stays.
+        assert!(by_account.contains("GROUP BY item_id, bucket"));
+        assert!(!by_account.contains("u_ids"));
     }
 
     #[test]
