@@ -6,7 +6,8 @@
 //!   E[(C1 - C2)²] = σ² (1/n1 + 1/n2) + δ² (d2 - d1): a no-intercept regression over item × day
 //!   pairs (weighted by the inverse squared expectation). Match clustering is in the day-to-day
 //!   noise, so it is in σ.
-//! - `k_hero` = σ² / τ², τ² being the spread of hero × item C around the item's C beyond noise.
+//! - `k_hero`, the shrinkage of hero × item C toward the item's C: calibrated on the same player
+//!   playing the same hero (`hero_k`), not on the spread of hero × item C, which is mostly who buys.
 //! - The half-life that minimises the error of an exponentially decayed mean for a C that drifts
 //!   by δ² a day under daily noise σ² / N (the steady-state Kalman gain g of a local-level model;
 //!   half-life = ln ½ / ln(1 - g)), the median over items of their daily purchases N.
@@ -22,8 +23,6 @@ const DAILY: &str = "wpa_cal_daily";
 /// Days whose matches still arrive (high ranks first) are left out: the default window ends this
 /// many days ago.
 const END_LAG_DAYS: u32 = 14;
-/// Spread no larger than noise: hero x item C equals the item's (the research's `K_NO_SPREAD`).
-const K_NO_SPREAD: f64 = 1e12;
 /// Item x day pairs needed for the regression.
 const MIN_PAIRS: u64 = 100;
 
@@ -115,17 +114,23 @@ async fn run(ch: &clickhouse::Client, args: &Args) -> Result<(), Error> {
     info!(
         "sigma {sigma:.4}, drift {drift_pp:.4} pp per day ({pairs} item x day pairs, {first}..{last})"
     );
-    let k_hero = k_hero(ch, s2, first, last).await?;
+    // A failed k_hero calibration keeps the last value; the other constants are still written.
+    let k_hero = match crate::hero_k::calibrate(ch, &days).await {
+        Ok(k) => Some(k),
+        Err(e) => {
+            warn!("k_hero not recalibrated: {}", service_utils::ErrorChain(&e));
+            None
+        }
+    };
     let half_life = half_life(ch, s2, d2, args.min_daily).await?;
     if !args.apply {
         info!("Dry run: pass --apply to write them to wpa_params");
         return Ok(());
     }
-    let mut values = vec![
-        ("sigma", sigma),
-        ("k_hero", k_hero),
-        ("drift_pp_per_day", drift_pp),
-    ];
+    let mut values = vec![("sigma", sigma), ("drift_pp_per_day", drift_pp)];
+    if let Some(k) = k_hero {
+        values.push(("k_hero", k));
+    }
     if let Some(h) = half_life {
         values.push(("half_life_days", h));
     }
@@ -213,36 +218,6 @@ async fn fit(ch: &clickhouse::Client, args: &Args) -> Result<(f64, f64, u64), Er
     } else {
         Ok((ols.s2, d2_ols, ols.pairs))
     }
-}
-
-/// σ² / τ² over the hero x item cells with at least 30 effective purchases.
-async fn k_hero(ch: &clickhouse::Client, s2: f64, first: &Day, last: &Day) -> Result<f64, Error> {
-    // wpa_c's columns are Nullable (it joins with join_use_nulls): read plain Float64 / UInt64 only
-    let est: Estimate = ch
-        .query_raw(&format!(
-            "SELECT toFloat64(if(tau2 > 0, {s2} / tau2, {K_NO_SPREAD})) AS value, toUInt64(n) AS n
-             FROM
-             (
-                 SELECT avg(pow((c - ci) / 100, 2)) - avg({s2} / ne) AS tau2, count() AS n
-                 FROM
-                 (
-                     SELECT assumeNotNull(C_raw) AS c, assumeNotNull(C_item) AS ci, assumeNotNull(n_eff) AS ne
-                     FROM {} WHERE C_raw IS NOT NULL AND C_item IS NOT NULL AND n_eff >= 30
-                 )
-                 WHERE isFinite(c) AND isFinite(ci)
-             )",
-            wpa_c(1, first, last)
-        ))
-        .fetch_one()
-        .await?;
-    if est.n == 0 || !est.value.is_finite() || est.value <= 0.0 {
-        return Err(Error::NotEnoughData(format!(
-            "k_hero {} from {} hero x item cells",
-            est.value, est.n
-        )));
-    }
-    info!("k_hero {:.0} ({} hero x item cells)", est.value, est.n);
-    Ok(est.value)
 }
 
 /// The median over items of the optimal half-life; none without drift.

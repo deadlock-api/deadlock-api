@@ -5,8 +5,9 @@
 //!
 //! - `calibrate-buckets`: per-minute bucket edges of the win-probability keys, their number and the
 //!   WP smoothing k, chosen by held-out log loss; `--apply` writes them and rebuilds `wpa_wp_daily`.
-//! - `calibrate-constants`: σ (per-purchase SD of C), the day-to-day drift, the hero × item
-//!   shrinkage k and the optimal age-decay half-life, from the live counters.
+//! - `calibrate-constants`: σ (per-purchase SD of C), the day-to-day drift and the optimal age-decay
+//!   half-life from the live counters, and the hero × item shrinkage k from the same player playing
+//!   the same hero.
 //! - `repair` / `backfill`: (re-)ingest whole days through `wpa_states`.
 //! - `run`: recalibrates the constants once a day.
 #![forbid(unsafe_code)]
@@ -38,6 +39,7 @@ use tracing::{error, info};
 mod buckets;
 mod constants;
 mod day;
+mod hero_k;
 mod ingest;
 mod sql;
 
