@@ -126,10 +126,22 @@ impl ChCost {
     }
 }
 
+/// Tells the API watcher how long the queries of a [`track`] scope ran, on drop: also when the
+/// client hangs up and the scope never finishes.
+struct ReportToWatcher;
+
+impl Drop for ReportToWatcher {
+    fn drop(&mut self) {
+        super::api_watcher::record_ch_time(current().elapsed_ns);
+    }
+}
+
 /// Runs `future` and returns its output with the cost of the queries recorded while it ran.
 /// Queries recorded from other tasks (e.g. `tokio::spawn`) are not seen.
 pub(crate) async fn track<F: Future>(future: F) -> (F::Output, ChCost) {
     COST.scope(Cell::new(ChCost::default()), async move {
+        // Dropped after `future`, whose queries record their cost when they are dropped.
+        let _report = ReportToWatcher;
         let output = future.await;
         (output, COST.try_with(Cell::get).unwrap_or_default())
     })

@@ -24,6 +24,7 @@
 //! Fields expire after [`HISTORY_TTL_SECS`].
 
 use core::net::IpAddr;
+use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -64,7 +65,15 @@ const KNOWN_CHUNK: usize = 1000;
 const QUEUE: usize = 20_000;
 
 tokio::task_local! {
-    static CHARGES: Arc<Mutex<Vec<Charge>>>;
+    static USAGE: Arc<Usage>;
+}
+
+/// What a watched request has used so far.
+#[derive(Debug, Default)]
+struct Usage {
+    charges: Mutex<Vec<Charge>>,
+    /// How long its `ClickHouse` queries ran.
+    ch_ns: AtomicU64,
 }
 
 /// The watcher's settings, also used to compute a request's swarm key.
@@ -103,21 +112,37 @@ pub(crate) fn record_charge(bucket: &str, cost: u64, quotas: &[Quota]) {
         ip_quotas,
     };
     // Outside a watched request there is nothing to record into.
-    _ = CHARGES.try_with(|charges| {
-        if let Ok(mut charges) = charges.lock() {
+    _ = USAGE.try_with(|usage| {
+        if let Ok(mut charges) = usage.charges.lock() {
             charges.push(charge);
         }
     });
 }
 
-/// Runs `request` collecting its charges ([`record_charge`]), and returns them with its output.
-pub(crate) async fn collect_charges<F: Future>(request: F) -> (F::Output, Vec<Charge>) {
-    let charges = Arc::new(Mutex::new(Vec::new()));
-    let output = CHARGES.scope(Arc::clone(&charges), request).await;
-    let charges = charges
-        .lock()
-        .map_or_else(|_| Vec::new(), |mut c| core::mem::take(&mut *c));
-    (output, charges)
+/// Records that the current request's `ClickHouse` queries ran for `elapsed_ns`. Does nothing
+/// outside a watched request.
+pub(crate) fn record_ch_time(elapsed_ns: u64) {
+    _ = USAGE.try_with(|usage| usage.ch_ns.fetch_add(elapsed_ns, Ordering::Relaxed));
+}
+
+/// A request being served: hands its event to the watcher on drop, with what the request used
+/// until then. So a client can't hide its queries by hanging up before they finish.
+struct Watched {
+    watcher: ApiWatcher,
+    event: Option<Event>,
+    usage: Arc<Usage>,
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        if let Some(mut event) = self.event.take() {
+            if let Ok(mut charges) = self.usage.charges.lock() {
+                event.charges = core::mem::take(&mut *charges);
+            }
+            event.ch_ms = self.usage.ch_ns.load(Ordering::Relaxed).div_ceil(1_000_000);
+            self.watcher.observe(event);
+        }
+    }
 }
 
 /// Headers that say nothing about the client's HTTP stack: per request, per user, or set by
@@ -254,6 +279,19 @@ impl ApiWatcher {
             .iter()
             .find(|ban| ban.in_force(at_ms) && ban.scope.matches(ip, keys))
             .cloned()
+    }
+
+    /// Runs `request` and hands `event` to the watcher with what the request was charged
+    /// ([`record_charge`]) and how long its queries ran, also if the client hangs up.
+    pub(crate) async fn watch<F: Future>(&self, event: Event, request: F) -> F::Output {
+        let usage = Arc::new(Usage::default());
+        // Dropped after the request.
+        let _watched = Watched {
+            watcher: self.clone(),
+            event: Some(event),
+            usage: Arc::clone(&usage),
+        };
+        USAGE.scope(usage, request).await
     }
 
     /// Hands a request to the watcher, dropping it if the watcher is behind.
@@ -836,21 +874,45 @@ mod tests {
         assert_eq!(hour_field("a.example", 7), "a.example\t7");
     }
 
+    fn watcher() -> (ApiWatcher, mpsc::Receiver<Event>) {
+        let (tx, rx) = mpsc::channel(8);
+        let watcher = ApiWatcher {
+            tx,
+            bans: Arc::default(),
+            burst_bans: Arc::default(),
+        };
+        (watcher, rx)
+    }
+
+    fn event() -> Event {
+        Event {
+            at_ms: 1,
+            ip: "1.2.3.4".parse().unwrap(),
+            keyed: false,
+            keys: Keys::default(),
+            charges: Vec::new(),
+            ch_ms: 0,
+        }
+    }
+
     #[tokio::test]
     async fn charges_are_collected_per_request() {
         let quotas = [
             Quota::new(Scope::Ip, 10, Duration::from_mins(1)),
             Quota::new(Scope::Key, 99, Duration::from_mins(1)),
         ];
-        let ((), charges) = collect_charges(async {
-            record_charge("b", 3, &quotas);
-            record_charge(
-                "keys_only",
-                1,
-                &[Quota::new(Scope::Key, 1, Duration::from_mins(1))],
-            );
-        })
-        .await;
+        let (watcher, mut rx) = watcher();
+        watcher
+            .watch(event(), async {
+                record_charge("b", 3, &quotas);
+                record_charge(
+                    "keys_only",
+                    1,
+                    &[Quota::new(Scope::Key, 1, Duration::from_mins(1))],
+                );
+            })
+            .await;
+        let charges = rx.try_recv().unwrap().charges;
         assert_eq!(charges.len(), 1);
         assert_eq!(charges[0].cost, 3);
         assert_eq!(
@@ -862,5 +924,21 @@ mod tests {
         );
         // Outside a request, nothing happens.
         record_charge("b", 1, &quotas);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn requests_the_client_cancels_count() {
+        let (watcher, mut rx) = watcher();
+        let request = crate::services::ch_cost::track(async {
+            crate::services::ch_cost::record_batch(clickhouse_utils::BatchCost {
+                elapsed_ns: 2_500_000_000,
+                ..Default::default()
+            });
+            core::future::pending::<()>().await;
+        });
+        let served = tokio::time::timeout(Duration::from_secs(1), watcher.watch(event(), request));
+        assert!(served.await.is_err(), "hung up");
+        assert_eq!(rx.try_recv().unwrap().ch_ms, 2_500);
+        assert!(rx.try_recv().is_err(), "reported once");
     }
 }

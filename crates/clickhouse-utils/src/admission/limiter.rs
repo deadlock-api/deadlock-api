@@ -20,7 +20,7 @@ use crate::{is_memory_limit_exceeded, is_query_timeout};
 pub(super) const DEFAULT_LIMIT: usize = 128;
 
 /// How an [`Admission`] hands out slots.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AdmissionConfig {
     /// Slots of the fresh limiter; a controller adjusts them later.
     pub limit: usize,
@@ -30,6 +30,11 @@ pub struct AdmissionConfig {
     pub max_waiters_per_slot: usize,
     /// A capped [`Caller`] may hold at most `1 / max_client_share` of the slots.
     pub max_client_share: usize,
+    /// CPU pressure above which [`Caller::yielding`] callers get only
+    /// [`Self::yielding_slots`] each, and wait up to [`Self::yielding_timeout`] for them.
+    pub yielding_pressure: f64,
+    pub yielding_slots: usize,
+    pub yielding_timeout: Duration,
 }
 
 impl Default for AdmissionConfig {
@@ -39,6 +44,12 @@ impl Default for AdmissionConfig {
             queue_timeout: Duration::from_secs(3),
             max_waiters_per_slot: 4,
             max_client_share: 2,
+            // Replayed on 2026-12-28..29: of the cache misses that scripts without an API key
+            // caused while overloaded, 9% wait and 0.4% are rejected. 2 slots make 22% wait and
+            // reject over twice as many clients; a 3 s wait rejects twice as many queries.
+            yielding_pressure: 0.35,
+            yielding_slots: 4,
+            yielding_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -69,6 +80,9 @@ pub struct Caller {
     /// ([`AdmissionConfig::max_client_share`]). Exempt callers are identified and limited
     /// elsewhere, such as API keys with their own rate limits.
     pub capped: bool,
+    /// Whether the caller makes room for others while the server is under pressure
+    /// ([`AdmissionConfig::yielding_slots`]): scripts can wait, people can't.
+    pub yielding: bool,
 }
 
 impl Caller {
@@ -76,7 +90,15 @@ impl Caller {
         Self {
             id: id.into(),
             capped,
+            yielding: false,
         }
+    }
+
+    /// Sets [`Self::yielding`].
+    #[must_use]
+    pub const fn yielding(mut self, yielding: bool) -> Self {
+        self.yielding = yielding;
+        self
     }
 }
 
@@ -99,10 +121,17 @@ impl State {
         self.limit.div_ceil(max_client_share.max(1)).max(1)
     }
 
-    fn try_take(&mut self, caller: &Caller, max_client_share: usize) -> bool {
+    /// `yielding_slots` caps the caller below its share, if it has to make room now.
+    fn try_take(
+        &mut self,
+        caller: &Caller,
+        max_client_share: usize,
+        yielding_slots: Option<usize>,
+    ) -> bool {
         let held = self.per_caller.get(&caller.id).copied().unwrap_or_default();
         if self.load.in_flight >= self.limit
             || (caller.capped && held >= self.caller_cap(max_client_share))
+            || yielding_slots.is_some_and(|slots| held >= slots.max(1))
         {
             return false;
         }
@@ -186,6 +215,16 @@ impl Admission {
 
     pub(super) fn set_pressure(&self, pressure: f64) {
         self.pressure.store(pressure.to_bits(), Ordering::Relaxed);
+        if pressure <= self.config.yielding_pressure {
+            // Callers that made room may go on.
+            self.notify.notify_waiters();
+        }
+    }
+
+    /// The slots `caller` may hold if it has to make room for others right now.
+    fn yielding_slots(&self, caller: &Caller) -> Option<usize> {
+        (caller.yielding && self.pressure() > self.config.yielding_pressure)
+            .then_some(self.config.yielding_slots)
     }
 
     /// Whether some query had to wait or was rejected since the last call.
@@ -198,8 +237,8 @@ impl Admission {
         self.congestion_events.swap(0, Ordering::Relaxed)
     }
 
-    /// Takes a slot for `caller`, queueing up to [`AdmissionConfig::queue_timeout`] when none is
-    /// free.
+    /// Takes a slot for `caller`, queueing up to [`AdmissionConfig::queue_timeout`] (or
+    /// [`AdmissionConfig::yielding_timeout`]) when none is free.
     pub async fn acquire(&self, caller: Caller) -> Result<Permit<'_>, Busy> {
         match self.acquire_inner(&caller).await {
             Ok(()) => Ok(Permit {
@@ -215,13 +254,18 @@ impl Admission {
 
     async fn acquire_inner(&self, caller: &Caller) -> Result<(), Busy> {
         let share = self.config.max_client_share;
+        let yields = self.yielding_slots(caller);
         {
             let mut state = self.state();
-            if state.try_take(caller, share) {
+            if state.try_take(caller, share, yields) {
                 return Ok(());
             }
             self.saturated.store(true, Ordering::Relaxed);
-            let max_waiting = state.limit.saturating_mul(self.config.max_waiters_per_slot);
+            let mut max_waiting = state.limit.saturating_mul(self.config.max_waiters_per_slot);
+            if yields.is_some() {
+                // Leaves half of the queue to everyone else.
+                max_waiting /= 2;
+            }
             if state.load.waiting >= max_waiting {
                 return Err(Busy::QueueFull);
             }
@@ -231,7 +275,11 @@ impl Admission {
         let start = Instant::now();
         // Unrepresentable only far in the future; timing out at once then is the safe side.
         let deadline = start
-            .checked_add(self.config.queue_timeout)
+            .checked_add(if yields.is_some() {
+                self.config.yielding_timeout
+            } else {
+                self.config.queue_timeout
+            })
             .unwrap_or(start);
         loop {
             // Register for the wake-up before checking, so a release between the check and
@@ -239,7 +287,9 @@ impl Admission {
             let notified = self.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.state().try_take(caller, share) {
+            // Outside the state lock; the pressure may have eased since the last try.
+            let yields = self.yielding_slots(caller);
+            if self.state().try_take(caller, share, yields) {
                 metrics::histogram!("ch_admission_wait_seconds")
                     .record(start.elapsed().as_secs_f64());
                 return Ok(());
@@ -402,6 +452,74 @@ mod tests {
             admission.acquire(key).await.unwrap(),
         ];
         assert_eq!(admission.load(), load(4, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn yielding_callers_make_room_under_pressure() {
+        let admission = Arc::new(admission(128));
+        let slots = AdmissionConfig::default().yielding_slots;
+        let script = caller("script").yielding(true);
+        let mut permits = Vec::new();
+        // Without pressure a script may use its whole share.
+        for _ in 0..=slots {
+            permits.push(admission.acquire(script.clone()).await.unwrap());
+        }
+        admission.set_pressure(0.9);
+        let start = Instant::now();
+        assert_eq!(
+            admission.acquire(script.clone()).await.unwrap_err(),
+            Busy::Timeout
+        );
+        assert_eq!(start.elapsed(), AdmissionConfig::default().yielding_timeout);
+        // Others go on, another script has its own slots.
+        let _person = admission.acquire(caller("person")).await.unwrap();
+        let _other = admission
+            .acquire(caller("other").yielding(true))
+            .await
+            .unwrap();
+        // It gets a slot once it holds fewer than its cap.
+        permits.truncate(slots - 1);
+        permits.push(admission.acquire(script.clone()).await.unwrap());
+        assert_eq!(permits.len(), slots);
+        // Or once the pressure is gone, without waiting for a release.
+        let waiter = {
+            let admission = Arc::clone(&admission);
+            let script = script.clone();
+            tokio::spawn(async move { admission.acquire(script).await.map(drop) })
+        };
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!waiter.is_finished());
+        let start = Instant::now();
+        admission.set_pressure(0.1);
+        assert_eq!(waiter.await.unwrap(), Ok(()));
+        assert_eq!(start.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn yielding_callers_leave_half_of_the_queue() {
+        let admission = Arc::new(admission(1));
+        admission.set_pressure(0.9);
+        let _permit = admission.acquire(caller("a")).await.unwrap();
+        let half = AdmissionConfig::default().max_waiters_per_slot / 2;
+        let spawn = |caller: Caller| {
+            let admission = Arc::clone(&admission);
+            tokio::spawn(async move { admission.acquire(caller).await.map(drop) })
+        };
+        let _scripts: Vec<_> = (0..half)
+            .map(|i| spawn(caller(&format!("s{i}")).yielding(true)))
+            .collect();
+        tokio::task::yield_now().await;
+        assert_eq!(
+            admission
+                .acquire(caller("late").yielding(true))
+                .await
+                .unwrap_err(),
+            Busy::QueueFull
+        );
+        // A person still queues.
+        let _person = spawn(caller("person"));
+        tokio::task::yield_now().await;
+        assert_eq!(admission.load(), load(1, half + 1));
     }
 
     #[tokio::test(start_paused = true)]

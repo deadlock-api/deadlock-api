@@ -9,9 +9,8 @@ use axum::response::{IntoResponse as _, Response};
 
 use crate::context::AppState;
 use crate::error::APIError;
-use crate::services::api_watcher::{KEY_MODE, collect_charges, now_ms, request_keys};
+use crate::services::api_watcher::{KEY_MODE, now_ms, request_keys};
 use crate::services::api_watcher_bursts;
-use crate::services::ch_cost::ChCost;
 use crate::services::feature_flags::API_WATCHER_BANS;
 use crate::utils::request::{parse_api_key, trusted_client_ip};
 
@@ -76,20 +75,16 @@ pub(crate) async fn api_watch(
         }
     }
 
-    let (response, charges) = collect_charges(next.run(request)).await;
-    let ch_ms = response
-        .extensions()
-        .get::<ChCost>()
-        .map_or(0, |cost| cost.elapsed_ns.div_ceil(1_000_000));
-    state.api_watcher.observe(Event {
+    let event = Event {
         at_ms,
         ip,
         keyed,
         keys,
-        charges,
-        ch_ms,
-    });
-    response
+        // Filled in by `watch`.
+        charges: Vec::new(),
+        ch_ms: 0,
+    };
+    state.api_watcher.watch(event, next.run(request)).await
 }
 
 const fn minutes_left(until_ms: u64, now_ms: u64) -> u64 {
