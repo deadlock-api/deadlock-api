@@ -17,13 +17,15 @@ const PRIVACY_PATHS = {
   tracking: "/v1/data-privacy/request-tracking",
 } as const;
 
+export type DataPrivacyAction = keyof typeof PRIVACY_PATHS;
+
 /**
  * Send a data privacy request to the backend: data deletion, or tracking re-enablement
  * @param action - The type of request (deletion or tracking)
  * @param requestData - Steam ID and OpenID parameters for verification
  */
 export async function sendDataPrivacyRequest(
-  action: keyof typeof PRIVACY_PATHS,
+  action: DataPrivacyAction,
   requestData: DataPrivacyRequest,
 ): Promise<void> {
   try {
