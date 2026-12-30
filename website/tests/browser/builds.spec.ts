@@ -193,3 +193,21 @@ test("the item filter keeps the builds that list the item", async ({ page }) => 
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText("Alpha Build");
 });
+
+test("the page title names the hero in the URL and follows the hero filter", async ({ page }) => {
+  await page.goto("/analytics/builds?date_range=_");
+  await expect(page).toHaveTitle("Deadlock Build Stats: Best Hero Builds by Win Rate");
+
+  await page.goto("/analytics/builds?hero=11&date_range=_");
+  await expect(page).toHaveTitle("Dynamo Build Stats | Deadlock API");
+
+  const infernus = page.getByRole("gridcell").getByRole("button", { name: "Infernus" });
+  // A click before hydration does nothing, so it repeats until the picker opens.
+  await expect(async () => {
+    await page.getByRole("button", { name: /^Hero\b.*Dynamo/ }).click();
+    await expect(infernus).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await infernus.click();
+  await expect(page).toHaveURL(/hero=1&/);
+  await expect(page).toHaveTitle("Infernus Build Stats | Deadlock API");
+});
