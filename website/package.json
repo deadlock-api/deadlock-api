@@ -35,7 +35,7 @@
     "@lezer/highlight": "1.2.5",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
-    "@tanstack/react-query": "^5.108.11",
+    "@tanstack/react-query": "^5.109.0",
     "@tanstack/react-router": "^1.172.1",
     "@tanstack/react-router-ssr-query": "^1.167.4",
     "@tanstack/react-start": "^1.170.3",
