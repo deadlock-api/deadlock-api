@@ -145,14 +145,14 @@ Additional event names:
 | Entity Type | Description | Key Fields |
 |---|---|---|
 | `game_rules_proxy` | Game state and timing | `game_start_time`, `game_paused`, `total_paused_ticks`, `corrupted_penalty_seed`, `num_corrupted_items_limit` |
-| `player_controller` | Player stats and info | `steam_id`, `steam_name`, `hero_id`, `kills`, `deaths`, `assists`, `net_worth`, `hero_damage` |
+| `player_controller` | Player stats and info | `steam_id`, `steam_name`, `hero_id`, `kills`, `deaths`, `assists`, `net_worth`, `max_health`, `hero_damage` |
 | `player_pawn` | Player character state | `position`, `health`, `max_health`, `level`, `hero_build_id` |
 | `team` | Team info | `team`, `score`, `teamname` |
 | `mid_boss` | Mid boss NPC | `health`, `max_health`, `position`, `team` |
 | `trooper` | Lane trooper | `health`, `max_health`, `position`, `lane`, `team` |
 | `trooper_neutral` | Neutral camp trooper | `health`, `max_health`, `position` |
 | `trooper_boss` | Boss trooper | `health`, `max_health`, `position`, `lane`, `team` |
-| `trooper_barrack_boss` | Barrack boss | `health`, `max_health`, `position`, `lane`, `team` |
+| `trooper_barrack_boss` | Base Guardian | `health`, `max_health`, `position`, `lane`, `team` |
 | `shielded_sentry` | Shielded sentry | `health`, `max_health`, `position`, `shield_active` |
 | `base_defense_sentry` | Base defense sentry | `health`, `max_health`, `position`, `team` |
 | `boss_tier2` | Tier 2 boss | `health`, `max_health`, `position`, `team` |
@@ -164,6 +164,9 @@ Additional event names:
 | `destroyable_building` | Guardian / Walker / etc. | `health`, `max_health`, `position`, `team` |
 | `sinners_sacrifice` | Sinners sacrifice objective | `health`, `max_health`, `position` |
 | `ability_melee_parry` | Melee parry event | `owner_entity`, `attack_parried`, `start_time`, `success_time` |
+
+> The controller’s `max_health` comes from `m_PlayerDataGlobal.m_iHealthMax`. The pawn’s
+> `max_health` comes from `m_iMaxHealth` and can be lower.
 
 > **Joining `player_controller` and `player_pawn`:** while a hero is dead, the controller's `pawn`
 > points at a `CCitadelObserverPawn`, which is not part of the `player_pawn` stream. Join controllers
@@ -189,6 +192,7 @@ Additional event names:
   "deaths": 1,
   "assists": 7,
   "net_worth": 12350,
+  "max_health": 1850,
   "hero_damage": 8420,
   "ability_upgrades": [
     {

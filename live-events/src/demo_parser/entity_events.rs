@@ -8,15 +8,16 @@ use strum::{Display, EnumString, FromRepr, VariantArray};
 
 use crate::demo_parser::hashes::{
     ABILITY_ID_HASH, ABILITY_UPGRADES_HASH, ACTIVE_HASH, ASSIGNED_LANE_HASH, ASSISTS_HASH,
-    ATTACK_PARRIED_HASH, BANNED_HEROES_HASH, CONTROLLER_HASH, CORRUPTED_PENALTY_SEED_HASH,
-    CREATE_TIME_HASH, DEATHS_HASH, DENIES_HASH, FLEX_UNLOCKED_HASH, HEALTH_HASH, HEALTH_REGEN_HASH,
-    HERO_BADGE_XP_HASH, HERO_BUILD_ID_HASH, HERO_BUILD_SERIALIZED_HASH, HERO_DAMAGE_HASH,
-    HERO_HEALING_HASH, HERO_ID_HASH, KILLS_HASH, LANE_HASH, LAST_HITS_HASH, LEVEL_HASH,
-    MAX_HEALTH_HASH, NET_WORTH_HASH, NUM_CORRUPTED_ITEMS_LIMIT_HASH, OBJECTIVE_DAMAGE_HASH,
-    ORIGINAL_ASSIGNED_LANE_HASH, OWNER_ENTITY_HASH, PARRY_START_TIME_HASH, PARRY_SUCCESS_TIME_HASH,
-    PAUSE_START_TICK_HASH, PAUSED_HASH, PAUSED_TICKS_HASH, PAWN_HASH, PAWN_HERO_ID_HASH,
-    PLAYER_SLOT_HASH, QUICKBUY_AUTO_PURCHASE_HASH, QUICKBUY_AUTO_QUUE_BUILD_HASH, QUICKBUY_HASH,
-    RANK_HASH, SCORE_HASH, SELF_HEALING_HASH, SHIELD_ACTIVE_HASH, START_TIME_HASH, STEAM_ID_HASH,
+    ATTACK_PARRIED_HASH, BANNED_HEROES_HASH, CONTROLLER_HASH, CONTROLLER_MAX_HEALTH_HASH,
+    CORRUPTED_PENALTY_SEED_HASH, CREATE_TIME_HASH, DEATHS_HASH, DENIES_HASH, FLEX_UNLOCKED_HASH,
+    HEALTH_HASH, HEALTH_REGEN_HASH, HERO_BADGE_XP_HASH, HERO_BUILD_ID_HASH,
+    HERO_BUILD_SERIALIZED_HASH, HERO_DAMAGE_HASH, HERO_HEALING_HASH, HERO_ID_HASH, KILLS_HASH,
+    LANE_HASH, LAST_HITS_HASH, LEVEL_HASH, MAX_HEALTH_HASH, NET_WORTH_HASH,
+    NUM_CORRUPTED_ITEMS_LIMIT_HASH, OBJECTIVE_DAMAGE_HASH, ORIGINAL_ASSIGNED_LANE_HASH,
+    OWNER_ENTITY_HASH, PARRY_START_TIME_HASH, PARRY_SUCCESS_TIME_HASH, PAUSE_START_TICK_HASH,
+    PAUSED_HASH, PAUSED_TICKS_HASH, PAWN_HASH, PAWN_HERO_ID_HASH, PLAYER_SLOT_HASH,
+    QUICKBUY_AUTO_PURCHASE_HASH, QUICKBUY_AUTO_QUUE_BUILD_HASH, QUICKBUY_HASH, RANK_HASH,
+    SCORE_HASH, SELF_HEALING_HASH, SHIELD_ACTIVE_HASH, START_TIME_HASH, STEAM_ID_HASH,
     STEAM_NAME_HASH, SUBCLASS_ID_HASH, TEAM_HASH, TEAMNAME_HASH, ULTIMATE_COOLDOWN_END_HASH,
     ULTIMATE_TRAINED_HASH, UPGRADE_INFO_HASH, UPGRADES_HASH,
 };
@@ -51,7 +52,7 @@ pub(crate) enum EntityType {
     TrooperBoss = fxhash::hash_bytes(b"CNPC_TrooperBoss"),
     ShieldedSentry = fxhash::hash_bytes(b"CNPC_ShieldedSentry"),
     BaseDefenseSentry = fxhash::hash_bytes(b"CNPC_BaseDefenseSentry"),
-    TrooperBarrackBoss = fxhash::hash_bytes(b"CNPC_TrooperBarrackBoss"),
+    TrooperBarrackBoss = fxhash::hash_bytes(b"CNPC_BarrackBoss"),
     BossTier2 = fxhash::hash_bytes(b"CNPC_Boss_Tier2"),
     BossTier3 = fxhash::hash_bytes(b"CNPC_Boss_Tier3"),
     BreakableProp = fxhash::hash_bytes(b"CCitadel_BreakableProp"),
@@ -156,6 +157,7 @@ pub(super) struct PlayerControllerEvent {
     assigned_lane: Option<i8>,
     original_assigned_lane: Option<i8>,
     net_worth: Option<i32>,
+    max_health: Option<i32>,
     health_regen: Option<f32>,
     ultimate_trained: Option<bool>,
     kills: Option<i32>,
@@ -223,6 +225,7 @@ impl EntityUpdateEvent for PlayerControllerEvent {
             original_assigned_lane: entity.get_value(&ORIGINAL_ASSIGNED_LANE_HASH),
             hero_id: entity.get_value(&HERO_ID_HASH),
             net_worth: entity.get_value(&NET_WORTH_HASH),
+            max_health: entity.get_value(&CONTROLLER_MAX_HEALTH_HASH),
             kills: entity.get_value(&KILLS_HASH),
             assists: entity.get_value(&ASSISTS_HASH),
             deaths: entity.get_value(&DEATHS_HASH),
@@ -481,5 +484,16 @@ impl EntityUpdateEvents {
             EntityType::SinnersSacrifice => boxed(ctx, delta, entity, Self::SinnersSacrifice),
             EntityType::AbilityMeleeParry => boxed(ctx, delta, entity, Self::AbilityMeleeParry),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_guardian_matches_existing_subscription() {
+        let entity_type = EntityType::from_repr(fxhash::hash_bytes(b"CNPC_BarrackBoss")).unwrap();
+        assert_eq!(entity_type.to_string(), "trooper_barrack_boss");
     }
 }

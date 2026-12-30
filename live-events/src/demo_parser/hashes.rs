@@ -27,6 +27,8 @@ pub(super) const ASSIGNED_LANE_HASH: u64 = fxhash::hash_bytes(b"m_nAssignedLane"
 pub(super) const ORIGINAL_ASSIGNED_LANE_HASH: u64 =
     fxhash::hash_bytes(b"m_nOriginalLaneAssignment");
 pub(super) const NET_WORTH_HASH: u64 = fkey_from_path(&["m_PlayerDataGlobal", "m_iGoldNetWorth"]);
+pub(super) const CONTROLLER_MAX_HEALTH_HASH: u64 =
+    fkey_from_path(&["m_PlayerDataGlobal", "m_iHealthMax"]);
 pub(super) const HEALTH_REGEN_HASH: u64 = fxhash::hash_bytes(b"m_flHealthRegen");
 pub(super) const ULTIMATE_TRAINED_HASH: u64 =
     fkey_from_path(&["m_PlayerDataGlobal", "m_bUltimateTrained"]);
