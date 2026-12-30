@@ -50,6 +50,16 @@ const CONNECT_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 /// Fetched broadcast fragments queued ahead of the parser; beyond it the fetch waits for the parse.
 const MAX_QUEUED_FRAGMENTS: usize = 64;
 
+fn live_session_context() -> Result<SessionContext> {
+    // Each table has one channel. Avoid repartitioning, and let FilterExec emit even a
+    // single match instead of buffering it until the batch fills or the broadcast ends.
+    session_context(
+        SessionConfig::new()
+            .with_target_partitions(1)
+            .with_batch_size(1),
+    )
+}
+
 /// Run `query` over a live GOTV/spectator broadcast, streaming result rows as the match plays.
 ///
 /// `base_url` is the stream base (e.g. `http://dist1-ord1.steamcontent.com/tv/<id>_<token>`, from
@@ -116,10 +126,7 @@ pub async fn query_live(
         .map_err(|e| DemoError::Broadcast(format!("failed to queue the signon fragment: {e}")))?;
     let budget = QueueBudget::new(queue_limit_bytes);
 
-    // Every live table is a single channel, so repartitioning buys no parallelism — and
-    // `RepartitionExec` coalesces batches from bounded inputs, which would hold decoded rows
-    // back until the broadcast ends instead of streaming them as they arrive.
-    let ctx = session_context(SessionConfig::new().with_target_partitions(1))?;
+    let ctx = live_session_context()?;
     let mut entities: HashMap<u64, Channel<EntityBatchBuilder>> = HashMap::new();
     for (schema, projection) in &entity_specs {
         let (tx, rx) = unbounded_channel();
@@ -676,8 +683,8 @@ mod tests {
     /// projection — and, with the default partition count, a batch-coalescing `RepartitionExec`
     /// that would hold rows back until the sources close. Rows must flow while the tables are open.
     #[tokio::test]
-    async fn union_all_streams_rows_while_sources_are_open() {
-        let ctx = SessionContext::new_with_config(SessionConfig::new().with_target_partitions(1));
+    async fn union_all_streams_filtered_and_unfiltered_rows_while_sources_are_open() {
+        let ctx = live_session_context().unwrap();
         let ctrl = schema(("m_steamID", DataType::UInt64));
         let pawn = schema(("CBodyComponent__m_cellX", DataType::UInt32));
         let budget = QueueBudget::new(1 << 20);
@@ -700,7 +707,8 @@ mod tests {
         )
         .unwrap();
 
-        let query = r#"SELECT 'ctrl' AS row_kind, "tick", "entity_index", "delta_type" AS delta, "m_steamID" AS steam_id, NULL AS position_x FROM CCitadelPlayerController
+        let query = r#"SELECT 'ctrl' AS row_kind, "tick", "entity_index", "delta_type" AS delta, "m_steamID" AS steam_id, NULL AS position_x
+            FROM CCitadelPlayerController WHERE "delta_type" = 'update'
             UNION ALL
             SELECT 'pawn' AS row_kind, "tick", NULL AS entity_index, NULL AS delta, NULL AS steam_id, "CBodyComponent__m_cellX" AS position_x FROM CCitadelPlayerPawn"#;
         let mut stream = ctx
@@ -777,7 +785,7 @@ mod tests {
     /// A query whose rows queue up unread must stop the parse and end its stream with an error.
     #[tokio::test]
     async fn queue_limit_stops_the_query_with_an_error() {
-        let ctx = SessionContext::new_with_config(SessionConfig::new().with_target_partitions(1));
+        let ctx = live_session_context().unwrap();
         let ctrl = schema(("m_steamID", DataType::UInt64));
         let budget = QueueBudget::new(1 << 20);
         let (tx, rx) = unbounded_channel();

@@ -158,7 +158,7 @@ Additional event names:
 | `boss_tier2` | Tier 2 boss | `health`, `max_health`, `position`, `team` |
 | `boss_tier3` | Tier 3 boss | `health`, `max_health`, `position`, `team` |
 | `breakable_prop` | Breakable object | `position` |
-| `breakable_prop_modifier_pickup` | Modifier orb pickup | `position`, `active` |
+| `breakable_prop_modifier_pickup` | Bridge buff pickup | `position`, `active` |
 | `breakable_prop_gold_pickup` | Gold orb pickup | `position`, `active` |
 | `punchable_powerup` | Punchable urn/powerup | `position` |
 | `destroyable_building` | Guardian / Walker / etc. | `health`, `max_health`, `position`, `team` |

@@ -56,7 +56,7 @@ pub(crate) enum EntityType {
     BossTier2 = fxhash::hash_bytes(b"CNPC_Boss_Tier2"),
     BossTier3 = fxhash::hash_bytes(b"CNPC_Boss_Tier3"),
     BreakableProp = fxhash::hash_bytes(b"CCitadel_BreakableProp"),
-    BreakablePropModifierPickup = fxhash::hash_bytes(b"CCitadel_BreakablePropModifierPickup"),
+    BreakablePropModifierPickup = fxhash::hash_bytes(b"CCitadel_Pickup_Modifier"),
     BreakablePropGoldPickup = fxhash::hash_bytes(b"CCitadel_BreakablePropGoldPickup"),
     PunchablePowerup = fxhash::hash_bytes(b"CCitadel_PunchablePowerup"),
     DestroyableBuilding = fxhash::hash_bytes(b"CCitadel_Destroyable_Building"),
@@ -490,6 +490,13 @@ impl EntityUpdateEvents {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bridge_buff_matches_existing_subscription() {
+        let entity_type =
+            EntityType::from_repr(fxhash::hash_bytes(b"CCitadel_Pickup_Modifier")).unwrap();
+        assert_eq!(entity_type.to_string(), "breakable_prop_modifier_pickup");
+    }
 
     #[test]
     fn base_guardian_matches_existing_subscription() {
