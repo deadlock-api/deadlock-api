@@ -30,6 +30,7 @@ import { findKey } from "~/lib/find-keys";
 import { formatPercent } from "~/lib/format";
 import { DEFAULT_BADGES, DEFAULT_MATCH_MODE } from "~/lib/game-mode";
 import { fetchItemBestHeroes, fetchItemCohort } from "~/lib/item-hero-fns";
+import { isEventItem } from "~/lib/item-roster";
 import { findItemBySlug, findRenamedItem, itemSlug } from "~/lib/item-slug";
 import { formatPp, itemWpaRequest, WPA_GRADE_NAMES, WPA_MAX_WINDOW_DAYS, wpaSignificant } from "~/lib/item-wpa";
 import { defaultPeriodLabel, defaultTemporalCoverage, defaultUnixRange, type PeriodLists } from "~/lib/period";
@@ -217,6 +218,7 @@ export const Route = createFileRoute("/analytics/items/$itemName")({
       itemName: item.name,
       slug: params.itemName,
       image: item.shop_image_webp ?? null,
+      isEvent: isEventItem(item),
       tier: item.item_tier,
       slot: SLOT_LABEL[item.item_slot_type],
       slotType: item.item_slot_type,
@@ -238,12 +240,12 @@ export const Route = createFileRoute("/analytics/items/$itemName")({
   head: ({ loaderData }) => {
     // The not-found page sets its own title and noindex; a second title and a canonical to the section came first.
     if (!loaderData) return {};
-    const { itemName, slug, image, tier, slot, rankRange, coverage, summary } = loaderData;
+    const { itemName, slug, image, isEvent, tier, slot, rankRange, coverage, summary } = loaderData;
     const usage = summary?.usage !== undefined ? ` and shows up in ${formatPercent(summary.usage)} of builds` : "";
     const description = summary
       ? `${itemName} wins ${formatPercent(summary.winRate)} of ${rankRange} Deadlock matches (#${summary.rank} of ${summary.itemCount} items)${usage}. Best heroes, common pairings, and buy timing, updated daily.`
       : `${itemName} win rate, best heroes, common pairings, and buy timing in Deadlock. Live stats from tracked matches, updated daily.`;
-    return seo({
+    const base = seo({
       title: itemTitle(loaderData.itemId, itemName),
       description,
       path: `/analytics/items/${slug}`,
@@ -259,6 +261,8 @@ export const Route = createFileRoute("/analytics/items/$itemName")({
         apiPath: "/v1/analytics/item-stats",
       }),
     });
+    // An event item is sold for a few days a year, and the game files give it no display name.
+    return isEvent ? { ...base, meta: [...base.meta, { name: "robots", content: "noindex, follow" }] } : base;
   },
 });
 

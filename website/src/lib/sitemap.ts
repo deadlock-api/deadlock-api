@@ -8,7 +8,7 @@ import { INDEXED_PATCHES, isSettled, patchWindows } from "~/lib/patches";
 
 import { isPlayableHero, isPreReleaseHero } from "./hero-roster";
 import { heroSlug } from "./hero-slug";
-import { isShopableItem } from "./item-roster";
+import { isEventItem, isShopableItem } from "./item-roster";
 import { itemSlug } from "./item-slug";
 import { SITE_URL } from "./seo";
 
@@ -153,9 +153,10 @@ async function loadHeroEntries(): Promise<SitemapEntry[]> {
 
 async function loadItemEntries(): Promise<SitemapEntry[]> {
   const response = await withRetries("items", () => api.items_api.getItemsByType({ type: "upgrade" }));
-  return (response.data as Upgrade[]).filter(isShopableItem).map((item) => ({
-    path: `/analytics/items/${itemSlug(item.name)}`,
-  }));
+  // Event items are sold for a few days a year and their pages are noindex.
+  return (response.data as Upgrade[])
+    .filter((item) => isShopableItem(item) && !isEventItem(item))
+    .map((item) => ({ path: `/analytics/items/${itemSlug(item.name)}` }));
 }
 
 /**
