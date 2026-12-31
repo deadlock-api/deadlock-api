@@ -237,6 +237,10 @@ export const Route = createFileRoute("/analytics/items/$itemName")({
     };
   },
   notFoundComponent: ({ data }) => <EntityNotFound entity="item" data={data} />,
+  // Without its best heroes or pairings the page shows an error in their place. The edge cache stores no page with a
+  // caching policy of its own, so it keeps its last complete copy and tries again on the next visit.
+  headers: ({ loaderData }): Record<string, string> =>
+    loaderData && (!loaderData.bestHeroes || !loaderData.cohort) ? { "Cache-Control": "private, no-store" } : {},
   head: ({ loaderData }) => {
     // The not-found page sets its own title and noindex; a second title and a canonical to the section came first.
     if (!loaderData) return {};
