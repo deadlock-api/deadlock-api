@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { inflateSync } from "node:zlib";
 
-import { DEFAULT_CROSSHAIR_SETTINGS } from "../crosshair";
+import { DEFAULT_CROSSHAIR_CODE, DEFAULT_CROSSHAIR_IMAGE, DEFAULT_CROSSHAIR_SETTINGS } from "../crosshair";
 import { crosshairCodec } from "./crosshair";
 import { loadWasmModule, WasmCallError } from "./module";
 
@@ -97,6 +97,15 @@ for (const [name, settings] of Object.entries(SETTINGS)) {
     });
   }
 }
+
+test("the default crosshair's code and image are what the module makes of its settings", () => {
+  assert.equal(codec.encode(DEFAULT_CROSSHAIR_SETTINGS), DEFAULT_CROSSHAIR_CODE);
+  const expected = decodePng(Buffer.from(DEFAULT_CROSSHAIR_IMAGE.split(",")[1] ?? "", "base64"));
+  const image = codec.render(DEFAULT_CROSSHAIR_SETTINGS, 1080);
+  assert.ok(image);
+  assert.equal(image.size, expected.width);
+  assert.deepEqual(Buffer.from(image.pixels), Buffer.from(expected.pixels));
+});
 
 test("console commands decode on top of the defaults", () => {
   assert.deepEqual(codec.decode("citadel_crosshair_pip_width 5; citadel_crosshair_color_r 245"), {

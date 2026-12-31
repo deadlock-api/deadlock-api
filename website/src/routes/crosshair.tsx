@@ -29,7 +29,14 @@ import { Text } from "~/components/ui/text";
 import { Textarea } from "~/components/ui/textarea";
 import { useHydrated } from "~/hooks/useHydrated";
 import { API_ORIGIN } from "~/lib/constants";
-import { CROSSHAIR_CODE_PREFIX, DEFAULT_CROSSHAIR_SETTINGS, isCrosshairCode, toPngDataUrl } from "~/lib/crosshair";
+import {
+  CROSSHAIR_CODE_PREFIX,
+  DEFAULT_CROSSHAIR_CODE,
+  DEFAULT_CROSSHAIR_IMAGE,
+  DEFAULT_CROSSHAIR_SETTINGS,
+  isCrosshairCode,
+  toPngDataUrl,
+} from "~/lib/crosshair";
 import { CROSSHAIR_CARD_VERSION } from "~/lib/og/card-kit";
 import { pageTitle, seo, SITE_URL } from "~/lib/seo";
 import { useStoredState } from "~/lib/use-stored-state";
@@ -188,8 +195,8 @@ function CrosshairEditor() {
 
   const code = codeParam.trim();
   const queryClient = useQueryClient();
-  // The crosshair module reads, writes and draws crosshairs with the API's own code. It loads in the browser only, so
-  // the server renders the page without a crosshair.
+  // The crosshair module reads, writes and draws crosshairs with the API's own code. It loads in the browser only;
+  // until then, and on the server, the page shows the default crosshair from constants.
   const hydrated = useHydrated();
   const codec = useQuery({ ...crosshairCodecQueryOptions, enabled: hydrated });
   const imported = useMemo(() => codec.data && decodeOrUndefined(codec.data, code), [codec.data, code]);
@@ -198,17 +205,20 @@ function CrosshairEditor() {
   const settings = edits ?? imported ?? DEFAULT_CROSSHAIR_SETTINGS;
   const update = (patch: Partial<CrosshairSettings>) => setEdits({ ...settings, ...patch });
 
+  const isDefault = code === "" && edits === undefined;
+
   // Drawn here on every change, pixel for pixel as the API draws it.
   const image = useMemo(() => {
-    if (!codec.data) return undefined;
+    if (!codec.data) return isDefault && resolution === "1080" ? DEFAULT_CROSSHAIR_IMAGE : undefined;
     const drawn = codec.data.render(settings, Number(resolution));
     return drawn && toPngDataUrl(drawn);
-  }, [codec.data, settings, resolution]);
+  }, [codec.data, settings, resolution, isDefault]);
   // The code of what is on screen.
   const currentCode = useMemo(() => codec.data?.encode(settings), [codec.data, settings]);
+  const shownCode = currentCode ?? (isDefault ? DEFAULT_CROSSHAIR_CODE : undefined);
   // The API serves the same PNG for the share code, so a link to it shows this crosshair anywhere.
-  const imageLink = currentCode
-    ? `${API_ORIGIN}/v1/crosshair/code/image?${new URLSearchParams({ code: currentCode, screen_height: resolution })}`
+  const imageLink = shownCode
+    ? `${API_ORIGIN}/v1/crosshair/code/image?${new URLSearchParams({ code: shownCode, screen_height: resolution })}`
     : undefined;
 
   // The code of what is on screen becomes the URL's, so the address (and its link preview) always holds a share code,
@@ -445,15 +455,15 @@ function CrosshairEditor() {
           </CardHeader>
           <CardContent>
             <Stack gap={3}>
-              {currentCode ? (
+              {shownCode ? (
                 <Code size="lg" className="break-all">
-                  {currentCode}
+                  {shownCode}
                 </Code>
               ) : (
                 <Text variant="label">{codec.isError ? "The crosshair encoder did not load." : "Encoding…"}</Text>
               )}
               <Inline gap={2}>
-                <CopyButton text={currentCode ?? ""} disabled={!currentCode}>
+                <CopyButton text={shownCode ?? ""} disabled={!shownCode}>
                   Copy code
                 </CopyButton>
               </Inline>
