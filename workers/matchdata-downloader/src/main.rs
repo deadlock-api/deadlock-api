@@ -94,6 +94,8 @@ enum DownloadError {
 enum FetchError {
     #[error("every candidate salt failed")]
     AllCandidatesFailed(#[source] reqwest::Error),
+    #[error("every candidate returned HTTP 404")]
+    AllNotFound,
     #[error("no candidate salts")]
     NoCandidates,
 }
@@ -120,6 +122,10 @@ const POLL_INTERVAL: Duration = Duration::from_secs(120);
 /// scan; of their retry cooldowns only the first is shorter than this interval.
 const FULL_SCAN_INTERVAL: Duration = Duration::from_mins(10);
 const INCREMENTAL_MAX_MATCH_AGE: &str = "7 DAY";
+// Historical salts only run on full scans. Space three unanimous 404s over at
+// least an hour so a brief replay outage cannot retire a backfill.
+const HISTORICAL_404_INTERVAL: Duration = Duration::from_mins(30);
+const HISTORICAL_404_LIMIT: u32 = 3;
 const ITERATION_BACKOFF: Duration = Duration::from_secs(5);
 /// Cooldown before the first re-attempt of a failed match; doubles per attempt
 /// up to [`RETRY_MAX_INTERVAL`].
@@ -473,10 +479,16 @@ async fn run_iteration(
     // matches and drop the retry state of every match below its bound.
     if full_scan {
         scan.last_full = Some(tokio::time::Instant::now());
-        gauge!("matchdata_downloader.matches_to_download").set(pending.len() as f64);
         state.prune(&pending.iter().map(|s| s.match_id).collect());
     }
-    let (mut to_fetch, retries) = state.select_eligible(pending, unix_now());
+    let now = unix_now();
+    let backlog = state.backlog(&pending, scan.incremental_min_match_id, now);
+    if full_scan {
+        gauge!("matchdata_downloader.matches_to_download").set(backlog.pending as f64);
+        gauge!("matchdata_downloader.historical_retries").set(backlog.historical_retries as f64);
+    }
+    gauge!("matchdata_downloader.recent_delayed").set(backlog.recent_delayed as f64);
+    let (mut to_fetch, retries) = state.select_eligible(pending, now);
     let eligible = to_fetch.len().saturating_add(retries.len());
     gauge!("matchdata_downloader.matches_eligible_now").set(eligible as f64);
     gauge!("matchdata_downloader.matches_retryable_now").set(retries.len() as f64);
@@ -500,7 +512,13 @@ async fn run_iteration(
     let results = stores.process_batch(&to_fetch).await;
     stamp(
         ch_client,
-        &handle_results(state, &to_fetch, results, unix_now()),
+        &handle_results(
+            state,
+            &to_fetch,
+            results,
+            unix_now(),
+            scan.incremental_min_match_id,
+        ),
     )
     .await?;
     Ok(())
@@ -581,13 +599,12 @@ where
         .take_until(shutdown.cancelled())
         .map(|s| async move {
             let r = download_match(bucket, cache_bucket, index, s).await;
-            match &r {
-                Ok(_) => gauge!("matchdata_downloader.matches_to_download").decrement(1),
-                Err(e) => error!(
+            if let Err(e) = &r {
+                error!(
                     "Failed to download match {}: {}",
                     s.match_id,
                     service_utils::ErrorChain(e)
-                ),
+                );
             }
             (s.match_id, r)
         })
@@ -614,14 +631,14 @@ fn salt_age_s(m: &MatchCandidates, now_unix: u64) -> u64 {
     now_unix.saturating_sub(u64::from(newest))
 }
 
-/// A failure proves nothing until the attempt budget is spent or the salts are older than
-/// [`GIVE_UP_AGE`], at which point every candidate is written off: each was tried on every
-/// attempt.
+/// Only historical matches whose candidates unanimously return 404 qualify for
+/// the shorter budget. A zero scan bound conservatively treats all matches as recent.
 fn handle_results(
     state: &State,
     batch: &[MatchCandidates],
     results: Vec<(u64, Result<Option<MatchSalts>, DownloadError>)>,
     now_unix: u64,
+    recent_min_id: u64,
 ) -> Verdicts {
     let by_id: HashMap<u64, &MatchCandidates> = batch.iter().map(|m| (m.match_id, m)).collect();
     let mut verdicts = Verdicts::default();
@@ -631,10 +648,19 @@ fn handle_results(
             verdicts.verified.extend(winner);
             continue;
         }
-        let spent = state.back_off(match_id) == GaveUp::Yes;
+
         let Some(m) = by_id.get(&match_id) else {
             continue;
         };
+        let historical_missing = match_id < recent_min_id
+            && matches!(
+                result,
+                Err(DownloadError::FetchMetadata {
+                    source: FetchError::AllNotFound,
+                    ..
+                })
+            );
+        let spent = state.back_off(m, historical_missing) == GaveUp::Yes;
         let too_old = salt_age_s(m, now_unix) >= GIVE_UP_AGE.as_secs();
         if too_old && !spent {
             counter!("matchdata_downloader.match.given_up", "reason" => "age").increment(1);
@@ -648,7 +674,7 @@ fn handle_results(
 
 /// Exponential cooldown, saturating at [`RETRY_MAX_INTERVAL`]. A replay server
 /// returning 502 is indistinguishable from one that never had the replay, so a
-/// match is only written off after [`MAX_ATTEMPTS`] spread over about four days.
+/// 502 follows the normal [`MAX_ATTEMPTS`] budget spread over about four days.
 fn retry_delay(attempts: u32) -> Duration {
     RETRY_INITIAL_INTERVAL
         .saturating_mul(2u32.saturating_pow(attempts.saturating_sub(1).min(16)))
@@ -658,6 +684,21 @@ fn retry_delay(attempts: u32) -> Duration {
 struct Attempt {
     next: tokio::time::Instant,
     count: u32,
+    missing: Option<Missing>,
+}
+
+/// Only consecutive all-404 rounds on the same candidates count. A new salt
+/// or a transport, storage or server error breaks the streak.
+struct Missing {
+    candidates: Vec<MatchSalts>,
+    rounds: u32,
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Backlog {
+    pending: usize,
+    recent_delayed: usize,
+    historical_retries: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -666,17 +707,42 @@ enum GaveUp {
     No,
 }
 
-/// Counts a failed attempt at `id` and schedules its retry; returns the attempts so far.
-fn record_attempt(failed: &mut HashMap<u64, Attempt>, id: u64) -> u32 {
+/// Schedule the next attempt or return the reason to stamp a permanent failure.
+fn record_attempt(
+    failed: &mut HashMap<u64, Attempt>,
+    m: &MatchCandidates,
+    historical_missing: bool,
+) -> Option<&'static str> {
     let now = tokio::time::Instant::now();
-    let attempt = failed.entry(id).or_insert_with(|| Attempt {
+    let attempt = failed.entry(m.match_id).or_insert_with(|| Attempt {
         next: now,
         count: 0,
+        missing: None,
     });
     attempt.count = attempt.count.saturating_add(1);
-    // Cannot overflow: the delay is capped at `RETRY_MAX_INTERVAL`.
-    attempt.next = now.checked_add(retry_delay(attempt.count)).unwrap_or(now);
-    attempt.count
+    let mut delay = retry_delay(attempt.count);
+    if historical_missing {
+        let rounds = attempt
+            .missing
+            .as_ref()
+            .filter(|prev| prev.candidates == m.candidates)
+            .map_or(1, |prev| prev.rounds.saturating_add(1));
+        attempt.missing = Some(Missing {
+            candidates: m.candidates.clone(),
+            rounds,
+        });
+        delay = delay.max(HISTORICAL_404_INTERVAL);
+        if rounds >= HISTORICAL_404_LIMIT {
+            // The verdict removes these candidates from the next scan. Keep
+            // the match eligible if stamping fails or another salt arrives.
+            attempt.next = now;
+            return Some("historical_404");
+        }
+    } else {
+        attempt.missing = None;
+    }
+    attempt.next = now.checked_add(delay).unwrap_or(now);
+    (attempt.count == MAX_ATTEMPTS).then_some("attempts")
 }
 
 struct State {
@@ -705,14 +771,15 @@ impl State {
             .remove(&id);
     }
 
-    fn back_off(&self, id: u64) -> GaveUp {
-        let count = record_attempt(
+    fn back_off(&self, m: &MatchCandidates, historical_missing: bool) -> GaveUp {
+        let reason = record_attempt(
             &mut self.failed.lock().unwrap_or_else(PoisonError::into_inner),
-            id,
+            m,
+            historical_missing,
         );
-        if count == MAX_ATTEMPTS {
-            debug!("Giving up on match {id} after {MAX_ATTEMPTS} attempts");
-            counter!("matchdata_downloader.match.given_up", "reason" => "attempts").increment(1);
+        if let Some(reason) = reason {
+            debug!(match_id = m.match_id, reason, "Giving up on match");
+            counter!("matchdata_downloader.match.given_up", "reason" => reason).increment(1);
             return GaveUp::Yes;
         }
         GaveUp::No
@@ -729,6 +796,28 @@ impl State {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|id, _| valid.contains(id));
+    }
+
+    /// Snapshot before selection. Packed and loose files have no salt verdict,
+    /// but once discovered they no longer represent outstanding work.
+    fn backlog(&self, pending: &[MatchCandidates], recent_min_id: u64, now: u64) -> Backlog {
+        let uploaded = self.uploaded.lock().unwrap_or_else(PoisonError::into_inner);
+        let failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut backlog = Backlog::default();
+        for m in pending {
+            if uploaded.contains(&m.match_id) {
+                continue;
+            }
+            backlog.pending = backlog.pending.saturating_add(1);
+            if m.match_id < recent_min_id {
+                if failed.contains_key(&m.match_id) {
+                    backlog.historical_retries = backlog.historical_retries.saturating_add(1);
+                }
+            } else if (600..3600).contains(&salt_age_s(m, now)) {
+                backlog.recent_delayed = backlog.recent_delayed.saturating_add(1);
+            }
+        }
+        backlog
     }
 
     /// Splits the pending set into matches that were never attempted and those
@@ -838,13 +927,21 @@ where
 /// wrong salt still costs the replay server a request.
 async fn fetch_first_working(candidates: &[MatchSalts]) -> Result<(MatchSalts, Bytes), FetchError> {
     let mut last_err = None;
+    let mut all_missing = true;
     for candidate in candidates {
         match fetch_metadata(candidate).await {
             Ok(bytes) => return Ok((candidate.clone(), bytes)),
-            Err(e) => last_err = Some(e),
+            Err(e) => {
+                all_missing &= e.status() == Some(reqwest::StatusCode::NOT_FOUND);
+                last_err = Some(e);
+            }
         }
     }
-    Err(last_err.map_or(FetchError::NoCandidates, FetchError::AllCandidatesFailed))
+    Err(match last_err {
+        Some(_) if all_missing => FetchError::AllNotFound,
+        Some(e) => FetchError::AllCandidatesFailed(e),
+        None => FetchError::NoCandidates,
+    })
 }
 
 fn main_metadata_key(match_id: u64) -> Path {
@@ -1020,11 +1117,11 @@ mod tests {
 
         for _ in 1..MAX_ATTEMPTS {
             assert_eq!(
-                handle_results(&state, &batch, fail(), 0).failed,
+                handle_results(&state, &batch, fail(), 0, 0).failed,
                 Vec::<MatchSalts>::new()
             );
         }
-        let verdicts = handle_results(&state, &batch, fail(), 0);
+        let verdicts = handle_results(&state, &batch, fail(), 0, 0);
 
         assert_eq!(
             verdicts.failed,
@@ -1045,14 +1142,20 @@ mod tests {
         }];
         let age = GIVE_UP_AGE.as_secs();
 
-        let young = handle_results(&state, &batch, vec![(1, Err(failure(1)))], 1_000 + age - 1);
+        let young = handle_results(
+            &state,
+            &batch,
+            vec![(1, Err(failure(1)))],
+            1_000 + age - 1,
+            0,
+        );
         assert_eq!(
             young.failed,
             Vec::<MatchSalts>::new(),
             "the newest salt sets the age"
         );
 
-        let old = handle_results(&state, &batch, vec![(1, Err(failure(1)))], 1_000 + age);
+        let old = handle_results(&state, &batch, vec![(1, Err(failure(1)))], 1_000 + age, 0);
         assert_eq!(old.failed, vec![newer, candidate(1, 187)]);
     }
 
@@ -1064,7 +1167,7 @@ mod tests {
             candidates: vec![candidate(1, 187), candidate(1, 390)],
         }];
 
-        let verdicts = handle_results(&state, &batch, vec![(1, Ok(Some(candidate(1, 390))))], 0);
+        let verdicts = handle_results(&state, &batch, vec![(1, Ok(Some(candidate(1, 390))))], 0, 0);
 
         assert_eq!(verdicts.verified, vec![candidate(1, 390)]);
         assert_eq!(verdicts.failed, Vec::<MatchSalts>::new());
@@ -1087,6 +1190,92 @@ mod tests {
     }
 
     #[test]
+    fn backlog_excludes_known_files_and_separates_delayed_matches_from_historical_retries() {
+        let state = State::new();
+        state.mark_uploaded(1);
+        state.back_off(&salts(2), false);
+        let mut pending = (1..=6).map(salts).collect::<Vec<_>>();
+        pending[3].candidates[0].created_at = 3000;
+        pending[4].candidates[0].created_at = 3001;
+        // 3 is an untried backfill, 4 is exactly ten minutes old, 6 is an hour old.
+        assert_eq!(
+            state.backlog(&pending, 4, 3600),
+            Backlog {
+                pending: 5,
+                recent_delayed: 1,
+                historical_retries: 1,
+            }
+        );
+        assert_eq!(state.backlog(&pending[3..], 4, 3600).recent_delayed, 1);
+    }
+
+    fn missing_round(state: &State, m: &MatchCandidates, bound: u64) -> Verdicts {
+        let err = DownloadError::FetchMetadata {
+            match_id: m.match_id,
+            source: FetchError::AllNotFound,
+        };
+        handle_results(
+            state,
+            core::slice::from_ref(m),
+            vec![(m.match_id, Err(err))],
+            3600,
+            bound,
+        )
+    }
+
+    #[test]
+    fn only_historical_matches_get_the_short_404_budget() {
+        let state = State::new();
+        for _ in 1..HISTORICAL_404_LIMIT {
+            let before = tokio::time::Instant::now();
+            assert_eq!(
+                missing_round(&state, &salts(1), 2).failed,
+                Vec::<MatchSalts>::new()
+            );
+            assert!(state.failed.lock().unwrap()[&1].next >= before + HISTORICAL_404_INTERVAL);
+        }
+        assert_eq!(
+            missing_round(&state, &salts(1), 2).failed,
+            salts(1).candidates
+        );
+        for bound in [0, 2] {
+            for _ in 0..HISTORICAL_404_LIMIT {
+                assert_eq!(
+                    missing_round(&state, &salts(2), bound).failed,
+                    Vec::<MatchSalts>::new()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn changed_candidates_and_other_errors_reset_the_404_streak() {
+        let state = State::new();
+        let mut m = salts(1);
+        for _ in 1..HISTORICAL_404_LIMIT {
+            assert_eq!(
+                missing_round(&state, &m, 2).failed,
+                Vec::<MatchSalts>::new()
+            );
+        }
+        m.candidates.push(candidate(1, 2));
+        for _ in 1..HISTORICAL_404_LIMIT {
+            assert_eq!(
+                missing_round(&state, &m, 2).failed,
+                Vec::<MatchSalts>::new()
+            );
+        }
+        state.back_off(&m, false);
+        for _ in 1..HISTORICAL_404_LIMIT {
+            assert_eq!(
+                missing_round(&state, &m, 2).failed,
+                Vec::<MatchSalts>::new()
+            );
+        }
+        assert_eq!(missing_round(&state, &m, 2).failed, m.candidates);
+    }
+
+    #[test]
     fn retry_delay_backs_off_and_saturates() {
         assert_eq!(retry_delay(1), RETRY_INITIAL_INTERVAL);
         assert_eq!(retry_delay(2), RETRY_INITIAL_INTERVAL * 2);
@@ -1097,7 +1286,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_match_is_held_back_until_its_cooldown_elapses() {
         let state = State::new();
-        state.back_off(1);
+        state.back_off(&salts(1), false);
 
         assert_eq!(state.select_eligible(vec![salts(1)], 0), (vec![], vec![]));
         // The entry survives pruning, so the cooldown is not lost while the match
@@ -1115,7 +1304,7 @@ mod tests {
     async fn a_match_that_never_arrives_is_parked_rather_than_retried_forever() {
         let state = State::new();
         for _ in 0..MAX_ATTEMPTS {
-            state.back_off(1);
+            state.back_off(&salts(1), false);
             state.failed.lock().unwrap().get_mut(&1).unwrap().next = tokio::time::Instant::now();
         }
 
@@ -1127,7 +1316,7 @@ mod tests {
     #[tokio::test]
     async fn uploading_clears_the_cooldown_and_skips_the_match() {
         let state = State::new();
-        state.back_off(1);
+        state.back_off(&salts(1), false);
         state.mark_uploaded(1);
 
         assert!(state.failed.lock().unwrap().is_empty());
@@ -1140,7 +1329,7 @@ mod tests {
     async fn fresh_matches_are_kept_separate_from_the_retry_backlog() {
         let state = State::new();
         for id in [20, 30] {
-            state.back_off(id);
+            state.back_off(&salts(id), false);
             state.failed.lock().unwrap().get_mut(&id).unwrap().next = tokio::time::Instant::now();
         }
 
@@ -1158,7 +1347,7 @@ mod tests {
     async fn retries_past_the_give_up_age_lead_the_retries_despite_their_cooldown() {
         let state = State::new();
         for id in [10, 20, 30] {
-            state.back_off(id);
+            state.back_off(&salts(id), false);
         }
         // 30 is due; 20 and 10 are still cooling down.
         state.failed.lock().unwrap().get_mut(&30).unwrap().next = tokio::time::Instant::now();
@@ -1195,6 +1384,7 @@ mod tests {
                 (20, Err(failure(20))),
             ],
             0,
+            0,
         );
 
         assert_eq!(
@@ -1220,7 +1410,7 @@ mod tests {
     async fn state_is_dropped_once_a_match_leaves_the_pending_set() {
         let state = State::new();
         state.mark_uploaded(1);
-        state.back_off(2);
+        state.back_off(&salts(2), false);
 
         state.prune(&HashSet::new());
 
